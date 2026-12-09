@@ -3353,7 +3353,7 @@ do {
 
     let noisyDrive = MotionEvidence(types: ["Driving"], confidence: "high", timestamp: start, continuous: true)
     check(HouseholdPublisher.activity(journey: "Driving", manual: "Walking", motion: noisyDrive, now: start + 10) == "walking", "manual walk wins over drive journey and automotive inference")
-    for (selected, expected) in [("Hiking","walking"),("Running","running"),("Cycling","cycling"),("Driving","driving")] {
+    for (selected, expected) in [("Hiking","walking"),("Running","running"),("Cycling","cycling"),("Driving","driving"),("Other","workout"),("Gym","workout")] {
         check(HouseholdPublisher.activity(journey: nil, manual: selected, motion: noisyDrive, now: start + 10) == expected, "selected activity reaches household status")
     }
 

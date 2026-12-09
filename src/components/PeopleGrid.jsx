@@ -4,7 +4,7 @@ import PersonAvatar from './PersonAvatar.jsx';
 import {personTileLocation,shortAge} from '../lib/homePeople.js';
 import {PLACE_ICONS} from '../lib/placeIcons.js';
 import {travelDuration} from '../lib/useDriveTimes.js';
-import {Bike,CarFront,Check,CircleAlert,Clock3,Footprints,Hand,House,LoaderCircle,MapPin,MapPinOff,ShieldOff,Snail,TriangleAlert} from 'lucide-react';
+import {Bike,CarFront,Check,CircleAlert,Clock3,Dumbbell,Footprints,Hand,House,LoaderCircle,MapPin,MapPinOff,ShieldOff,Snail,TriangleAlert} from 'lucide-react';
 
 export default function PeopleGrid({people,photos=null,selfId=null,selfAvatar=null,label}){
  return <ul className="people-grid" aria-label={label}>{people.map(person=><li key={person.id}><PersonTile person={person} photos={photos} selfId={selfId} selfAvatar={selfAvatar}/></li>)}</ul>;
@@ -106,6 +106,8 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
   :location?.lastKnownActivity?`Last activity: ${location.lastKnownActivity}`:null;
  const locationDescription=[atHome?(lastKnown?'Last verified at home':'At home'):lastKnown?'Last known location':null,
   status?.text==='At home'?null:status?.text,activity&&!status?.text?.includes(activity)?activity:null,nearbyLabel,person.distance].filter(Boolean).join('. ');
+ const workingOut=current&&location?.activity==='Workout';
+ const placeLabel=savedPlaceLabel||nearbyLabel||(workingOut?'Workout':null);
  const LocationIcon=atHome?House:status?.tone==='off'?ShieldOff:location?.state==='waiting'||person.self&&status?.tone==='none'?Clock3:status?.tone==='issue'?TriangleAlert:current||lastKnown?MapPin:MapPinOff;
  const refresh=refreshFeedback[person.refreshLabel];
  const RefreshIcon=refresh?.Icon;
@@ -153,10 +155,11 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
   </div>
   <button type="button" className="person-tile-name" aria-haspopup="dialog" aria-label={`Location details for ${shown}`} onClick={event=>openPanel('details',event)}>
    {SavedPlaceIcon&&<SavedPlaceIcon className="person-name-place-icon" size={13} aria-hidden="true"/>}
+   {workingOut&&<Dumbbell className="person-name-place-icon" size={13} role="img" aria-label="Workout"/>}
    <span>{shown}</span>
   </button>
-  {(savedPlaceLabel||nearbyLabel)&&<span className={savedPlaceLabel?"person-saved-place":"person-saved-place person-nearby-place"} title={savedPlaceLabel||nearbyLabel}>
-   {savedPlaceLabel||nearbyLabel}
+  {placeLabel&&<span className={nearbyLabel?"person-saved-place person-nearby-place":"person-saved-place"} title={placeLabel}>
+   {placeLabel}
   </span>}
   <span className="sr-only" role="status">{refresh?`${shown}: ${person.refreshLabel}`:''}</span>
   <dialog ref={dialog} className="person-details" role="dialog" aria-labelledby={titleId} onKeyDown={event=>{

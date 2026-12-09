@@ -92,7 +92,7 @@ export function cameraFit(people){
 // Current native snapshots resolve manual/Watch authority once on the phone.
 // Older builds fall back only to an explicit local selection or fresh inference.
 export function householdActivity(state,now=Date.now()/1000){
- const labels={driving:'Driving',walking:'Walking',cycling:'Cycling',running:'Running'};
+ const labels={driving:'Driving',walking:'Walking',cycling:'Cycling',running:'Running',workout:'Workout'};
  if(Object.hasOwn(state,'sharedActivity'))return labels[state.sharedActivity]||null;
  const selected=state.active?.state==='recording'?state.active.activity:null;
  if(selected)return ({Hiking:'Walking',MTB:'Cycling','Road cycling':'Cycling',Walking:'Walking',Running:'Running',Cycling:'Cycling',Driving:'Driving'})[selected]||null;

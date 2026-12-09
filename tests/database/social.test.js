@@ -160,3 +160,16 @@ it('shows the resting place name only with the position it was published with',a
  await publish("'Home',now()+interval '1 day'",'now()+interval \'1 minute\'');
  expect(new Date((await seen()).place_since).getTime()).toBeLessThanOrEqual(Date.now()+1000);
 },30000);
+
+it('shares a workout with an accepted friend and clears it when the workout ends',async()=>{
+ await as('authenticated',a,'select public.set_friend_location(true,-34.59,150.87,10)');
+ const token=(await as('authenticated',a,'select * from public.issue_my_friend_location_token()')).rows[0].publish_token;
+ const at=new Date(Date.now()+10).toISOString();
+ const publish=activity=>as('anon','',`select public.publish_friend_location('${token}',-34.6,150.9,12,'${at}',null,null,'${activity}') as ok`);
+ await publish('workout');
+ const read=user=>as('authenticated',user,`select activity from public.my_friend_locations() where user_id='${a}'`);
+ expect((await read(c)).rows).toEqual([{activity:'workout'}]);
+ expect((await read(b)).rows).toEqual([]);
+ await publish('idle');
+ expect((await read(c)).rows).toEqual([{activity:null}]);
+});

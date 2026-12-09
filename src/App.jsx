@@ -366,7 +366,7 @@ function PrivateApp(){
   .map(p=>({...p,sharing_enabled:true,location_at:p.updated_at,source:'friend'}))
   .map(row=>({...row,...memberLocationState(row,motionClock,freshnessClock)})),[friendsLocation.people,presence.liveMembers,motionClock,freshnessClock]);
  // Coarse statuses members already share (Driving, Walking...), for the person model only.
- const sharedActivities=useMemo(()=>memberActivities(presence.people,presence.liveMembers,motionClock,freshnessClock),[presence.people,presence.liveMembers,motionClock,freshnessClock]);
+ const sharedActivities=useMemo(()=>memberActivities(presence.people,[...presence.liveMembers,...friendMembers],motionClock,freshnessClock),[presence.people,presence.liveMembers,friendMembers,motionClock,freshnessClock]);
  // Your own time at a place, as your household sees it, and only while your
  // shared position is current, so it never outlives what was actually published.
  const selfArrival=presence.selfArrival;

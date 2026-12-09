@@ -18,7 +18,7 @@ import {cameraFit,personActivity,personLabel,matchVisibleSavedPlace,secondsAtPla
 export const LIVE_SECONDS=10*60;
 // A member's movement status. What their phone published with the position comes from
 // native code and works while locked, so it outranks the WebView's household presence.
-const NATIVE_ACTIVITY={driving:'Driving',cycling:'Cycling',running:'Running',walking:'Walking'};
+const NATIVE_ACTIVITY={driving:'Driving',cycling:'Cycling',running:'Running',walking:'Walking',workout:'Workout'};
 // A movement status is only meaningful while its position is fresh. This also
 // protects viewers from a car that was left behind by an old app or a phone that
 // stopped publishing before it could send an explicit clear.

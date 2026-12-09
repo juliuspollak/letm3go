@@ -282,6 +282,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     // relaunched phone keeps sharing; "session": the one-hour access token.
     var friendShareMode = "session"
     var friendShareSentLabel: String?
+    var friendShareSentWorkout = false
     var lastLocationCheckinAt: Double = 0
     var ownerID: String?
     var uiUnlocked = false
@@ -828,7 +829,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     // the server, sign-out or account deletion.
     func disableFriendLiveSharing(forget: Bool = false) {
         if forget, let owner = ownerID { try? AccountKeychain.set(Self.friendPublisherKey(owner), data: nil) }
-        friendShareMode="session";friendShareSentPoint=nil;friendShareSentLabel=nil
+        friendShareMode="session";friendShareSentPoint=nil;friendShareSentLabel=nil;friendShareSentWorkout=false
         friendShareToken=nil;friendShareEndpoint=nil;friendShareApiKey=nil
         friendShareTokenExpiresAt=0;friendShareLastSentAt=0;friendShareInFlight=false;friendShareStatus="";friendShareSentPoint=nil
         if liveShareToken == nil, !manualRecordingLive { stopContinuousLocation(reason:"Friend location sharing turned off") }
@@ -866,10 +867,12 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         // it belongs to. A change of label goes out at once, not at the next interval.
         let label=device ? friendPlaceLabel(for:location) : nil
         let labelChanged=device && label?.name != friendShareSentLabel
+        let workout=device && sharedActivity=="workout"
+        let workoutChanged=device && workout != friendShareSentWorkout
         guard !accountSuspended,!accountDeleting,
               let token=friendShareToken,let endpoint=friendShareEndpoint,let apiKey=friendShareApiKey,
               now<friendShareTokenExpiresAt-60,!friendShareInFlight,
-              (labelChanged && now-friendShareLastSentAt>=30) || now-friendShareLastSentAt>=HouseholdPublisher.interval(speed:location.speed,
+              workoutChanged || (labelChanged && now-friendShareLastSentAt>=30) || now-friendShareLastSentAt>=HouseholdPublisher.interval(speed:location.speed,
                 foreground:UIApplication.shared.applicationState == .active,confirmation:false,
                 lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled,accuracy:location.horizontalAccuracy),
               location.horizontalAccuracy>=0,location.horizontalAccuracy<=100,
@@ -880,6 +883,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
             "p_longitude":location.coordinate.longitude,"p_accuracy":location.horizontalAccuracy]
         if device {
             payload["p_token"]=token;payload["p_captured_at"]=Self.shareTimeFormat.string(from:location.timestamp)
+            if workout || workoutChanged { payload["p_activity"] = workout ? "workout" : "idle" }
             if let label { payload["p_place_name"]=label.name;payload["p_place_since"]=Self.shareTimeFormat.string(from:Date(timeIntervalSince1970:label.since)) }
         } else { payload["p_enabled"]=true }
         guard let data=try? JSONSerialization.data(withJSONObject:payload) else {return}
@@ -912,7 +916,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
                     let failure=error != nil ? "network" : "http \((response as? HTTPURLResponse)?.statusCode ?? 0)"
                     if self.friendShareStatus != failure {self.recordDiagnostic("sharing","Friend location publication failed",details:["reason":failure])}
                     self.friendShareStatus=failure
-                } else {self.friendShareLastOkAt=Date().timeIntervalSince1970;self.friendShareStatus="ok";self.diagnosticSharingSuccesses+=1;self.friendShareSentPoint=sentPoint;self.friendShareSentLabel=label?.name}
+                } else {self.friendShareLastOkAt=Date().timeIntervalSince1970;self.friendShareStatus="ok";self.diagnosticSharingSuccesses+=1;self.friendShareSentPoint=sentPoint;self.friendShareSentLabel=label?.name;self.friendShareSentWorkout=workout}
             }
         }.resume()
     }
@@ -1090,7 +1094,11 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     // captured fix is available. A quiet location service is not a new fix.
     func confirmHouseholdLocation() {
         flushLiveTrail()
-        guard let fix = lastShareFix, locationMode != .passive, shareActivityChanged else { return }
+        guard let fix = lastShareFix, locationMode != .passive else { return }
+        if friendShareMode == "device", (sharedActivity == "workout") != friendShareSentWorkout {
+            publishFriendPosition(fix)
+        }
+        guard shareActivityChanged else { return }
         let capturedAt = fix.timestamp.timeIntervalSince1970
         guard HouseholdPublisher.statusFixIsUsable(capturedAt: capturedAt, passiveEndedAt: passiveEndedAt,
             now: Date().timeIntervalSince1970) else { return }

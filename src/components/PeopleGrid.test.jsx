@@ -181,3 +181,11 @@ it('shows a friend’s shared Home label and keeps stale fixes last-known',()=>{
  rerender(grid(person({location:{state:'off',placeName:'Home'}})));
  expect(screen.queryByText(/at Home/i)).not.toBeInTheDocument();
 });
+
+it('shows a workout icon only for a current workout',()=>{
+ const {rerender}=render(grid(person({location:{state:'live',activity:'Workout'}})));
+ expect(screen.getByRole('img',{name:'Workout'})).toBeVisible();
+ expect(screen.getByText('Workout')).toBeVisible();
+ rerender(grid(person({location:{state:'stale',lastKnownActivity:'Workout'}})));
+ expect(screen.queryByRole('img',{name:'Workout'})).not.toBeInTheDocument();
+});

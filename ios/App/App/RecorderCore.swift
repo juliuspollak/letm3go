@@ -2387,6 +2387,7 @@ enum HouseholdPublisher {
     }
     static func movement(_ activity: String) -> String? {
         switch activity {
+        case "Gym", "Strength training", "Pilates", "Rope skipping", "Other": return "workout"
         case "Driving": return "driving"
         case "Walking", "Hiking": return "walking"
         case "Running": return "running"
