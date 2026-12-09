@@ -10,6 +10,9 @@ final class KiteDiagnosticInbox {
     static let maxPackageBytes = KiteDiagnostic.maxSessionBytes
     private var presenting = false
     private var offered = Set<URL>()
+    private var activePackage: URL?
+    private let storageQueue = DispatchQueue(label: "letm3go.kite-inbox")
+    private let deletedOwnersKey = "letm3go.kite-inbox.deleted-owners"
 
     private func directory(for owner: UUID) -> URL {
         FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -19,14 +22,18 @@ final class KiteDiagnosticInbox {
 
     func deletePackages(for ownerID: String) {
         guard let owner = UUID(uuidString: ownerID) else { return }
-        try? FileManager.default.removeItem(at: directory(for: owner))
+        storageQueue.sync {
+            var deleted = Set(UserDefaults.standard.stringArray(forKey: deletedOwnersKey) ?? [])
+            deleted.insert(owner.uuidString)
+            UserDefaults.standard.set(Array(deleted), forKey: deletedOwnersKey)
+            try? FileManager.default.removeItem(at: directory(for: owner))
+        }
     }
 
     // Runs inside didReceive(file:): iOS removes the file when that returns, so copy synchronously.
     func receive(_ file: WCSessionFile) {
         guard let id = file.metadata?["id"] as? String, UUID(uuidString: id) != nil,
               let ownerID = file.metadata?["ownerID"] as? String, let owner = UUID(uuidString: ownerID) else { return }
-        let directory = directory(for: owner)
         let size = (try? file.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
         guard size > 22, size <= Self.maxPackageBytes,
               let handle = try? FileHandle(forReadingFrom: file.fileURL), let magic = try? handle.read(upToCount: 4), magic == Data([0x50, 0x4B, 0x03, 0x04]) else {
@@ -34,6 +41,14 @@ final class KiteDiagnosticInbox {
             return
         }
         try? handle.close()
+        storageQueue.sync {
+            guard !(UserDefaults.standard.stringArray(forKey: deletedOwnersKey) ?? []).contains(owner.uuidString) else { return }
+            storePackage(file, id: id, owner: owner, requestedExport: file.metadata?["requestedExport"] as? Bool == true)
+        }
+    }
+
+    private func storePackage(_ file: WCSessionFile, id: String, owner: UUID, requestedExport: Bool) {
+        let directory = directory(for: owner)
         let target = directory.appendingPathComponent("kite-diagnostic-\(id).zip")
         let staging = directory.appendingPathComponent("\(UUID().uuidString).partial")
         let files = FileManager.default
@@ -54,7 +69,10 @@ final class KiteDiagnosticInbox {
         }
         // Acknowledge only after the copy is durable.
         WCSession.default.transferUserInfo(["kiteDiagnosticAck": id])
-        DispatchQueue.main.async { self.presentWhenActive() }
+        DispatchQueue.main.async {
+            if requestedExport, self.activePackage != target { self.offered.remove(target) }
+            self.presentWhenActive()
+        }
     }
 
     func presentWhenActive() {
@@ -70,6 +88,7 @@ final class KiteDiagnosticInbox {
         while let next = top.presentedViewController { top = next }
         guard !top.isBeingDismissed, !top.isBeingPresented, top.viewIfLoaded?.window != nil else { return }
         presenting = true
+        activePackage = package
         offered.insert(package)
         let sheet = UIActivityViewController(activityItems: [package], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = top.view
@@ -77,6 +96,7 @@ final class KiteDiagnosticInbox {
             DispatchQueue.main.async {
                 guard let self else { return }
                 func advance() {
+                    self.activePackage = nil
                     self.presenting = false
                     DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { self.presentWhenActive() }
                 }

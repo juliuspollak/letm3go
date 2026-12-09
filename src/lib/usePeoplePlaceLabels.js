@@ -10,9 +10,9 @@ export function usePeoplePlaceLabels(people,{enabled,scope}){
  const queue=useRef(Promise.resolve());
  const available=enabled&&recorderAvailable();
  const targets=available?people.flatMap(({userId,position,location,locationAt})=>{
-  if(!userId||location?.state!=='live'||location.home||location.verifiedHome||location.savedPlace||location.placeName||
+  if(!userId||!['live','stale'].includes(location?.state)||location.home||location.verifiedHome||location.savedPlace||location.placeName||
      !Number.isFinite(position?.latitude)||!Number.isFinite(position?.longitude))return [];
-  const moving=MOVING.includes(location.activity)||(Number.isFinite(location.speedKmh)&&location.speedKmh>=8);
+  const moving=location.state==='live'&&(MOVING.includes(location.activity)||(Number.isFinite(location.speedKmh)&&location.speedKmh>=8));
   const {latitude,longitude,accuracy}=position;
   const coarse=Number.isFinite(accuracy)&&accuracy>100;
   const precision=coarse?2:moving?3:4;

@@ -173,3 +173,19 @@ it('shares a workout with an accepted friend and clears it when the workout ends
  await publish('idle');
  expect((await read(c)).rows).toEqual([{activity:null}]);
 });
+
+it('refreshes and clears workout status without refreshing an old GPS fix',async()=>{
+ await as('authenticated',a,'select public.set_friend_location(true,-34.59,150.87,10)');
+ const token=(await as('authenticated',a,'select * from public.issue_my_friend_location_token()')).rows[0].publish_token;
+ await db.exec(`reset role;update public.friend_presence_shares set updated_at=now()-interval '30 minutes' where user_id='${a}'`);
+ const read=async user=>(await as('authenticated',user,`select updated_at,workout_age from public.my_friend_locations() where user_id='${a}'`)).rows;
+ const [before]=await read(c);
+ const beat=(running,at)=>as('anon','',`select public.publish_workout_heartbeat('${token}','friend',${running},${at}) as ok`);
+ expect((await beat(true,"now()-interval '1 second'")).rows[0].ok).toBe(true);
+ const [active]=await read(c);
+ expect(active.updated_at).toEqual(before.updated_at);
+ expect(active.workout_age).toBeLessThan(10);
+ expect(await read(b)).toEqual([]);
+ await beat(false,'now()');
+ expect((await read(c))[0]).toMatchObject({updated_at:before.updated_at,workout_age:null});
+});

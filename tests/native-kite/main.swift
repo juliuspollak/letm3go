@@ -144,6 +144,9 @@ let rs = try! JSONDecoder().decode(KiteSummary.self, from: Data(contentsOf: rsto
 check(!rs.complete && rs.endReason == "recovered-after-interruption", "recovered is flagged incomplete")
 check(rs.streams["accelerometer"]!.count > 3000 && rs.streams["accelerometer"]!.count <= 5000, "flushed rows recovered, torn line ignored")
 check(rstore.recoverAll().isEmpty, "recovery is idempotent")
+check(!rstore.isApproved(rm.sessionID), "an interrupted recording cannot transfer before the ride is saved")
+try! rstore.approve(rm.sessionID)
+check(rstore.isApproved(rm.sessionID), "approval is durable after the ride is saved")
 _ = try! KitePackage.build(store: rstore, id: rm.sessionID)
 
 // storage bounds

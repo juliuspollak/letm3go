@@ -42,7 +42,7 @@ struct KiteDiagnosticView: View {
                         Text("\(WatchFormat.clock(r.durationSeconds)) · \(r.bytes / 1024) KB" + (r.complete ? "" : " · incomplete")).font(.caption)
                         Text(r.delivered ? "On iPhone" : (r.lastError ?? "Not on iPhone yet")).font(.caption2).foregroundStyle(r.delivered ? .green : .orange)
                         HStack {
-                            Button("Send") { kite.send(r.id) }
+                            Button("Send") { kite.send(r.id, requestedExport: true) }
                             Button("Delete", role: .destructive) { kite.delete(r.id) }
                         }.font(.caption2)
                     }

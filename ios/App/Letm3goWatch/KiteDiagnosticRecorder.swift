@@ -80,8 +80,20 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
     }
 
     func finish(rideID: String, discard: Bool = false) {
-        guard self.rideID == rideID else { return }
-        close(reason: discard ? "ride-discarded" : "ride-finished", discard: discard)
+        if self.rideID == rideID { close(reason: discard ? "ride-discarded" : "ride-finished", discard: discard) }
+        for id in store.sessionIDs() where store.rideID(of: id) == rideID {
+            if discard {
+                delete(id)
+            } else {
+                do {
+                    try store.approve(id)
+                    send(id)
+                } catch {
+                    message = "Diagnostic could not be marked ready to send"
+                }
+            }
+        }
+        refreshRecordings()
     }
 
     private func close(reason: String, discard: Bool = false) {
@@ -97,9 +109,7 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
         }
         refreshSnapshot(final: created)
         guard store.hasSummary(created.id) else { message = "Recording could not be saved"; return }
-        message = "Saved on Watch. Packaging…"
-        refreshRecordings()
-        send(created.id)
+        message = "Saved on Watch"
     }
 
     // MARK: sensors
@@ -248,8 +258,12 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
         }
     }
 
-    func send(_ id: String) {
+    func send(_ id: String, requestedExport: Bool = false) {
         guard id != activeID, !packaging.contains(id) else { return }
+        guard store.isApproved(id) else {
+            message = "Finish the workout before sending its diagnostic."
+            return
+        }
         guard let owner = store.owner(of: id), owner == WatchConnectivitySession.shared.ownerID else {
             message = "This diagnostic has no signed-in owner on this Watch."
             return
@@ -271,7 +285,7 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
                     self.ledger.noteFailure(id, error: "Watch connectivity not active"); self.message = "iPhone link not active; recording kept"; self.refreshRecordings(); return
                 }
                 self.ledger.noteAttempt(id, now: Date().timeIntervalSince1970)
-                WCSession.default.transferFile(zip, metadata: ["kind": "kiteDiagnostic", "id": id, "ownerID": owner, "bytes": store.size(of: id)])
+                WCSession.default.transferFile(zip, metadata: ["kind": "kiteDiagnostic", "id": id, "ownerID": owner, "bytes": store.size(of: id), "requestedExport": requestedExport])
                 self.message = "Sending to iPhone…"
                 self.refreshRecordings()
             }
@@ -291,7 +305,7 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
     func retryUndelivered() {
         refreshRecordings()
         guard let owner = WatchConnectivitySession.shared.ownerID else { return }
-        for r in recordings where !r.delivered && store.owner(of: r.id) == owner && ledger.canSend(r.id, now: Date().timeIntervalSince1970) {
+        for r in recordings where !r.delivered && store.isApproved(r.id) && store.owner(of: r.id) == owner && ledger.canSend(r.id, now: Date().timeIntervalSince1970) {
             send(r.id)
         }
     }

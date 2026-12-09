@@ -30,7 +30,8 @@ export function useFriendLocations(owner,online){
    if(setting.error||locations.error)throw Error('Friend locations are unavailable until the database migration is applied.');
    setEnabled(setting.data===true&&!hasPendingRevoke(owner));setPeople(previous=>keepIfSame((locations.data||[]).map(row=>{
     const cached=previous.find(old=>old.user_id===row.user_id&&old.updated_at===row.updated_at);
-    return cached?{...cached,...row}:stampPosition(row);
+    const stamped=stampPosition(row);
+    return cached?{...cached,...row,workoutReceivedMonotonicMs:stamped.workoutReceivedMonotonicMs}:stamped;
    }))(previous));setError('');setReady(true);
   }catch(e){
    if(sequence!==refreshSequence.current.latest)return;

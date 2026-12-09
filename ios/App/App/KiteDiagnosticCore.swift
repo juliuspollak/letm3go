@@ -271,6 +271,24 @@ final class KiteSessionStore {
         ((try? FileManager.default.contentsOfDirectory(atPath: root.path)) ?? []).filter { UUID(uuidString: $0) != nil || $0.hasPrefix("kite-") }.sorted()
     }
 
+    func rideID(of id: String) -> String? {
+        let manifest = directory(id).appendingPathComponent("manifest.json")
+        guard let data = try? Data(contentsOf: manifest) else { return nil }
+        return (try? JSONDecoder().decode(KiteManifest.self, from: data))?.rideID
+    }
+
+    func approve(_ id: String) throws {
+        try Data().write(to: directory(id).appendingPathComponent("approved"), options: .atomic)
+    }
+
+    func isApproved(_ id: String) -> Bool {
+        if FileManager.default.fileExists(atPath: directory(id).appendingPathComponent("approved").path) { return true }
+        // Older workouts wrote this end reason only after the ride was saved.
+        guard let bytes = try? Data(contentsOf: directory(id).appendingPathComponent("summary.json")),
+              let summary = try? JSONDecoder().decode(KiteSummary.self, from: bytes) else { return false }
+        return summary.endReason == "ride-finished"
+    }
+
     func owner(of id: String) -> String? {
         try? String(contentsOf: directory(id).appendingPathComponent("owner.txt"), encoding: .utf8)
     }

@@ -189,3 +189,11 @@ it('shows a workout icon only for a current workout',()=>{
  rerender(grid(person({location:{state:'stale',lastKnownActivity:'Workout'}})));
  expect(screen.queryByRole('img',{name:'Workout'})).not.toBeInTheDocument();
 });
+
+it('labels an older map position as last near the matched locality',()=>{
+ const known=person({nearbyPlace:'Bulli Tops',location:{state:'stale',ageSeconds:1800}});
+ const {rerender}=render(grid(known));
+ expect(screen.getByText('Last near Bulli Tops')).toBeVisible();
+ rerender(grid({...known,location:{state:'off'}}));
+ expect(screen.queryByText(/Bulli Tops/)).not.toBeInTheDocument();
+});

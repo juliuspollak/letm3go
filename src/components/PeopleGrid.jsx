@@ -91,7 +91,8 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
  const savedPlace=location?.savedPlace;
  const sharedPlaceName=current||lastKnown?savedPlace?.name||location?.placeName:null;
  const savedPlaceLabel=sharedPlaceName?`${lastKnown?'Last at':'At'} ${sharedPlaceName}`:null;
- const nearbyLabel=current&&!atHome&&!savedPlace&&!location?.placeName&&person.nearbyPlace?`Near ${person.nearbyPlace}`:null;
+ const nearbyLabel=(current||lastKnown)&&!atHome&&!sharedPlaceName&&person.nearbyPlace
+  ?`${lastKnown?'Last near':'Near'} ${person.nearbyPlace}`:null;
  const sharedHome=sharedPlaceName?.trim().toLowerCase()==='home';
  const SavedPlaceIcon=PLACE_ICONS[savedPlace?.icon]?.Icon||(sharedHome?House:null);
  const age=lastKnown?shortAge(location?.ageSeconds):'';
@@ -101,12 +102,12 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
  ].filter(mode=>mode.time):[];
  const destination=lastKnown?'last known location':'current location';
  const travelDescription=travel.length?`Estimated travel to ${destination}. ${travel.map(({label,time})=>`${label}: ${time}`).join(', ')}`:'';
- const activity=current&&location?.activity
+ const workingOut=(current||lastKnown)&&location?.activity==='Workout';
+ const activity=(current||workingOut)&&location?.activity
   ?location.activity
   :location?.lastKnownActivity?`Last activity: ${location.lastKnownActivity}`:null;
  const locationDescription=[atHome?(lastKnown?'Last verified at home':'At home'):lastKnown?'Last known location':null,
   status?.text==='At home'?null:status?.text,activity&&!status?.text?.includes(activity)?activity:null,nearbyLabel,person.distance].filter(Boolean).join('. ');
- const workingOut=current&&location?.activity==='Workout';
  const placeLabel=savedPlaceLabel||nearbyLabel||(workingOut?'Workout':null);
  const LocationIcon=atHome?House:status?.tone==='off'?ShieldOff:location?.state==='waiting'||person.self&&status?.tone==='none'?Clock3:status?.tone==='issue'?TriangleAlert:current||lastKnown?MapPin:MapPinOff;
  const refresh=refreshFeedback[person.refreshLabel];

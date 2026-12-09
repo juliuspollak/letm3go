@@ -255,8 +255,12 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     }
     // Only where the server takes the field. Otherwise it could never count as sent,
     // and every fix would go out as a change of status.
+    private var locationShareActivity: String? {
+        let activity = sharedActivity
+        return activity == "workout" ? nil : activity
+    }
     var shareActivityChanged: Bool {
-        liveShareSendsActivity && HouseholdPublisher.activityChanged(sent:liveShareSentActivity,current:sharedActivity)
+        liveShareSendsActivity && HouseholdPublisher.activityChanged(sent:liveShareSentActivity,current:locationShareActivity)
     }
     var liveShareInFlight = false
     var liveShareRetryAt: Double = 0
@@ -282,7 +286,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     // relaunched phone keeps sharing; "session": the one-hour access token.
     var friendShareMode = "session"
     var friendShareSentLabel: String?
-    var friendShareSentWorkout = false
+    private var workoutHeartbeats: [String: (token: String, running: Bool, sent: Double)] = [:]
     var lastLocationCheckinAt: Double = 0
     var ownerID: String?
     var uiUnlocked = false
@@ -829,7 +833,8 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     // the server, sign-out or account deletion.
     func disableFriendLiveSharing(forget: Bool = false) {
         if forget, let owner = ownerID { try? AccountKeychain.set(Self.friendPublisherKey(owner), data: nil) }
-        friendShareMode="session";friendShareSentPoint=nil;friendShareSentLabel=nil;friendShareSentWorkout=false
+        friendShareMode="session";friendShareSentPoint=nil;friendShareSentLabel=nil
+        workoutHeartbeats.removeValue(forKey: "friend")
         friendShareToken=nil;friendShareEndpoint=nil;friendShareApiKey=nil
         friendShareTokenExpiresAt=0;friendShareLastSentAt=0;friendShareInFlight=false;friendShareStatus="";friendShareSentPoint=nil
         if liveShareToken == nil, !manualRecordingLive { stopContinuousLocation(reason:"Friend location sharing turned off") }
@@ -867,12 +872,10 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         // it belongs to. A change of label goes out at once, not at the next interval.
         let label=device ? friendPlaceLabel(for:location) : nil
         let labelChanged=device && label?.name != friendShareSentLabel
-        let workout=device && sharedActivity=="workout"
-        let workoutChanged=device && workout != friendShareSentWorkout
         guard !accountSuspended,!accountDeleting,
               let token=friendShareToken,let endpoint=friendShareEndpoint,let apiKey=friendShareApiKey,
               now<friendShareTokenExpiresAt-60,!friendShareInFlight,
-              workoutChanged || (labelChanged && now-friendShareLastSentAt>=30) || now-friendShareLastSentAt>=HouseholdPublisher.interval(speed:location.speed,
+              (labelChanged && now-friendShareLastSentAt>=30) || now-friendShareLastSentAt>=HouseholdPublisher.interval(speed:location.speed,
                 foreground:UIApplication.shared.applicationState == .active,confirmation:false,
                 lowPower:ProcessInfo.processInfo.isLowPowerModeEnabled,accuracy:location.horizontalAccuracy),
               location.horizontalAccuracy>=0,location.horizontalAccuracy<=100,
@@ -883,7 +886,6 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
             "p_longitude":location.coordinate.longitude,"p_accuracy":location.horizontalAccuracy]
         if device {
             payload["p_token"]=token;payload["p_captured_at"]=Self.shareTimeFormat.string(from:location.timestamp)
-            if workout || workoutChanged { payload["p_activity"] = workout ? "workout" : "idle" }
             if let label { payload["p_place_name"]=label.name;payload["p_place_since"]=Self.shareTimeFormat.string(from:Date(timeIntervalSince1970:label.since)) }
         } else { payload["p_enabled"]=true }
         guard let data=try? JSONSerialization.data(withJSONObject:payload) else {return}
@@ -916,7 +918,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
                     let failure=error != nil ? "network" : "http \((response as? HTTPURLResponse)?.statusCode ?? 0)"
                     if self.friendShareStatus != failure {self.recordDiagnostic("sharing","Friend location publication failed",details:["reason":failure])}
                     self.friendShareStatus=failure
-                } else {self.friendShareLastOkAt=Date().timeIntervalSince1970;self.friendShareStatus="ok";self.diagnosticSharingSuccesses+=1;self.friendShareSentPoint=sentPoint;self.friendShareSentLabel=label?.name;self.friendShareSentWorkout=workout}
+                } else {self.friendShareLastOkAt=Date().timeIntervalSince1970;self.friendShareStatus="ok";self.diagnosticSharingSuccesses+=1;self.friendShareSentPoint=sentPoint;self.friendShareSentLabel=label?.name}
             }
         }.resume()
     }
@@ -974,6 +976,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         lastPublisherObservation = accepted
     }
     func publishLivePosition(_ location: CLLocation) {
+        publishWorkoutHeartbeat()
         publishFriendPosition(location)
         let age=Date().timeIntervalSince1970-location.timestamp.timeIntervalSince1970
         // A fix queued while offline is still the newest thing this phone knows;
@@ -1094,19 +1097,52 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     // captured fix is available. A quiet location service is not a new fix.
     func confirmHouseholdLocation() {
         flushLiveTrail()
-        guard let fix = lastShareFix, locationMode != .passive else { return }
-        if friendShareMode == "device", (sharedActivity == "workout") != friendShareSentWorkout {
-            publishFriendPosition(fix)
-        }
-        guard shareActivityChanged else { return }
+        publishWorkoutHeartbeat()
+        guard let fix = lastShareFix, locationMode != .passive, shareActivityChanged else { return }
         let capturedAt = fix.timestamp.timeIntervalSince1970
         guard HouseholdPublisher.statusFixIsUsable(capturedAt: capturedAt, passiveEndedAt: passiveEndedAt,
             now: Date().timeIntervalSince1970) else { return }
         sendHouseholdLocation(fix, confirmation: true)
     }
+    private func publishWorkoutHeartbeat() {
+        guard storeOpened, ownerID != nil, !accountSuspended, !accountDeleting else { return }
+        let running = sharedActivity == "workout"
+        let now = Date().timeIntervalSince1970
+        let credentials = [
+            ("household", liveShareMode == "device", liveShareToken, liveShareEndpoint, liveShareApiKey, liveShareTokenExpiresAt),
+            ("friend", friendShareMode == "device", friendShareToken, friendShareEndpoint, friendShareApiKey, friendShareTokenExpiresAt)
+        ]
+        for (channel, device, token, endpoint, key, expiry) in credentials {
+            guard device, let token, let endpoint, let key, now < expiry - 60 else { continue }
+            let last = workoutHeartbeats[channel]
+            let sameToken = last?.token == token
+            guard running || (sameToken && last?.running == true) else { continue }
+            if sameToken, last?.running == running, now - (last?.sent ?? 0) < 40 { continue }
+            let payload: [String: Any] = ["p_token": token, "p_channel": channel, "p_running": running,
+                "p_observed_at": Self.shareTimeFormat.string(from: Date(timeIntervalSince1970: now))]
+            guard let data = try? JSONSerialization.data(withJSONObject: payload) else { continue }
+            var request = URLRequest(url: endpoint.deletingLastPathComponent().appendingPathComponent("publish_workout_heartbeat"))
+            request.httpMethod = "POST"
+            request.httpBody = data
+            request.timeoutInterval = 12
+            request.setValue(key, forHTTPHeaderField: "apikey")
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            workoutHeartbeats[channel] = (token, running, now)
+            let requestOwner = ownerID
+            URLSession.shared.dataTask(with: request) { [weak self] body, response, error in
+                guard error != nil || (response as? HTTPURLResponse)?.statusCode != 200 ||
+                    String(decoding: body ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) != "true" else { return }
+                DispatchQueue.main.async {
+                    guard let self, self.ownerID == requestOwner, self.workoutHeartbeats[channel]?.sent == now else { return }
+                    self.workoutHeartbeats[channel] = (token, running ? true : (last?.running ?? true), now - 25)
+                }
+            }.resume()
+        }
+    }
+
     func sendHouseholdLocation(_ location: CLLocation, confirmation: Bool) {
         let now=Date().timeIntervalSince1970
-        let activity=sharedActivity
+        let activity=locationShareActivity
         let statusChanged=shareActivityChanged
         // A migration may have been applied since the previous 404. Probe again
         // on a slow cadence instead of losing activity until the next launch.

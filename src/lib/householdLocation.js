@@ -38,7 +38,7 @@ export function freshnessVisibility(hidden,wall=Date.now(),monotonic=performance
  hiddenClock=null;
 }
 export function stampPosition(row,receivedAtMs=Date.now(),receivedMonotonicMs=freshnessNow()){
- return {...row,receivedAtMs,receivedMonotonicMs};
+ return {...row,receivedAtMs,receivedMonotonicMs,workoutReceivedMonotonicMs:receivedMonotonicMs};
 }
 function captureAge(row,nowMs,monotonicMs){
  const captured=Date.parse(row.location_at);
@@ -55,6 +55,12 @@ export function memberActivities(presence=[],members=[],nowMs=Date.now(),monoton
  for(const member of members){
   const age=captureAge(member,nowMs,monotonicMs);
   if(!member.sharing_enabled&&member.sharing_enabled!==undefined){delete shared[member.user_id];continue;}
+  const workoutElapsed=Number.isFinite(monotonicMs)&&Number.isFinite(member.workoutReceivedMonotonicMs)
+   ?Math.max(0,monotonicMs-member.workoutReceivedMonotonicMs)/1000:0;
+  if(Number.isFinite(member.workout_age)&&member.workout_age>=0&&member.workout_age+workoutElapsed<NATIVE_ACTIVITY_TTL_SECONDS){
+   shared[member.user_id]='Workout';
+   continue;
+  }
   if(age==null||age>NATIVE_ACTIVITY_TTL_SECONDS){delete shared[member.user_id];continue;}
   if(member.activity===undefined){
    const label=legacy.get(member.user_id);

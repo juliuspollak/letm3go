@@ -1,11 +1,11 @@
 import {walkingDuration} from './walkingDuration.js';
-import {chosenDay,matchesDate} from './activityFilters.js';
+import {chosenDay,matchesJournalDate} from './activityFilters.js';
 import {shiftMapDay} from './mapLayers.js';
 
 // Keep the Home summary in sync with the default Activities listing.
 export function homeJourneysForDay(journeys,archivedIDs,selection,today){
  const archived=new Set(archivedIDs);
- return journeys.filter(journey=>!journey.readOnly&&!archived.has(journey.id)&&matchesDate(journey,selection,today));
+ return journeys.filter(journey=>!journey.readOnly&&!archived.has(journey.id)&&matchesJournalDate(journey,selection,today));
 }
 
 // Allocate only the recorded portion falling inside the selected local calendar
@@ -25,7 +25,15 @@ export function dailyJourneyTotals(journeys,selection,today){
   for(const part of parts){
    const distance=Math.max(0,Number(part.distanceMeters)||0);
    const duration=walkingDuration(part)?.moving??Math.max(0,Number(part.durationSeconds)||0);
+   const mode=journey.recordingMode??journey.sourceRecords?.[0]?.recordingMode;
    const from=part.startedAt,to=part.endedAt;
+   if(mode==='manual'||mode==='historical'){
+    if(!matchesJournalDate(journey,selection,today))continue;
+    distanceMeters+=distance;
+    durationSeconds+=duration;
+    if(part.distanceEstimate)estimated=true;
+    continue;
+   }
    if(Number.isFinite(from)&&Number.isFinite(to)&&to>from){
     const overlap=Math.max(0,Math.min(to,end)-Math.max(from,start));
     // Recorded duration can differ from elapsed time (e.g. pauses). Distribute

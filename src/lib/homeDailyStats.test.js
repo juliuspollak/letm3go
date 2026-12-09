@@ -66,3 +66,13 @@ it('uses explicit walking movement alongside unchanged cycling, driving and lega
  const legacy={...walk,details:{},durationSeconds:300};
  expect(dailyJourneyTotals([walk,drive,cycle,legacy],'2026-11-03',today).durationSeconds).toBe(3000);
 });
+
+it('keeps a late-finished manual activity and its totals on its start day',()=>{
+ const startedAt=new Date('2026-11-03T10:00:00').getTime()/1000;
+ const endedAt=new Date('2026-11-06T08:00:00').getTime()/1000;
+ const activity={id:'late',recordingMode:'manual',startedAt,endedAt,durationSeconds:3600,distanceMeters:4000};
+ expect(homeJourneysForDay([activity],[],'today','2026-11-06')).toEqual([]);
+ const recorded=homeJourneysForDay([activity],[],'2026-11-03','2026-11-06');
+ expect(recorded).toEqual([activity]);
+ expect(dailyJourneyTotals(recorded,'2026-11-03','2026-11-06')).toMatchObject({count:1,durationSeconds:3600,distanceMeters:4000});
+});

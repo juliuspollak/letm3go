@@ -31,3 +31,10 @@ it('excludes saved locations and ignores lookups that finish after sharing stops
  await act(async()=>resolve({label:'Bulli'}));
  expect(result.current).toEqual({});
 });
+
+it('can name the same last known position the map still shows',async()=>{
+ lookup.mockResolvedValueOnce({label:'Bulli Tops'});
+ const {result}=mount([{...live,location:{state:'stale',lastKnownActivity:'Driving'}}]);
+ await waitFor(()=>expect(result.current.friend).toBe('Bulli Tops'));
+ expect(lookup).toHaveBeenCalledWith(expect.objectContaining({moving:false}));
+});
