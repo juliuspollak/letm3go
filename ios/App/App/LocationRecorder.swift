@@ -780,6 +780,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         if forget, let owner = ownerID { try? AccountKeychain.set(Self.householdPublisherKey(owner), data: nil) }
         liveShareToken=nil;liveShareEndpoint=nil;liveShareApiKey=nil;liveShareMode="session"
         liveShareTokenExpiresAt=0;liveShareLastSentAt=0;liveShareInFlight=false;lastShareFix=nil;liveShareSentPoint=nil;liveShareSentActivity=nil;liveGps.reset()
+        workoutHeartbeats.removeValue(forKey: "household")
         liveShareRetryAt=0;liveShareSendsActivity=true;liveShareSendsCaptureTime=true
         liveShareSendsActivityRetryAt=0;liveShareSendsCaptureTimeRetryAt=0
         // Stop local publishing now, without waiting for a network reply. An

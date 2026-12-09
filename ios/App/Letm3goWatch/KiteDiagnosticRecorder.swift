@@ -260,13 +260,18 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
 
     func send(_ id: String, requestedExport: Bool = false) {
         guard id != activeID, !packaging.contains(id) else { return }
-        guard store.isApproved(id) else {
-            message = "Finish the workout before sending its diagnostic."
-            return
-        }
         guard let owner = store.owner(of: id), owner == WatchConnectivitySession.shared.ownerID else {
             message = "This diagnostic has no signed-in owner on this Watch."
             return
+        }
+        // The live workout's own file waits until the ride is saved; a session left
+        // behind by a crash or a capped recording is released here instead.
+        guard store.readyToSend(id, liveRide: rideID) else {
+            message = "Finish the workout before sending its diagnostic."
+            return
+        }
+        if !store.isApproved(id) {
+            do { try store.approve(id) } catch { message = "Diagnostic could not be marked ready to send"; return }
         }
         // Never queue the same package twice while the first is still in flight.
         if WCSession.isSupported(), WCSession.default.outstandingFileTransfers.contains(where: { $0.file.metadata?["id"] as? String == id }) { return }
@@ -305,7 +310,7 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
     func retryUndelivered() {
         refreshRecordings()
         guard let owner = WatchConnectivitySession.shared.ownerID else { return }
-        for r in recordings where !r.delivered && store.isApproved(r.id) && store.owner(of: r.id) == owner && ledger.canSend(r.id, now: Date().timeIntervalSince1970) {
+        for r in recordings where !r.delivered && store.readyToSend(r.id, liveRide: rideID) && store.owner(of: r.id) == owner && ledger.canSend(r.id, now: Date().timeIntervalSince1970) {
             send(r.id)
         }
     }

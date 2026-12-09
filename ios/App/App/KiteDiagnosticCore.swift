@@ -289,6 +289,17 @@ final class KiteSessionStore {
         return summary.endReason == "ride-finished"
     }
 
+    // A package travels once its own workout is over: `liveRide` is the workout this
+    // Watch is recording right now, so its file waits until the ride is saved. A
+    // session whose workout no longer exists here (a crash, a capped recording, a ride
+    // that was abandoned) has nothing left to wait for, or it would sit on the Watch
+    // until it was deleted by hand.
+    func readyToSend(_ id: String, liveRide: String?) -> Bool {
+        if isApproved(id) { return true }
+        guard let liveRide else { return true }
+        return rideID(of: id) != liveRide
+    }
+
     func owner(of id: String) -> String? {
         try? String(contentsOf: directory(id).appendingPathComponent("owner.txt"), encoding: .utf8)
     }

@@ -149,6 +149,19 @@ try! rstore.approve(rm.sessionID)
 check(rstore.isApproved(rm.sessionID), "approval is durable after the ride is saved")
 _ = try! KitePackage.build(store: rstore, id: rm.sessionID)
 
+// a package travels once its own workout is over, never while it is still recording
+var cappedManifest = manifest(); cappedManifest.rideID = "ride-1"
+let cstore = tempStore()
+let cappedSession = try! KiteRecordingSession(store: cstore, manifest: cappedManifest, wall: { clock.wall }, mono: { clock.mono })
+_ = cappedSession.finish(reason: "max-duration")
+check(!cstore.readyToSend(cappedManifest.sessionID, liveRide: "ride-1"), "a capped recording waits while its workout is still recording")
+check(cstore.readyToSend(cappedManifest.sessionID, liveRide: "ride-2"), "a recording from another workout is not held back")
+check(cstore.readyToSend(cappedManifest.sessionID, liveRide: nil), "with nothing recording, a saved recording can go")
+let oldManifest = manifest()
+let oldSession = try! KiteRecordingSession(store: cstore, manifest: oldManifest, wall: { clock.wall }, mono: { clock.mono })
+_ = oldSession.finish(reason: "recovered-after-interruption")
+check(!cstore.isApproved(oldManifest.sessionID) && cstore.readyToSend(oldManifest.sessionID, liveRide: "ride-1"), "a recording with no workout ID is never held by the live workout")
+
 // storage bounds
 let bstore = tempStore()
 check(bstore.canStart().ok, "empty store can start")
