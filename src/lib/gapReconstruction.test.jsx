@@ -168,6 +168,20 @@ describe('road estimates when an activity is saved',()=>{
   expect(mock.road).not.toHaveBeenCalled();
   expect(project([old],meta.roads)[0].distanceEstimate.confidence).toBe('road');
  },20000);
+ it('repairs a missing shared road on a recently completed drive without redoing its places',async()=>{
+  const trip=threeGapDrive('repair');
+  const shift=Date.now()/1000-3600-trip.startedAt;
+  trip.startedAt+=shift;
+  trip.points=trip.points.filter(p=>p.segment<=1).map(p=>({...p,timestamp:p.timestamp+shift}));
+  trip.endedAt=trip.points.at(-1).timestamp;
+  const [gap]=routeGaps(trip);
+  mock.road.mockResolvedValue({routes:[roadFor(gap)]});
+  const meta={...emptyGrouping(OWNER),enrichFrom:Date.now(),enriched:{[trip.id]:Date.now()}};
+  const {server}=await run([trip],meta);
+  await waitFor(()=>expect(server.metadata.roads[gapKey(trip.id,gap)]?.status).toBe('route'));
+  expect(server.metadata.distanceSummaries[trip.id].summary.roadGaps).toBe(1);
+  expect(mock.lookup).not.toHaveBeenCalled();
+ });
  it('offline: keeps what it had, schedules a retry and shows the straight-line estimate meanwhile',async()=>{
   const trip=threeGapDrive();mock.road.mockRejectedValue(new Error('Road routes are unavailable: NSURLErrorDomain:-1009'));
   const {server}=await run([trip],cachedPlaces([trip]));

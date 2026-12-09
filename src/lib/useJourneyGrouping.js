@@ -52,8 +52,14 @@ export function useJourneyGrouping({owner,activities,processingActivities=activi
  // in progress and provisional stops are still changing and wait until finalised.
  const enrichFrom=metadata.enrichFrom;
  const settled=t=>t.source!=='cloud'&&t.geometryLoaded!==false&&Number.isFinite(enrichFrom)&&t.endedAt!=null&&t.endedAt*1000>=enrichFrom&&t.state!=='recording'&&t.details?.provisional!==true&&(!(t.ownerID||t.owner_id)||(t.ownerID||t.owner_id)===owner);
+ // Recent owner recordings can have missing road estimates even if older
+ // enrichment finished or preceded its cutoff. Repair roads without looking
+ // up places again. Viewers never generate roads from masked coordinates.
+ const roadRepairCutoff=initialCutoff-30*86400000;
+ const recentOwned=t=>t.source!=='cloud'&&t.geometryLoaded!==false&&t.endedAt*1000>=roadRepairCutoff&&
+  t.state!=='recording'&&t.details?.provisional!==true&&(!(t.ownerID||t.owner_id)||(t.ownerID||t.owner_id)===owner);
  // Not keyed on the done markers: saving them must not restart a run part-way.
- const fingerprint=JSON.stringify([enrichFrom,processingActivities.filter(settled).map(t=>[t.id,t.updatedAt,t.points?.length])]);
+ const fingerprint=JSON.stringify([enrichFrom,processingActivities.filter(t=>settled(t)||recentOwned(t)).map(t=>[t.id,t.updatedAt,t.points?.length])]);
  useEffect(()=>{
   if(!recorderAvailable()||!owner)return;let alive=true,timer;
   // Answers are saved to Supabase as they are found. One that cannot be saved (offline)
@@ -90,13 +96,17 @@ export function useJourneyGrouping({owner,activities,processingActivities=activi
    // Eligible: finished after the account's cutoff and not yet marked done. A cloud
    // backup receipt says nothing about enrichment: the backup often finishes first,
    // and treating it as "already processed" left every such activity untagged.
-   const todo=processingActivities.filter(t=>settled(t)&&!current.current.enriched?.[t.id]&&!pending.enriched[t.id]&&sync.read().cache?.work?.[t.id]?.state!=='done').sort((a,b)=>b.startedAt-a.startedAt);
+   const todo=processingActivities.flatMap(t=>{
+    const full=settled(t)&&!current.current.enriched?.[t.id]&&!pending.enriched[t.id]&&sync.read().cache?.work?.[t.id]?.state!=='done';
+    const gaps=full||recentOwned(t)?routeGaps(t):[];
+    return full||gaps.some(gap=>{const record=road(gapKey(t.id,gap));return !record||record.retryAfter;})?[{t,full,gaps}]:[];
+   }).sort((a,b)=>b.t.startedAt-a.t.startedAt);
    let roadLookups=0,next=Infinity;
-   for(const t of todo){
+   for(const {t,full,gaps} of todo){
     if(!alive)return;
-    await sync.write(latest=>({cache:{...latest.cache,work:{...latest.cache.work,[t.id]:{state:'pending',at:Date.now()}}}}));
+    if(full)await sync.write(latest=>({cache:{...latest.cache,work:{...latest.cache.work,[t.id]:{state:'pending',at:Date.now()}}}}));
     let waiting=false;
-    const points=t.points||[];
+    const points=full?(t.points||[]):[];
     if(points.length){
      const context={owner,metadata:current.current,places,vehicles,telemetry:[]};
      const stops=nativeStops(t,context),stopIndexes=new Set(stops.map(stop=>stop.pointIndex));
@@ -120,7 +130,7 @@ export function useJourneyGrouping({owner,activities,processingActivities=activi
     }
     // Road estimates for this activity's GPS gaps (gapReconstruction.js), within
     // the cache budget; past it the straight line stands, clearly marked.
-    for(const gap of routeGaps(t)){
+    for(const gap of gaps){
      if(!alive)return;
      const key=gapKey(t.id,gap);let record=road(key);
      // A road already found while the drive was being recorded is kept, not asked for again.
@@ -136,6 +146,17 @@ export function useJourneyGrouping({owner,activities,processingActivities=activi
      catch{if(!alive)return;result=failedRecord(record);}
      await hold('roads',key,result);
      if(result.retryAfter){waiting=true;next=Math.min(next,result.retryAfter);}
+    }
+    if(!full){
+     if(!waiting){
+      const records={...current.current.roads,...pending.roads};
+      const summary=distanceSnapshot(t,estimatedDistance(t,records));
+      const saved=current.current.distanceSummaries?.[t.id];
+      if(saved?.presentation)summary.presentation=saved.presentation;
+      await hold('distanceSummaries',t.id,summary);
+     }
+     if(alive)await flush();
+     continue;
     }
     // Done: the distance summary is saved once, with the done marker, so the list never rescans this activity's GPS.
     // Cloud-backed lists also save the lightweight presentation of gap-free routes.
