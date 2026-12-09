@@ -1,5 +1,5 @@
 import {activityLabel,sameActivity} from './activityNames.js';
-import {journeyOnDay,RANGE_DAYS,RANGE_OPTIONS,shiftMapDay,validDay} from './mapLayers.js';
+import {journeyOnDay,localDay,RANGE_DAYS,RANGE_OPTIONS,shiftMapDay,validDay} from './mapLayers.js';
 
 // One date selection: 'all', 'today', a calendar day, or a rolling range ('7d').
 // The arrows, the date picker and the filter panel all write this same value, so
@@ -19,6 +19,19 @@ export function matchesDate(trip,date,today,nowMs=Date.now()){
  if(RANGE_DAYS[date])return (trip.endedAt||trip.startedAt||0)>=nowMs/1000-RANGE_DAYS[date]*86400;
  const day=chosenDay(date,today);
  return day?journeyOnDay(trip,day):true;
+}
+
+// A manually recorded or entered activity belongs to its start day in the
+// journal, even if it was left paused and only finished days later.
+export function matchesJournalDate(trip,date,today,nowMs=Date.now()){
+ const start=trip.startedAt;
+ const mode=trip.recordingMode??trip.sourceRecords?.[0]?.recordingMode;
+ if((mode==='manual'||mode==='historical')&&Number.isFinite(start)){
+  const day=localDay(new Date(start*1000));
+  const selected=chosenDay(date,today);
+  return selected?day===selected:matchesDate({startedAt:start},date,today,nowMs);
+ }
+ return matchesDate(trip,date,today,nowMs);
 }
 
 // For a mouse, keyboard or screen reader. A date input opens from its own calendar icon

@@ -13,7 +13,7 @@ import {householdActivity} from './lib/peopleMap.js';
 import {activityLabel,activityCode,sameActivity} from './lib/activityNames.js';
 import PersonAvatar from './components/PersonAvatar.jsx';
 import {mapControls,panelChange,toolbarChange} from './lib/mapToolbar.js';
-import {activeFilterCount,activityToolbar,canShiftForward,chosenDay,dateLabel,matchesDate,openDatePicker,shiftDate,DEFAULT_TRIP_DATE} from './lib/activityFilters.js';
+import {activeFilterCount,activityToolbar,canShiftForward,chosenDay,dateLabel,matchesDate,matchesJournalDate,openDatePicker,shiftDate,DEFAULT_TRIP_DATE} from './lib/activityFilters.js';
 import FilterToolbar from './components/FilterToolbar.jsx';
 import {activityChoices,loadMapView,mapViewJourneys,saveMapView} from './lib/mapLayers.js';
 import {useMapOverview} from './lib/useMapOverview.js';
@@ -308,7 +308,7 @@ function PrivateApp(){
  },[session.user.id,auth.preferences.notificationsEnabled]);
  const journalDate=tab==='Trips'?(tripSearchOpen&&query.trim()?'all':dayFilter):tab==='Map'?(mapView.routes==='today'?'today':mapView.day||(/d$/.test(mapView.range)?mapView.range:'all')):homeDay;
  const cloudJournal=useCloudJourneyPage({owner:session.user.id,sync:journeySync,date:journalDate,query:tab==='Trips'?query:'',activity:tab==='Trips'?filter:tab==='Map'?mapView.activity||'All activities':'All activities',sort:tab==='Trips'?sortPreference:'newest',equipment:tab==='Trips'?equipmentFilter:null,favourites:tab==='Trips'&&favouritesOnly?saved:null,archived:archivedTrips,showArchived:tab==='Trips'&&showArchived});
- const localIDs=useMemo(()=>localGroupingActivities.filter(trip=>matchesDate(trip,journalDate,new Date().toLocaleDateString('en-CA'))).sort((a,b)=>b.startedAt-a.startedAt).slice(0,50).map(trip=>trip.id),[localGroupingActivities,journalDate]);
+ const localIDs=useMemo(()=>localGroupingActivities.filter(trip=>(tab==='Trips'?matchesJournalDate:matchesDate)(trip,journalDate,new Date().toLocaleDateString('en-CA'))).sort((a,b)=>b.startedAt-a.startedAt).slice(0,50).map(trip=>trip.id),[localGroupingActivities,journalDate,tab]);
  const detailIDs=useMemo(()=>{
   const ids=selected?.sourceRecords?.map(s=>s.id)|| (selected?[selected.id]:[]);
   return [...new Set(ids.flatMap(id=>id.startsWith('linked:')?[id,id.slice(7)]:[id]))];
@@ -597,7 +597,7 @@ function PrivateApp(){
  // promises more activities than the list would show for it. Only the source choice itself is left out.
  const scopedRows=useMemo(()=>activityRows.filter(t=>
   (t.isShared?(!showArchived&&!favouritesOnly&&!activeEquipmentFilter):(showArchived?archivedTrips.includes(t.id):!archivedTrips.includes(t.id))&&(!favouritesOnly||saved.includes(t.id)))&&
-  (searchingAllDates||matchesDate(t,dayFilter,today))&&
+  (searchingAllDates||matchesJournalDate(t,dayFilter,today))&&
   (filter==='All activities'||sameActivity(t.activity,filter))&&
   (!activeEquipmentFilter||tripUsesEquipment(t,vehicles,activeEquipmentFilter))&&
   `${t.searchIndex||''} ${activityLabel(t.activity)} ${activityCode(t.activity)} ${t.title} ${t.ownerName||''} ${t.location||''} ${t.date} ${t.collection||''} ${t.notes||''} ${(t.tags||[]).join(' ')} ${t.isShared?'Shared':''} ${t.isShared?'':tripEquipmentLabel(t,vehicles)}`.toLowerCase().includes(query.toLowerCase())

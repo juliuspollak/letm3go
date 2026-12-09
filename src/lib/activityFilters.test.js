@@ -1,6 +1,6 @@
 import {readFileSync} from 'node:fs';
 import {expect,it,vi} from 'vitest';
-import {DEFAULT_TRIP_DATE,activeFilterCount,activityToolbar,canShiftForward,chosenDay,dateLabel,matchesDate,openDatePicker,shiftDate} from './activityFilters.js';
+import {DEFAULT_TRIP_DATE,activeFilterCount,activityToolbar,canShiftForward,chosenDay,dateLabel,matchesDate,matchesJournalDate,openDatePicker,shiftDate} from './activityFilters.js';
 const today='2026-10-30';
 const none={activity:'All activities',date:'all',favourites:false,archived:false,equipment:''};
 const toolbar=over=>activityToolbar({...none,open:true,category:null,activities:['All activities','MTB'],archivedCount:0,sort:'newest',equipmentOptions:[],today,...over});
@@ -24,6 +24,12 @@ it('matches each observed segment, not the gap between them',()=>{
  expect(matchesDate(grouped,'2026-10-20',today)).toBe(true);
  expect(matchesDate(grouped,'2026-10-21',today)).toBe(false);
  expect(matchesDate(grouped,'2026-10-22',today)).toBe(true);
+});
+it.each(['manual','historical'])('keeps %s activities on the day they started',recordingMode=>{
+ const trip={recordingMode,startedAt:local('2026-10-29','09'),endedAt:local(today,'07')};
+ expect(matchesJournalDate(trip,'2026-10-29',today)).toBe(true);
+ expect(matchesJournalDate(trip,'today',today)).toBe(false);
+ expect(matchesJournalDate(trip,'all',today)).toBe(true);
 });
 it('reads a rolling range the way the Map does',()=>{
  const now=local(today,'12')*1000;
