@@ -29,7 +29,7 @@ const card=()=>screen.getByRole('region',{name:'Daily activity summary'});
 it('refreshes shared locations when pulling down from the top of Home',async()=>{
  setup([]);
  friends.refresh.mockClear();
- const heading=screen.getByRole('heading',{name:'Your day. Your way.'});
+ const heading=screen.getByRole('heading',{name:'Your day'});
  const pull=target=>{
   fireEvent.touchStart(target,{touches:[{clientX:30,clientY:120}]});
   fireEvent.touchEnd(target,{touches:[],changedTouches:[{clientX:33,clientY:210}]});
@@ -53,7 +53,7 @@ it('updates a friend with a fresh shared position and preserves another friendâ€
  });
  const {rerender}=setup([]);
  const tile=name=>screen.getByRole('img',{name:`${name} avatar`}).closest('.person-tile');
- const heading=screen.getByRole('heading',{name:'Your day. Your way.'});
+ const heading=screen.getByRole('heading',{name:'Your day'});
  expect(tile('Ann')).toHaveTextContent('22m ago');
  expect(tile('Kim')).toHaveTextContent('22m ago');
  fireEvent.touchStart(heading,{touches:[{clientX:30,clientY:120}]});
@@ -75,7 +75,7 @@ it('shows which tiles were affected when the server rejects the refresh request'
  friends.people=[{...point,user_id:'ann',display_name:'Ann'},{...point,user_id:'kim',display_name:'Kim'}];
  requestLocations.mockRejectedValueOnce(new Error('RPC missing'));
  setup([]);
- const heading=screen.getByRole('heading',{name:'Your day. Your way.'});
+ const heading=screen.getByRole('heading',{name:'Your day'});
  fireEvent.touchStart(heading,{touches:[{clientX:30,clientY:120}]});
  fireEvent.touchEnd(heading,{touches:[],changedTouches:[{clientX:33,clientY:210}]});
  expect(await screen.findByText('Could not send location requests.')).toBeInTheDocument();
@@ -89,7 +89,7 @@ it('allows a queued check-in time to get a fix before reading back locations',as
   friends.people=[{user_id:'ann',display_name:'Ann',latitude:-34.5,longitude:150.9,updated_at:new Date().toISOString()}];
   requestLocations.mockResolvedValueOnce(1);
   setup([]);
-  const heading=screen.getByRole('heading',{name:'Your day. Your way.'});
+  const heading=screen.getByRole('heading',{name:'Your day'});
   await act(async()=>{
    fireEvent.touchStart(heading,{touches:[{clientX:30,clientY:120}]});
    fireEvent.touchEnd(heading,{touches:[],changedTouches:[{clientX:33,clientY:210}]});
@@ -113,7 +113,7 @@ it('reconciles a delayed observation after a read failure and starts a fresh bas
  friends.people=[point];
  friends.refresh.mockRejectedValueOnce(new Error('Read failed'));
  const {rerender}=setup([]);
- const heading=screen.getByRole('heading',{name:'Your day. Your way.'});
+ const heading=screen.getByRole('heading',{name:'Your day'});
  const pull=()=>{
   fireEvent.touchStart(heading,{touches:[{clientX:30,clientY:120}]});
   fireEvent.touchEnd(heading,{touches:[],changedTouches:[{clientX:33,clientY:210}]});
@@ -143,10 +143,10 @@ it('toggles the theme and keeps the theme button pressed state in sync',()=>{
  expect(document.documentElement).toHaveAttribute('data-theme','light');
 });
 
-it('keeps the heading and subheading, with no separate Last activity card and no duplicated activity', ()=>{
+it('keeps a short heading and one activity card', ()=>{
  setup([trip('a','Morning walk',at(0,8,15))]);
- expect(screen.getByRole('heading',{name:'Your day. Your way.',level:1})).toBeTruthy();
- expect(screen.getByText('A little movement. A little perspective. Your day at a glance.')).toBeTruthy();
+ expect(screen.getByRole('heading',{name:'Your day',level:1})).toBeTruthy();
+ expect(screen.queryByText(/A little movement/)).toBeNull();
  expect(screen.queryByText(/YOUR DAY, OUT THERE/)).toBeNull();
  expect(screen.queryByRole('heading',{name:'Last activity'})).toBeNull();
  expect(screen.getAllByText('Morning walk')).toHaveLength(1); // only in the Today card
@@ -156,7 +156,7 @@ it('orders the page: header with recording status, heading, Today card, Friends'
  const {container}=setup([trip('a','Morning walk',at(0,8,15))],{recordingHealth:{status:'ready'}});
  const header=container.querySelector('.topbar');
  expect(within(header).getByRole('button',{name:/Recording status/})).toBeTruthy();
- const order=[header,screen.getByRole('heading',{name:'Your day. Your way.'}),card(),screen.getByRole('heading',{name:'Friends'})];
+ const order=[header,screen.getByRole('heading',{name:'Your day'}),card(),screen.getByRole('heading',{name:'Friends'})];
  for(let i=1;i<order.length;i++)expect(order[i-1].compareDocumentPosition(order[i])&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 it('keeps the recording status reachable in the header and opens the existing health details', ()=>{
