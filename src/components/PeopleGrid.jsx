@@ -89,11 +89,13 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
  const lastKnown=(location?.state||person.state)==='stale'||status?.tone==='stale'||status?.lastKnown===true;
  const current=!lastKnown&&(location?.state==='live'||status?.tone==='live'||atHome);
  const savedPlace=location?.savedPlace;
- const savedPlaceLabel=savedPlace?`${lastKnown?'Last at':'At'} ${savedPlace.name}`:null;
+ const sharedPlaceName=current||lastKnown?savedPlace?.name||location?.placeName:null;
+ const savedPlaceLabel=sharedPlaceName?`${lastKnown?'Last at':'At'} ${sharedPlaceName}`:null;
  const nearbyLabel=current&&!atHome&&!savedPlace&&!location?.placeName&&person.nearbyPlace?`Near ${person.nearbyPlace}`:null;
- const SavedPlaceIcon=PLACE_ICONS[savedPlace?.icon]?.Icon;
+ const sharedHome=sharedPlaceName?.trim().toLowerCase()==='home';
+ const SavedPlaceIcon=PLACE_ICONS[savedPlace?.icon]?.Icon||(sharedHome?House:null);
  const age=lastKnown?shortAge(location?.ageSeconds):'';
- const travel=!atHome&&(current||lastKnown)?[
+ const travel=!atHome&&!sharedHome&&(current||lastKnown)?[
   ...travelModes.map(([label,key,Icon])=>({label,Icon,time:travelDuration(person[key])})),
   {label:'Snail',Icon:Snail,time:snailDuration(person.walkSeconds)},
  ].filter(mode=>mode.time):[];
@@ -143,7 +145,7 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
     {refresh?.tone==='refreshing'&&<circle className="person-refresh-arc" cx="50" cy="50" r="49.25" pathLength="100" strokeDasharray="29 71"/>}
    </svg>
    {age&&<span className="person-freshness" aria-hidden="true">{age}</span>}
-   {travel.length>0?<TravelTimes travel={travel} destination={destination}/>:!savedPlace&&<span className="person-location-icon" role="img" aria-label={locationDescription||'Location unavailable'}><LocationIcon size={18} aria-hidden="true"/></span>}
+   {travel.length>0?<TravelTimes travel={travel} destination={destination}/>:!savedPlaceLabel&&<span className="person-location-icon" role="img" aria-label={locationDescription||'Location unavailable'}><LocationIcon size={18} aria-hidden="true"/></span>}
    {RefreshIcon&&<button type="button" className="person-edge person-refresh" aria-haspopup="dialog" aria-label={`${shown}: ${person.refreshLabel}. Show refresh details`} onClick={event=>openPanel('refresh',event)}>
     <span className="person-edge-icon"><RefreshIcon size={12} aria-hidden="true"/></span>
    </button>}

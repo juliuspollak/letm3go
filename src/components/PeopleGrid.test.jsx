@@ -171,3 +171,13 @@ it('puts a nearby place below the name and gives saved places priority',()=>{
  expect(screen.getByText('At Work')).toBeVisible();
  expect(screen.queryByText('Near Warilla Grove, Warilla')).not.toBeInTheDocument();
 });
+
+it('shows a friend’s shared Home label and keeps stale fixes last-known',()=>{
+ const {rerender}=render(grid(person({location:{state:'live',placeName:'Home'},...times})));
+ expect(screen.getByText('At Home')).toBeVisible();
+ expect(avatar().querySelector('.person-travel')).toBeNull();
+ rerender(grid(person({location:{state:'stale',placeName:'Home',ageSeconds:1680}})));
+ expect(screen.getByText('Last at Home')).toBeVisible();
+ rerender(grid(person({location:{state:'off',placeName:'Home'}})));
+ expect(screen.queryByText(/at Home/i)).not.toBeInTheDocument();
+});
