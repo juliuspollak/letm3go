@@ -100,3 +100,12 @@ it('uses the shared saved-place match without making old fixes look current',()=
  expect(older.location).toMatchObject({state:'stale',savedPlace:{id:'home',icon:'home'}});
  expect(older.short).toMatch(/^Last at Home/);
 });
+
+it('classifies shared Home using the visible location freshness',()=>{
+ const friend={user_id:'e',display_name:'Em',source:'friend',place_name:' HOME ',position:{latitude:-34,longitude:151},ageSeconds:20};
+ const person=state=>homePeople({friends:[{...friend,state}]}).at(0);
+ expect(person('live').homeState).toBe('current');
+ expect(person('stale').homeState).toBe('last-known');
+ expect(person('off')).toMatchObject({homeState:null,position:null,location:{placeName:null}});
+ expect(person('unavailable')).toMatchObject({homeState:null,position:null,location:{placeName:null}});
+});

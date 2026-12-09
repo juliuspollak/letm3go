@@ -314,7 +314,7 @@ it('a merge and a later split of the same pair leave one confirmed choice',async
 const selectiveOwner='99999999-9999-4999-8999-999999999999';
 const selectiveID=i=>`d${String(i).padStart(7,'0')}-0000-4000-8000-000000000000`;
 const sqlValue=value=>value===null?'null':Array.isArray(value)?`array[${value.map(sqlValue).join(',')}]::text[]`:typeof value==='string'?`'${value.replaceAll("'","''")}'`:String(value);
-const selectiveRPC=async (args,owner=selectiveOwner)=> (await as('authenticated',owner,`select public.journey_metadata_snapshot(${Object.entries({p_owner:owner,...args}).map(([key,value])=>`${key}=>${sqlValue(value)}`).join(',')}) as data`)).rows[0].data;
+const selectiveRPC=async (args,owner=selectiveOwner)=> (await as('authenticated',owner,`select public.${Object.hasOwn(args,'p_journal_dates')?'journey_metadata_date_page':'journey_metadata_snapshot'}(${Object.entries({p_owner:owner,...args}).map(([key,value])=>`${key}=>${sqlValue(value)}`).join(',')}) as data`)).rows[0].data;
 it('selectively lists a 5000-activity account without downloading historical geometry',async()=>{
  await db.exec(`reset role; insert into auth.users values('${selectiveOwner}','{}');
   insert into public.journey_metadata_state(owner_id,enrich_from,revision) values('${selectiveOwner}',1700000000000,1);
@@ -463,4 +463,29 @@ it('syncs private Pilates and Strength training classifications and preserves ex
  await mine(a,{activities:[{ref:'pilates-session',type:'Pilates'},{ref:'rope-session',type:'Rope skipping'},{ref:'strength-session',type:'Strength training'}]});
  expect((await as('authenticated',a,"select ref,type from public.journey_activity_metadata where ref in ('pilates-session','rope-session','strength-session') order by ref")).rows).toEqual([{ref:'pilates-session',type:'Pilates'},{ref:'rope-session',type:'Rope skipping'},{ref:'strength-session',type:'Strength training'}]);
  expect((await as('authenticated',b,"select type from public.journey_activity_metadata where ref='pilates-session'")).rows).toEqual([]);
+});
+
+it('filters manual and historical activities by local start-day bounds before advancing the cloud cursor',async()=>{
+ const owner='4b74c551-b63e-44d8-ab10-55a56d51c7aa';
+ await db.exec(`reset role;insert into auth.users values('${owner}','{}');
+  insert into public.activities(id,owner_id,title,activity,recording_mode,started_at,ended_at,distance_meters,duration_seconds)
+   select ('e'||lpad(i::text,7,'0')||'-0000-4000-8000-000000000000')::uuid,'${owner}','Walk '||i,'Walking',
+    case when i=0 then 'automatic' when i%3=0 then 'watch' when i%3=1 then 'historical' else 'manual' end,
+    case when i>60 then '2026-10-03T13:59Z'::timestamptz else '2026-10-03T14:00Z'::timestamptz end + i*interval '1 second'
+     - case when i>60 then interval '1 hour' else interval '0 seconds' end,
+    '2026-10-05T18:00Z',1000,3600 from generate_series(0,120) i;`);
+ // Start of Sydney's 23-hour spring-forward day.
+ const ids=page=>page.pageRefs;
+ const filter={p_refs:[],p_list:true,p_journal_dates:true,p_from:'2026-10-03T14:00Z',p_to:'2026-10-04T13:00Z'};
+ const first=await selectiveRPC({...filter,p_sort:'distance'},owner);
+ expect(ids(first)).toHaveLength(50);
+ expect(ids(first)[0]).toBe(selectiveID(60).replace(/^d/,'e'));
+ const {at,id,metric}=first.nextActivity;
+ const second=await selectiveRPC({...filter,p_sort:'distance',p_before:at,p_before_id:id,p_before_metric:metric},owner);
+ expect(ids(second)).toHaveLength(11);
+ expect(second.nextActivity).toBeNull();
+ const next=await selectiveRPC({...filter,p_from:filter.p_to,p_to:'2026-10-05T13:00Z'},owner);
+ expect(ids(next)).toEqual([selectiveID(0).replace(/^d/,'e')]);
+ const map=await selectiveRPC({...filter,p_journal_dates:false,p_from:filter.p_to,p_to:'2026-10-05T13:00Z'},owner);
+ expect(ids(map)).toHaveLength(50);
 });

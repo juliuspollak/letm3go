@@ -2278,6 +2278,20 @@ enum PublisherFixPolicy {
     }
 }
 
+// The most recent request for one sharing credential. The database orders
+// requests by observation time, while the device ignores superseded replies.
+struct WorkoutHeartbeatAttempt: Equatable {
+    let token: String
+    let running: Bool
+    let sent: Double
+
+    func clearRetry(previous: Self?, latest: Self?, now: Double) -> Self? {
+        guard !running, latest == self, let previous, previous.running,
+              previous.token == token, now - previous.sent < 120 else { return nil }
+        return previous
+    }
+}
+
 enum HouseholdPublisher {
     // A phone with no evidence of movement is deliberately slow: writes while
     // parked add battery cost and Realtime traffic but no visible movement.

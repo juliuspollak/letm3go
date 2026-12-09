@@ -113,6 +113,8 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
         let equipment = ownerID != nil && recorder.ownerID == ownerID ? WatchEquipmentCatalog.encode(recorder.watchEquipment) : []
         var context: [String: Any] = ["ownerID": ownerID ?? "", "version": 5, "equipment": equipment,
                                       "recording": currentPresence().dictionary, "acknowledgements": (state.acknowledgements ?? []).map(\.dictionary)]
+        let deletedDiagnosticOwners = KiteDiagnosticInbox.shared.deletedOwners
+        if !deletedDiagnosticOwners.isEmpty { context["deletedDiagnosticOwners"] = deletedDiagnosticOwners }
         // Left out while the journal is closed: the Watch keeps what it has, and
         // never mistakes a locked account for one with no activities.
         loadSegmentCatalogue()

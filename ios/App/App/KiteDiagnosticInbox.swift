@@ -20,6 +20,10 @@ final class KiteDiagnosticInbox {
             .appendingPathComponent(owner.uuidString, isDirectory: true)
     }
 
+    var deletedOwners: [String] {
+        storageQueue.sync { UserDefaults.standard.stringArray(forKey: deletedOwnersKey) ?? [] }
+    }
+
     func deletePackages(for ownerID: String) {
         guard let owner = UUID(uuidString: ownerID) else { return }
         storageQueue.sync {

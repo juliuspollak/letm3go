@@ -307,8 +307,8 @@ function PrivateApp(){
  // eslint-disable-next-line react-hooks/exhaustive-deps -- asked once per installation
  },[session.user.id,auth.preferences.notificationsEnabled]);
  const journalDate=tab==='Trips'?(tripSearchOpen&&query.trim()?'all':dayFilter):tab==='Map'?(mapView.routes==='today'?'today':mapView.day||(/d$/.test(mapView.range)?mapView.range:'all')):homeDay;
- const cloudJournal=useCloudJourneyPage({owner:session.user.id,sync:journeySync,date:journalDate,query:tab==='Trips'?query:'',activity:tab==='Trips'?filter:tab==='Map'?mapView.activity||'All activities':'All activities',sort:tab==='Trips'?sortPreference:'newest',equipment:tab==='Trips'?equipmentFilter:null,favourites:tab==='Trips'&&favouritesOnly?saved:null,archived:archivedTrips,showArchived:tab==='Trips'&&showArchived});
- const localIDs=useMemo(()=>localGroupingActivities.filter(trip=>(tab==='Trips'?matchesJournalDate:matchesDate)(trip,journalDate,new Date().toLocaleDateString('en-CA'))).sort((a,b)=>b.startedAt-a.startedAt).slice(0,50).map(trip=>trip.id),[localGroupingActivities,journalDate,tab]);
+ const cloudJournal=useCloudJourneyPage({owner:session.user.id,sync:journeySync,date:journalDate,journalDates:tab!=='Map',query:tab==='Trips'?query:'',activity:tab==='Trips'?filter:tab==='Map'?mapView.activity||'All activities':'All activities',sort:tab==='Trips'?sortPreference:'newest',equipment:tab==='Trips'?equipmentFilter:null,favourites:tab==='Trips'&&favouritesOnly?saved:null,archived:archivedTrips,showArchived:tab==='Trips'&&showArchived});
+ const localIDs=useMemo(()=>localGroupingActivities.filter(trip=>(tab==='Map'?matchesDate:matchesJournalDate)(trip,journalDate,new Date().toLocaleDateString('en-CA'))).sort((a,b)=>b.startedAt-a.startedAt).slice(0,50).map(trip=>trip.id),[localGroupingActivities,journalDate,tab]);
  const detailIDs=useMemo(()=>{
   const ids=selected?.sourceRecords?.map(s=>s.id)|| (selected?[selected.id]:[]);
   return [...new Set(ids.flatMap(id=>id.startsWith('linked:')?[id,id.slice(7)]:[id]))];
@@ -447,7 +447,7 @@ function PrivateApp(){
  const homeRoutePeople=useMemo(()=>everyone.slice(0,HOME_PEOPLE),[everyone]);
  const visibleRoutePeople=useMemo(()=>{
   const people=tab==='Home'?homeRoutePeople:everyone;
-  return tab==='Map'?people:people.filter(person=>!person.location.home&&!person.location.verifiedHome);
+  return tab==='Map'?people:people.filter(person=>!person.homeState&&person.position);
  },[tab,homeRoutePeople,everyone]);
  const tilesVisible=tab==='Home'||tab==='Social';
  const tileRoutesEnabled=tilesVisible&&['always','whenInUse'].includes(recording.state.permission)&&!mapLocation.error;
@@ -467,7 +467,7 @@ function PrivateApp(){
   const timer=setTimeout(()=>setLocationRefresh(null),30000);
   return()=>clearTimeout(timer);
  },[locationRefresh]);
- const homeFriends=useMemo(()=>homeRoutePeople.map(person=>({...peopleById.get(person.userId),refreshLabel:refreshLabel(person,locationRefresh),poke:pokeStates[person.userId],receivedPoke:tab==='Home'&&incomingPoke?.actor_id===person.userId,onSelect:()=>openPersonOnMap(person),onPoke:()=>void pokePerson(person),actionLabel:`Show ${person.name||'them'} on the Map.`})),[homeRoutePeople,peopleById,locationRefresh,pokePerson,pokeStates,incomingPoke,tab,openPersonOnMap]);
+ const homeFriends=useMemo(()=>homeRoutePeople.map(person=>({...peopleById.get(person.userId),refreshLabel:refreshLabel(person,locationRefresh),poke:pokeStates[person.userId],receivedPoke:tab==='Home'&&incomingPoke?.actor_id===person.userId,onSelect:person.position?()=>openPersonOnMap(person):null,onPoke:()=>void pokePerson(person),actionLabel:`Show ${person.name||'them'} on the Map.`})),[homeRoutePeople,peopleById,locationRefresh,pokePerson,pokeStates,incomingPoke,tab,openPersonOnMap]);
  // The selected person keeps their live details when they are in the live-location lists. Completed days do not
  // depend on live sharing, so the Map does not drop the person (or lose their cache) because they stopped sharing
  // a location; what a viewer may still see is decided by the server (signals and revalidation in usePersonDay).

@@ -1422,7 +1422,12 @@ check(deliveredPayload == nil, "the delivered payload is removed")
 check(WatchQueuePolicy.statusRemovesEntry("duplicate") && !WatchQueuePolicy.statusRemovesEntry("parked"), "only terminal acknowledgements retire a ride")
 // A ride already handed to the outbox is never reopened as an unfinished ride.
 try draftStore.save(restoredRide!)
+let restartedRideStore = WatchRideDraftStore(directory: rideDirectory)
+let pendingAfterRestart = try restartedRideStore.pendingRideID()
+check(pendingAfterRestart == restoredRide!.id, "a relaunch keeps a recoverable ride's diagnostic on Watch")
 try draftStore.markQueued(restoredRide!)
+let pendingAfterHandoff = try restartedRideStore.pendingRideID()
+check(pendingAfterHandoff == nil, "a durable handoff releases the diagnostic after restart")
 let restorableDraft = try draftStore.loadRestorable()
 check(restorableDraft == nil, "a queued ride is not reopened as an active draft")
 let clearedDraft = try draftStore.load()
@@ -5936,3 +5941,14 @@ do {
     check(CrossDeviceRecording.automaticOwner(ended, ownerID: nil, now: 6000) == nil, "watch: the ended session no longer suppresses automatic recording")
 }
 print("Final native assertion count including background location: \(assertions)")
+
+do {
+    let running = WorkoutHeartbeatAttempt(token: "owner-token", running: true, sent: 100)
+    let clear = WorkoutHeartbeatAttempt(token: "owner-token", running: false, sent: 116)
+    let resumed = WorkoutHeartbeatAttempt(token: "owner-token", running: true, sent: 119)
+    let replaced = WorkoutHeartbeatAttempt(token: "new-token", running: false, sent: 116)
+    check(clear.clearRetry(previous: running, latest: clear, now: 121) == running, "a failed workout clear retries while the prior heartbeat could be visible")
+    check(clear.clearRetry(previous: running, latest: resumed, now: 121) == nil, "a delayed clear failure cannot overwrite a resumed workout")
+    check(clear.clearRetry(previous: running, latest: replaced, now: 121) == nil, "a replaced credential invalidates delayed clear retries")
+    check(clear.clearRetry(previous: running, latest: clear, now: 220) == nil, "clear retries stop once the workout has expired")
+}

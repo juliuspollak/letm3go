@@ -286,7 +286,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     // relaunched phone keeps sharing; "session": the one-hour access token.
     var friendShareMode = "session"
     var friendShareSentLabel: String?
-    private var workoutHeartbeats: [String: (token: String, running: Bool, sent: Double)] = [:]
+    private var workoutHeartbeats: [String: WorkoutHeartbeatAttempt] = [:]
     var lastLocationCheckinAt: Double = 0
     var ownerID: String?
     var uiUnlocked = false
@@ -1105,7 +1105,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
             now: Date().timeIntervalSince1970) else { return }
         sendHouseholdLocation(fix, confirmation: true)
     }
-    private func publishWorkoutHeartbeat() {
+    func publishWorkoutHeartbeat() {
         guard storeOpened, ownerID != nil, !accountSuspended, !accountDeleting else { return }
         let running = sharedActivity == "workout"
         let now = Date().timeIntervalSince1970
@@ -1128,14 +1128,19 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
             request.timeoutInterval = 12
             request.setValue(key, forHTTPHeaderField: "apikey")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            workoutHeartbeats[channel] = (token, running, now)
+            let attempt = WorkoutHeartbeatAttempt(token: token, running: running, sent: now)
+            workoutHeartbeats[channel] = attempt
             let requestOwner = ownerID
-            URLSession.shared.dataTask(with: request) { [weak self] body, response, error in
-                guard error != nil || (response as? HTTPURLResponse)?.statusCode != 200 ||
-                    String(decoding: body ?? Data(), as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines) != "true" else { return }
-                DispatchQueue.main.async {
-                    guard let self, self.ownerID == requestOwner, self.workoutHeartbeats[channel]?.sent == now else { return }
-                    self.workoutHeartbeats[channel] = (token, running ? true : (last?.running ?? true), now - 25)
+            URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
+                let status = (response as? HTTPURLResponse)?.statusCode
+                let transient = error != nil || status == 429 || (status ?? 0) >= 500
+                guard !running, transient else { return }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                    guard let self, self.ownerID == requestOwner,
+                          let retry = attempt.clearRetry(previous: last, latest: self.workoutHeartbeats[channel],
+                                                         now: Date().timeIntervalSince1970) else { return }
+                    self.workoutHeartbeats[channel] = retry
+                    self.publishWorkoutHeartbeat()
                 }
             }.resume()
         }
@@ -1355,6 +1360,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         }
         try storage!.save(trip)
         active = trip; lastError = ""; recoveryMessage = ""; accuracy = nil; lastFixAt = nil
+        publishWorkoutHeartbeat()
         recordDiagnostic("journey","Manual journey started")
         reconcileManualExclusion()
         WatchSessionManager.shared.noteRecorderChanged()
@@ -1768,6 +1774,7 @@ public class ManualRecorderPlugin: CAPPlugin, CAPBridgedPlugin {
             recorder.friendShareApiKey=apiKey;recorder.friendShareTokenExpiresAt=expiry
             recorder.friendShareMode="device";recorder.friendShareStatus=""
             recorder.storeFriendPublisher()
+            recorder.publishWorkoutHeartbeat()
             recorder.recordDiagnostic("sharing","Friend location sharing armed with a device credential")
             recorder.refreshAutomaticMonitoring()
             call.resolve();return
@@ -1791,6 +1798,7 @@ public class ManualRecorderPlugin: CAPPlugin, CAPBridgedPlugin {
             recorder.liveShareSendsActivity=true;recorder.liveShareSendsCaptureTime=true
             recorder.liveShareSendsActivityRetryAt=0;recorder.liveShareSendsCaptureTimeRetryAt=0
             recorder.storeHouseholdPublisher()
+            recorder.publishWorkoutHeartbeat()
             recorder.recordDiagnostic("sharing","Household location sharing armed with a device credential")
             recorder.refreshAutomaticMonitoring()
             call.resolve();return

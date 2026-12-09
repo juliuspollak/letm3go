@@ -4,12 +4,12 @@ import {recognitionSampleIndexes,lookupDue,cachedLookup,failedLookup} from './jo
 import {reconcileSources} from './fleetJourneys.js';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {buildJourneys,changeGrouping,emptyGrouping,placeKey,validateGrouping,internalStops,nativeStops} from './journeyGrouping.js';
-import {commitJourneyChanges} from './journeyMetadataStore.js';
+import {commitJourneyChanges,ensureJourneyScope} from './journeyMetadataStore.js';
 import {supabase} from './supabase.js';
 import {recorder,recorderAvailable} from './recorder.js';
 import {scopeKey} from './journeyCache.js';
 import {STOP_LOOKUP_VERSION} from './stopVenueRecognition.js';
-import {routeGaps,gapKey,roadLookupDue,roadRecord,failedRecord,estimatedDistance,distanceSnapshot} from './gapReconstruction.js';
+import {routeGaps,gapKey,roadLookupDue,roadRecord,failedRecord,estimatedDistance,distanceSnapshot,sameDistanceSummary} from './gapReconstruction.js';
 // Journey metadata is read from the cache of Supabase (`metadataValue`) and every change is
 // written to Supabase first (commitJourneyChanges); there is no local copy to edit and no
 // queue. Offline, a change is refused with a connection message.
@@ -99,11 +99,23 @@ export function useJourneyGrouping({owner,activities,processingActivities=activi
    const todo=processingActivities.flatMap(t=>{
     const full=settled(t)&&!current.current.enriched?.[t.id]&&!pending.enriched[t.id]&&sync.read().cache?.work?.[t.id]?.state!=='done';
     const gaps=full||recentOwned(t)?routeGaps(t):[];
-    return full||gaps.some(gap=>{const record=road(gapKey(t.id,gap));return !record||record.retryAfter;})?[{t,full,gaps}]:[];
+    if(full||gaps.some(gap=>{const record=road(gapKey(t.id,gap));return !record||record.retryAfter;}))return [{t,full,gaps}];
+    if(!gaps.length)return [];
+    const saved=current.current.distanceSummaries?.[t.id];
+    const summary=distanceSnapshot(t,estimatedDistance(t,current.current.roads,gaps,false));
+    return sameDistanceSummary(t,saved,summary)?[]:[{t,full,gaps,summary}];
    }).sort((a,b)=>b.t.startedAt-a.t.startedAt);
    let roadLookups=0,next=Infinity;
-   for(const {t,full,gaps} of todo){
+   for(const {t,full,gaps,summary:recoveredSummary} of todo){
     if(!alive)return;
+    // List scopes omit road records. Recover saved answers before asking the
+    // provider again, including when a prior write committed before its reply.
+    if(gaps.some(gap=>!road(gapKey(t.id,gap)))){
+     await ensureJourneyScope({client:supabase,owner,read:sync.read,write:sync.write},[t.id],[t.id],
+      {force:sync.read().cache?.work?.[t.id]?.state==='pending'});
+     if(!alive)return;
+     current.current=sync.read().metadata;
+    }
     if(full)await sync.write(latest=>({cache:{...latest.cache,work:{...latest.cache.work,[t.id]:{state:'pending',at:Date.now()}}}}));
     let waiting=false;
     const points=full?(t.points||[]):[];
@@ -150,10 +162,10 @@ export function useJourneyGrouping({owner,activities,processingActivities=activi
     if(!full){
      if(!waiting){
       const records={...current.current.roads,...pending.roads};
-      const summary=distanceSnapshot(t,estimatedDistance(t,records));
+      const summary=recoveredSummary??distanceSnapshot(t,estimatedDistance(t,records,gaps,false));
       const saved=current.current.distanceSummaries?.[t.id];
       if(saved?.presentation)summary.presentation=saved.presentation;
-      await hold('distanceSummaries',t.id,summary);
+      if(!sameDistanceSummary(t,saved,summary))await hold('distanceSummaries',t.id,summary);
      }
      if(alive)await flush();
      continue;

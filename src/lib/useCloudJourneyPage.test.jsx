@@ -64,3 +64,16 @@ it('keeps the cached metadata and reports a real network failure',async()=>{
  await waitFor(()=>expect(result.current.error).toContain('Network unavailable'));
  expect(sync.read().metadata.titles.old).toBe('Keep this title');
 });
+
+it('uses the date-page endpoint for the journal and retains compatibility with the previous server',async()=>{
+ const sync=await device();
+ mocked.rpc.mockImplementation(async(name)=>name==='journey_metadata_date_page'
+  ?{data:null,error:{code:'PGRST202',message:'Function not found'}}
+  :{data:answer()});
+ const page=renderHook(()=>useCloudJourneyPage({owner,sync,date:'2026-11-08'}));
+ await waitFor(()=>expect(page.result.current.ids).toEqual(['a']));
+ expect(mocked.rpc).toHaveBeenCalledWith('journey_metadata_date_page',expect.objectContaining({p_journal_dates:true}));
+ const legacy=mocked.rpc.mock.calls.find(([name])=>name==='journey_metadata_snapshot');
+ expect(legacy[1]).not.toHaveProperty('p_journal_dates');
+ expect(cloudPageRequest({date:'2026-11-08',journalDates:false})).not.toHaveProperty('p_journal_dates');
+});

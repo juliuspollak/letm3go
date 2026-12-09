@@ -181,3 +181,11 @@ it('counts locked-screen elapsed time when the monotonic clock paused',()=>{
  freshnessVisibility(false,wall+600000,start+1000);
  expect(memberLocationState(row,wall+600000,freshnessNow()+1000).state).toBe('stale');
 });
+
+it('expires a workout independently from an absent or outdated GPS fix',()=>{
+ const row=stampPosition({user_id:'a',sharing_enabled:true,workout_age:15,location_at:null},1000000,5000);
+ expect(memberLocationState(row,1000000,5000)).toMatchObject({state:'waiting',position:null});
+ expect(memberActivities([],[row],1000000,109999)).toEqual({a:'Workout'});
+ expect(memberActivities([],[row],1000000,110000)).toEqual({});
+ expect(memberActivities([],[{...row,sharing_enabled:false}],1000000,6000)).toEqual({});
+});

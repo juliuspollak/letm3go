@@ -32,6 +32,23 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
     private let motion = CMMotionManager()
     private let altimeter = CMAltimeter()
     private var packaging = Set<String>()
+    private let deletedOwnersKey = "letm3go.kite-inbox.deleted-owners"
+    private var deletedOwners: Set<String> {
+        Set(UserDefaults.standard.stringArray(forKey: deletedOwnersKey) ?? [])
+    }
+
+    @MainActor
+    func deletePackages(for owners: [String]) {
+        let removed = deletedOwners.union(owners.compactMap(WatchOwnership.normalize))
+        guard !removed.isEmpty else { return }
+        if removed != deletedOwners { UserDefaults.standard.set(removed.sorted(), forKey: deletedOwnersKey) }
+        if let id = activeID, let owner = store.owner(of: id), removed.contains(owner) {
+            close(reason: "account-deleted", discard: true)
+        }
+        for id in store.sessionIDs() where store.owner(of: id).map(removed.contains) == true {
+            delete(id)
+        }
+    }
     private var timer: Timer?
     private var lastTick: Double?
     static let requestedHz = 100.0
@@ -47,6 +64,7 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
     // MARK: start / stop
 
     func begin(rideID: String, ownerID: String?) {
+        if let ownerID, deletedOwners.contains(ownerID) { return }
         if self.rideID == rideID {
             resumeSensors()
             return
@@ -79,18 +97,14 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
         resumeSensors()
     }
 
+    @MainActor
     func finish(rideID: String, discard: Bool = false) {
         if self.rideID == rideID { close(reason: discard ? "ride-discarded" : "ride-finished", discard: discard) }
         for id in store.sessionIDs() where store.rideID(of: id) == rideID {
             if discard {
                 delete(id)
             } else {
-                do {
-                    try store.approve(id)
-                    send(id)
-                } catch {
-                    message = "Diagnostic could not be marked ready to send"
-                }
+                send(id)
             }
         }
         refreshRecordings()
@@ -202,6 +216,7 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
         }
     }
 
+    @MainActor
     func scene(_ phase: ScenePhase) {
         ioQueue.sync { session?.lifecycleEvent("scene \(phase)", ["appState": "\(WKApplication.shared().applicationState.rawValue)"]) }
         if phase == .active {
@@ -258,20 +273,16 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
         }
     }
 
+    @MainActor
     func send(_ id: String, requestedExport: Bool = false) {
         guard id != activeID, !packaging.contains(id) else { return }
-        guard let owner = store.owner(of: id), owner == WatchConnectivitySession.shared.ownerID else {
+        guard let owner = store.owner(of: id), !deletedOwners.contains(owner), owner == WatchConnectivitySession.shared.ownerID else {
             message = "This diagnostic has no signed-in owner on this Watch."
             return
         }
-        // The live workout's own file waits until the ride is saved; a session left
-        // behind by a crash or a capped recording is released here instead.
-        guard store.readyToSend(id, liveRide: rideID) else {
+        guard WatchRecorder.shared.canReleaseDiagnostic(id, from: store) else {
             message = "Finish the workout before sending its diagnostic."
             return
-        }
-        if !store.isApproved(id) {
-            do { try store.approve(id) } catch { message = "Diagnostic could not be marked ready to send"; return }
         }
         // Never queue the same package twice while the first is still in flight.
         if WCSession.isSupported(), WCSession.default.outstandingFileTransfers.contains(where: { $0.file.metadata?["id"] as? String == id }) { return }
@@ -284,7 +295,10 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.packaging.remove(id)
-                guard owner == WatchConnectivitySession.shared.ownerID else { return }
+                if self.store.isDiscarded(id) { self.delete(id); return }
+                guard owner == WatchConnectivitySession.shared.ownerID,
+                      self.store.owner(of: id) == owner,
+                      WatchRecorder.shared.canReleaseDiagnostic(id, from: self.store) else { return }
                 guard built else { self.message = "Saved, but the package could not be built"; self.refreshRecordings(); return }
                 guard WCSession.isSupported(), WCSession.default.activationState == .activated else {
                     self.ledger.noteFailure(id, error: "Watch connectivity not active"); self.message = "iPhone link not active; recording kept"; self.refreshRecordings(); return
@@ -307,15 +321,28 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
     func phoneConfirmed(id: String) { ledger.noteDelivered(id); message = "iPhone has it"; refreshRecordings() }
 
     // Retry any undelivered recording whose backoff has elapsed. Called when the app comes forward.
+    @MainActor
     func retryUndelivered() {
         refreshRecordings()
         guard let owner = WatchConnectivitySession.shared.ownerID else { return }
-        for r in recordings where !r.delivered && store.readyToSend(r.id, liveRide: rideID) && store.owner(of: r.id) == owner && ledger.canSend(r.id, now: Date().timeIntervalSince1970) {
+        for r in recordings where !r.delivered && WatchRecorder.shared.canReleaseDiagnostic(r.id, from: store) && store.owner(of: r.id) == owner && ledger.canSend(r.id, now: Date().timeIntervalSince1970) {
             send(r.id)
         }
     }
 
-    func delete(_ id: String) { guard id != activeID, !packaging.contains(id) else { return }; store.delete(id); ledger.forget(id); refreshRecordings() }
+    func delete(_ id: String) {
+        guard id != activeID else { return }
+        try? store.markDiscarded(id)
+        if WCSession.isSupported() {
+            for transfer in WCSession.default.outstandingFileTransfers where
+                transfer.file.metadata?["kind"] as? String == "kiteDiagnostic" &&
+                transfer.file.metadata?["id"] as? String == id {
+                transfer.cancel()
+            }
+        }
+        if !packaging.contains(id) { store.delete(id); ledger.forget(id) }
+        refreshRecordings()
+    }
 
     private static func machine() -> String {
         var size = 0

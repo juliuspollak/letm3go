@@ -129,7 +129,7 @@ try! t2.run(); t2.waitUntilExit()
 check(t2.terminationStatus == 0, "multi-chunk zip valid")
 
 // partial recording recovery (simulated kill: marker + rows but no summary)
-let rstore = tempStore(); let rm = manifest()
+let rstore = tempStore(); var rm = manifest(); rm.rideID = "restored-ride"
 do {
     let dead = try! KiteRecordingSession(store: rstore, manifest: rm, wall: { clock.wall }, mono: { clock.mono })
     for i in 0..<5000 { dead.vector(.accelerometer, mono: 1000 + Double(i) * 0.01, recv: 1000 + Double(i) * 0.01, x: 0, y: 0, z: 1) }
@@ -144,9 +144,8 @@ let rs = try! JSONDecoder().decode(KiteSummary.self, from: Data(contentsOf: rsto
 check(!rs.complete && rs.endReason == "recovered-after-interruption", "recovered is flagged incomplete")
 check(rs.streams["accelerometer"]!.count > 3000 && rs.streams["accelerometer"]!.count <= 5000, "flushed rows recovered, torn line ignored")
 check(rstore.recoverAll().isEmpty, "recovery is idempotent")
-check(!rstore.isApproved(rm.sessionID), "an interrupted recording cannot transfer before the ride is saved")
-try! rstore.approve(rm.sessionID)
-check(rstore.isApproved(rm.sessionID), "approval is durable after the ride is saved")
+check(!rstore.readyToSend(rm.sessionID, pendingRide: "restored-ride"), "recovered files still wait for a paused workout")
+check(rstore.readyToSend(rm.sessionID, pendingRide: nil), "an orphaned package can be recovered once the workout is gone")
 _ = try! KitePackage.build(store: rstore, id: rm.sessionID)
 
 // a package travels once its own workout is over, never while it is still recording
@@ -154,13 +153,15 @@ var cappedManifest = manifest(); cappedManifest.rideID = "ride-1"
 let cstore = tempStore()
 let cappedSession = try! KiteRecordingSession(store: cstore, manifest: cappedManifest, wall: { clock.wall }, mono: { clock.mono })
 _ = cappedSession.finish(reason: "max-duration")
-check(!cstore.readyToSend(cappedManifest.sessionID, liveRide: "ride-1"), "a capped recording waits while its workout is still recording")
-check(cstore.readyToSend(cappedManifest.sessionID, liveRide: "ride-2"), "a recording from another workout is not held back")
-check(cstore.readyToSend(cappedManifest.sessionID, liveRide: nil), "with nothing recording, a saved recording can go")
+check(!cstore.readyToSend(cappedManifest.sessionID, pendingRide: "ride-1"), "a capped recording waits while its workout draft is pending, even after the sensor recorder closes")
+check(cstore.readyToSend(cappedManifest.sessionID, pendingRide: "ride-2"), "a recording from another workout is not held back")
+check(cstore.readyToSend(cappedManifest.sessionID, pendingRide: nil), "with no recoverable workout, an abandoned recording can go")
+try! cstore.markDiscarded(cappedManifest.sessionID)
+check(!cstore.readyToSend(cappedManifest.sessionID, pendingRide: nil), "a discarded package stays ineligible even if filesystem cleanup is interrupted")
 let oldManifest = manifest()
 let oldSession = try! KiteRecordingSession(store: cstore, manifest: oldManifest, wall: { clock.wall }, mono: { clock.mono })
 _ = oldSession.finish(reason: "recovered-after-interruption")
-check(!cstore.isApproved(oldManifest.sessionID) && cstore.readyToSend(oldManifest.sessionID, liveRide: "ride-1"), "a recording with no workout ID is never held by the live workout")
+check(cstore.readyToSend(oldManifest.sessionID, pendingRide: "ride-1"), "a recording with no workout ID is never held by the live workout")
 
 // storage bounds
 let bstore = tempStore()

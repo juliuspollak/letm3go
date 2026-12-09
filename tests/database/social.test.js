@@ -189,3 +189,23 @@ it('refreshes and clears workout status without refreshing an old GPS fix',async
  await beat(false,'now()');
  expect((await read(c))[0]).toMatchObject({updated_at:before.updated_at,workout_age:null});
 });
+
+it('returns only the workout and last GPS time past the coordinate window and rejects delayed renewals after a clear',async()=>{
+ await as('authenticated',a,'select public.set_friend_location(true,-34.59,150.87,10)');
+ const token=(await as('authenticated',a,'select * from public.issue_my_friend_location_token()')).rows[0].publish_token;
+ const read=async user=>(await as('authenticated',user,`select latitude,longitude,place_name,updated_at,workout_age from public.my_friend_locations() where user_id='${a}'`)).rows;
+ const beat=(running,at)=>as('anon','',`select public.publish_workout_heartbeat('${token}','friend',${running},${at}) as ok`);
+ await db.exec(`reset role;update public.friend_presence_shares set updated_at=now()-interval '2 days',place_name='Home' where user_id='${a}'`);
+ expect(await read(c)).toEqual([]);
+ await beat(true,'now()');
+ expect((await read(c))[0]).toMatchObject({latitude:null,longitude:null,place_name:null,updated_at:expect.any(Date),workout_age:expect.any(Number)});
+ expect(await read(b)).toEqual([]);
+ await beat(false,'now()');
+ expect((await beat(true,"now()-interval '10 seconds'")).rows[0].ok).toBe(false);
+ expect(await read(c)).toEqual([]);
+ await db.exec(`reset role;update public.friend_presence_shares set latitude=null,longitude=null where user_id='${a}'`);
+ await beat(true,'now()');
+ expect((await read(c))[0]).toMatchObject({updated_at:null,latitude:null,workout_age:expect.any(Number)});
+ await db.exec(`reset role;update public.friend_presence_shares set workout_status_at=now()-interval '120 seconds' where user_id='${a}'`);
+ expect(await read(c)).toEqual([]);
+});

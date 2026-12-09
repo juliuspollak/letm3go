@@ -1,7 +1,7 @@
 import {useEffect,useId,useRef,useState} from 'react';
 import {flushSync} from 'react-dom';
 import PersonAvatar from './PersonAvatar.jsx';
-import {personTileLocation,shortAge} from '../lib/homePeople.js';
+import {personHome,personTileLocation,shortAge} from '../lib/homePeople.js';
 import {PLACE_ICONS} from '../lib/placeIcons.js';
 import {travelDuration} from '../lib/useDriveTimes.js';
 import {Bike,CarFront,Check,CircleAlert,Clock3,Dumbbell,Footprints,Hand,House,LoaderCircle,MapPin,MapPinOff,ShieldOff,Snail,TriangleAlert} from 'lucide-react';
@@ -93,22 +93,22 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
  const savedPlaceLabel=sharedPlaceName?`${lastKnown?'Last at':'At'} ${sharedPlaceName}`:null;
  const nearbyLabel=(current||lastKnown)&&!atHome&&!sharedPlaceName&&person.nearbyPlace
   ?`${lastKnown?'Last near':'Near'} ${person.nearbyPlace}`:null;
- const sharedHome=sharedPlaceName?.trim().toLowerCase()==='home';
- const SavedPlaceIcon=PLACE_ICONS[savedPlace?.icon]?.Icon||(sharedHome?House:null);
- const age=lastKnown?shortAge(location?.ageSeconds):'';
- const travel=!atHome&&!sharedHome&&(current||lastKnown)?[
+ const homeState=person.homeState??(location&&personHome(location));
+ const SavedPlaceIcon=homeState&&sharedPlaceName?House:PLACE_ICONS[savedPlace?.icon]?.Icon;
+ const age=lastKnown||location?.state==='unavailable'?shortAge(location?.ageSeconds):'';
+ const travel=!atHome&&!homeState&&(current||lastKnown)?[
   ...travelModes.map(([label,key,Icon])=>({label,Icon,time:travelDuration(person[key])})),
   {label:'Snail',Icon:Snail,time:snailDuration(person.walkSeconds)},
  ].filter(mode=>mode.time):[];
  const destination=lastKnown?'last known location':'current location';
  const travelDescription=travel.length?`Estimated travel to ${destination}. ${travel.map(({label,time})=>`${label}: ${time}`).join(', ')}`:'';
- const workingOut=(current||lastKnown)&&location?.activity==='Workout';
+ const workingOut=location?.activity==='Workout';
  const activity=(current||workingOut)&&location?.activity
   ?location.activity
   :location?.lastKnownActivity?`Last activity: ${location.lastKnownActivity}`:null;
  const locationDescription=[atHome?(lastKnown?'Last verified at home':'At home'):lastKnown?'Last known location':null,
   status?.text==='At home'?null:status?.text,activity&&!status?.text?.includes(activity)?activity:null,nearbyLabel,person.distance].filter(Boolean).join('. ');
- const placeLabel=savedPlaceLabel||nearbyLabel||(workingOut?'Workout':null);
+ const placeLabel=savedPlaceLabel||nearbyLabel;
  const LocationIcon=atHome?House:status?.tone==='off'?ShieldOff:location?.state==='waiting'||person.self&&status?.tone==='none'?Clock3:status?.tone==='issue'?TriangleAlert:current||lastKnown?MapPin:MapPinOff;
  const refresh=refreshFeedback[person.refreshLabel];
  const RefreshIcon=refresh?.Icon;

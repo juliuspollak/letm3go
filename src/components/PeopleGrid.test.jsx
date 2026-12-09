@@ -185,7 +185,7 @@ it('shows a friend’s shared Home label and keeps stale fixes last-known',()=>{
 it('shows a workout icon only for a current workout',()=>{
  const {rerender}=render(grid(person({location:{state:'live',activity:'Workout'}})));
  expect(screen.getByRole('img',{name:'Workout'})).toBeVisible();
- expect(screen.getByText('Workout')).toBeVisible();
+ expect(screen.queryByText('Workout')).not.toBeInTheDocument();
  rerender(grid(person({location:{state:'stale',lastKnownActivity:'Workout'}})));
  expect(screen.queryByRole('img',{name:'Workout'})).not.toBeInTheDocument();
 });
@@ -196,4 +196,16 @@ it('labels an older map position as last near the matched locality',()=>{
  expect(screen.getByText('Last near Bulli Tops')).toBeVisible();
  rerender(grid({...known,location:{state:'off'}}));
  expect(screen.queryByText(/Bulli Tops/)).not.toBeInTheDocument();
+});
+
+it('keeps the workout visible with no fix, at Home and near a place',()=>{
+ const {rerender}=render(grid(person({location:{state:'unavailable',activity:'Workout'}})));
+ expect(screen.getByRole('img',{name:'Workout'})).toBeVisible();
+ expect(screen.getByRole('img',{name:/No recent location/})).toBeVisible();
+ rerender(grid(person({location:{state:'live',placeName:'Home',activity:'Workout'}})));
+ expect(screen.getByRole('img',{name:'Workout'})).toBeVisible();
+ expect(screen.getByText('At Home')).toBeVisible();
+ rerender(grid(person({nearbyPlace:'Top Tops',location:{state:'stale',ageSeconds:1700,activity:'Workout'}})));
+ expect(screen.getByRole('img',{name:'Workout'})).toBeVisible();
+ expect(screen.getByText('Last near Top Tops')).toBeVisible();
 });
