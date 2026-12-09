@@ -99,7 +99,7 @@ export function useJourneyGrouping({owner,activities,processingActivities=activi
    const todo=processingActivities.flatMap(t=>{
     const full=settled(t)&&!current.current.enriched?.[t.id]&&!pending.enriched[t.id]&&sync.read().cache?.work?.[t.id]?.state!=='done';
     const gaps=full||recentOwned(t)?routeGaps(t):[];
-    if(full||gaps.some(gap=>{const record=road(gapKey(t.id,gap));return !record||record.retryAfter;}))return [{t,full,gaps}];
+    if(full||gaps.some(gap=>roadLookupDue(road(gapKey(t.id,gap)),Infinity)))return [{t,full,gaps}];
     if(!gaps.length)return [];
     const saved=current.current.distanceSummaries?.[t.id];
     const summary=distanceSnapshot(t,estimatedDistance(t,current.current.roads,gaps,false));
@@ -146,7 +146,7 @@ export function useJourneyGrouping({owner,activities,processingActivities=activi
      if(!alive)return;
      const key=gapKey(t.id,gap);let record=road(key);
      // A road already found while the drive was being recorded is kept, not asked for again.
-     if(!record){const found=liveRoad(key);if(found&&!found.retryAfter){await hold('roads',key,found);record=found;}}
+     if(!record){const found=liveRoad(key);if(found&&!roadLookupDue(found,Infinity)){await hold('roads',key,found);record=found;}}
      if(record&&!roadLookupDue(record)){if(record.retryAfter){waiting=true;next=Math.min(next,record.retryAfter);}continue;}
      // Store full: an explicit final answer (straight line, reported as such), not a silent skip.
      // At most 20 directions requests a minute; the rest wait for the next run.

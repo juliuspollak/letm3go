@@ -125,7 +125,7 @@ describe('road route plausibility',()=>{
   const now=Date.now(),year=365*86400000,ok=roadRecord([route(10500,290)],gap,now);
   expect(ok).not.toHaveProperty('expiresAt');
   expect(roadLookupDue(ok,now+year)).toBe(false);
-  expect(roadLookupDue({...ok,version:ROAD_VERSION+1},now+year)).toBe(false);
+  expect(roadLookupDue({...ok,version:ROAD_VERSION-1},now+year)).toBe(true);
   expect(roadLookupDue(roadRecord([],gap,now),now+year)).toBe(false);
   expect(roadLookupDue(roadRecord([route(30000,280)],gap,now),now+year)).toBe(false);
   const failed=failedRecord(undefined,now);
@@ -181,6 +181,26 @@ describe('road estimates when an activity is saved',()=>{
   await waitFor(()=>expect(server.metadata.roads[gapKey(trip.id,gap)]?.status).toBe('route'));
   expect(server.metadata.distanceSummaries[trip.id].summary.roadGaps).toBe(1);
   expect(mock.lookup).not.toHaveBeenCalled();
+ });
+ it('repairs an obsolete answer even when its saved summary already matches the straight-line fallback',async()=>{
+  const trip=threeGapDrive('obsolete');
+  const shift=Date.now()/1000-3600-trip.startedAt;
+  trip.startedAt+=shift;
+  trip.points=trip.points.filter(p=>p.segment<=1).map(p=>({...p,timestamp:p.timestamp+shift}));
+  trip.endedAt=trip.points.at(-1).timestamp;
+  const [gap]=routeGaps(trip),key=gapKey(trip.id,gap);
+  const obsolete={...roadRecord([roadFor(gap)],gap),version:ROAD_VERSION-1};
+  const roads={[key]:obsolete};
+  const fallback=distanceSnapshot(trip,estimatedDistance(trip,roads));
+  const meta={...emptyGrouping(OWNER),enrichFrom:Date.now(),enriched:{[trip.id]:Date.now()},roads,distanceSummaries:{[trip.id]:fallback}};
+  mock.road.mockResolvedValue({routes:[roadFor(gap)]});
+  const {server,sync,view}=await run([trip],meta);
+  await waitFor(()=>expect(sync.read().metadata.distanceSummaries[trip.id]?.summary.roadGaps).toBe(1));
+  expect(server.metadata.roads[key].version).toBe(ROAD_VERSION);
+  expect(mock.road).toHaveBeenCalledTimes(1);
+  view.unmount();
+  await run([trip],structuredClone(server.metadata));
+  expect(mock.road).toHaveBeenCalledTimes(1);
  });
  it('offline: keeps what it had, schedules a retry and shows the straight-line estimate meanwhile',async()=>{
   const trip=threeGapDrive();mock.road.mockRejectedValue(new Error('Road routes are unavailable: NSURLErrorDomain:-1009'));

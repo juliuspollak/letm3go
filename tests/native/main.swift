@@ -5943,12 +5943,56 @@ do {
 print("Final native assertion count including background location: \(assertions)")
 
 do {
-    let running = WorkoutHeartbeatAttempt(token: "owner-token", running: true, sent: 100)
-    let clear = WorkoutHeartbeatAttempt(token: "owner-token", running: false, sent: 116)
-    let resumed = WorkoutHeartbeatAttempt(token: "owner-token", running: true, sent: 119)
-    let replaced = WorkoutHeartbeatAttempt(token: "new-token", running: false, sent: 116)
-    check(clear.clearRetry(previous: running, latest: clear, now: 121) == running, "a failed workout clear retries while the prior heartbeat could be visible")
-    check(clear.clearRetry(previous: running, latest: resumed, now: 121) == nil, "a delayed clear failure cannot overwrite a resumed workout")
-    check(clear.clearRetry(previous: running, latest: replaced, now: 121) == nil, "a replaced credential invalidates delayed clear retries")
-    check(clear.clearRetry(previous: running, latest: clear, now: 220) == nil, "clear retries stop once the workout has expired")
+    typealias Beat = WorkoutHeartbeatAttempt
+    func next(_ last: Beat?, _ now: Double, running: Bool = true, owner: String = "owner", token: String = "token") -> Beat? {
+        Beat.next(after: last, owner: owner, token: token, running: running, now: now)
+    }
+    let networkFailure = Beat.Result(status: nil, body: nil, transportFailed: true)
+    let rejected = Beat.Result(status: 200, body: Data("false".utf8), transportFailed: false)
+    let accepted = Beat.Result(status: 200, body: Data("true".utf8), transportFailed: false)
+    check(networkFailure == .transientFailure && rejected == .rejected && accepted == .confirmed, "heartbeat requires HTTP success and an RPC true")
+    check(Beat.Result(status: 503, body: Data("true".utf8), transportFailed: false) == .transientFailure, "HTTP failure takes precedence")
+    let start = next(nil, 100)!
+    var rejectedStart = start
+    check(!rejectedStart.complete(start, result: rejected) && rejectedStart.result != .confirmed, "RPC false cannot confirm a workout start")
+    check(next(rejectedStart, 140) != nil, "a rejected start can publish again on the normal cadence")
+    var latest = start
+    check(next(latest, 101) == nil, "an in-flight start prevents duplicate same-state requests")
+    check(latest.complete(start, result: networkFailure), "a failed start schedules a retry")
+    check(next(latest, 104) == nil, "a failed start backs off")
+    let retry = next(latest, 105)!
+    latest = retry
+    check(latest.complete(retry, result: accepted) == false && latest.result == .confirmed, "a successful retry records confirmation")
+    check(next(latest, 144) == nil, "confirmed publication uses the normal cadence")
+    let renewal = next(latest, 145)!
+    latest = renewal
+    check(latest.complete(renewal, result: networkFailure), "a failed renewal also retries")
+    let stoppedWhileWaiting = next(latest, 146, running: false)!
+    check(!stoppedWhileWaiting.running && next(stoppedWhileWaiting, 150, running: false) == nil, "stopping cancels a pending renewal retry")
+    let renewalRetry = next(latest, 150)!
+    latest = renewalRetry
+    check(latest.complete(renewalRetry, result: networkFailure), "a second quick retry is available")
+    let lastRetry = next(latest, 155)!
+    latest = lastRetry
+    check(!latest.complete(lastRetry, result: networkFailure), "quick retries are bounded")
+    check(next(latest, 160) == nil && next(latest, 195) != nil, "normal cadence recovers after the retry budget")
+    let clear = next(latest, 156, running: false)!
+    latest = clear
+    check(!latest.complete(lastRetry, result: accepted), "a delayed active response cannot supersede a stop")
+    check(latest.complete(clear, result: networkFailure), "failed termination schedules a retry")
+    let clearRetry = next(latest, 161, running: false)!
+    check(!clearRetry.running, "a delayed retry reads the current workout state")
+    latest = clearRetry
+    check(!latest.complete(clearRetry, result: rejected) && latest.result == .rejected, "RPC false does not confirm a stop")
+    check(next(latest, 201, running: false) != nil && next(latest, 275, running: false) == nil, "a rejected stop can retry until the workout lease expires")
+    check(next(latest, 162, token: "renewed") != nil && next(latest, 162, owner: "other") != nil, "renewed credentials and another account do not inherit throttling")
+    check(next(latest, 162, running: false, token: "renewed") == nil && next(latest, 162, running: false, owner: "other") == nil, "an old workout cannot clear another credential")
+}
+
+do {
+    let failure = WatchWorkoutLifecycle.orphanRecovery(hasSession: false, failed: true)
+    check(failure == .unknown, "a HealthKit error leaves diagnostic release unresolved")
+    check(WatchWorkoutLifecycle.orphanRecovery(hasSession: true, failed: true) == .unknown, "an error does not establish recovery")
+    check(WatchWorkoutLifecycle.orphanRecovery(hasSession: false, failed: false) == .absent, "successful retry without a workout releases abandoned diagnostics")
+    check(WatchWorkoutLifecycle.orphanRecovery(hasSession: true, failed: false) == .recovered, "a recovered workout follows the existing orphan cleanup")
 }

@@ -2281,14 +2281,51 @@ enum PublisherFixPolicy {
 // The most recent request for one sharing credential. The database orders
 // requests by observation time, while the device ignores superseded replies.
 struct WorkoutHeartbeatAttempt: Equatable {
+    enum Result: Equatable {
+        case confirmed, transientFailure, rejected
+
+        init(status: Int?, body: Data?, transportFailed: Bool) {
+            if transportFailed || status == 408 || status == 429 || (status ?? 0) >= 500 {
+                self = .transientFailure
+            } else if status == 200, let body, (try? JSONDecoder().decode(Bool.self, from: body)) == true {
+                self = .confirmed
+            } else {
+                self = .rejected
+            }
+        }
+    }
+
+    let id = UUID()
+    let owner: String
     let token: String
     let running: Bool
     let sent: Double
+    private let retry: Int
+    private let possiblyRunningUntil: Double
+    private(set) var result: Result?
 
-    func clearRetry(previous: Self?, latest: Self?, now: Double) -> Self? {
-        guard !running, latest == self, let previous, previous.running,
-              previous.token == token, now - previous.sent < 120 else { return nil }
-        return previous
+    static func next(after last: Self?, owner: String, token: String, running: Bool, now: Double) -> Self? {
+        let previous = last.flatMap { $0.owner == owner && $0.token == token ? $0 : nil }
+        guard running || (previous?.possiblyRunningUntil ?? 0) > now else { return nil }
+        var retry = 0
+        if let previous, previous.running == running {
+            guard let result = previous.result, running || result != .confirmed else { return nil }
+            if result == .transientFailure && previous.retry < 2 {
+                guard now >= previous.sent + 5 else { return nil }
+                retry = previous.retry + 1
+            } else {
+                guard now >= previous.sent + 40 else { return nil }
+            }
+        }
+        // An unacknowledged request can still have reached the server.
+        return Self(owner: owner, token: token, running: running, sent: now, retry: retry,
+                    possiblyRunningUntil: running ? now + 120 : previous?.possiblyRunningUntil ?? 0)
+    }
+
+    mutating func complete(_ attempt: Self, result: Result) -> Bool {
+        guard id == attempt.id, self.result == nil else { return false }
+        self.result = result
+        return result == .transientFailure && retry < 2
     }
 }
 

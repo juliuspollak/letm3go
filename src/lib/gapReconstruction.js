@@ -89,13 +89,13 @@ export function failedRecord(previous, now = Date.now()) {
  const failures = (previous?.failures || 0) + 1;
  // Apple Maps answers an unroutable point (sea, private land) with a server
  // error, not "no route": after repeated failures treat it as no road for now.
- if (failures >= 6) {const {retryAfter: _drop, ...kept} = previous || {}; void _drop; return kept.status === 'route' ? {...kept, failures} : {version: ROAD_VERSION, status: 'none', failures, lookedUpAt: now};}
+ if (failures >= 6) {const {retryAfter: _drop, ...kept} = previous || {}; void _drop; return kept.status === 'route' && kept.version === ROAD_VERSION ? {...kept, failures} : {version: ROAD_VERSION, status: 'none', failures, lookedUpAt: now};}
  return {...(previous || {}), version: previous?.version ?? ROAD_VERSION, retryAfter: now + Math.min(DAY, 10 * 60000 * 2 ** (failures - 1)), failures};
 }
-// Final once answered, like place lookups: only failures are retried.
+// Current answers are final. An obsolete answer is due unless it is backing off.
 export function roadLookupDue(record, now = Date.now()) {
  if (!record) return true;
- return Number.isFinite(record.retryAfter) && record.retryAfter <= now;
+ return Number.isFinite(record.retryAfter) ? record.retryAfter <= now : record.version !== ROAD_VERSION;
 }
 
 // Recorded distance plus, for each gap, the road estimate or (lower confidence)

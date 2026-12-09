@@ -266,6 +266,11 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     var liveShareRetryAt: Double = 0
     var liveShareSentPoint: GPSPoint? { didSet { if liveShareSentPoint != oldValue { sharingRestInputChanged("household position accepted") } } }
     static let shareTimeFormat = ISO8601DateFormatter()
+    private static let workoutHeartbeatTimeFormat: ISO8601DateFormatter = {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter
+    }()
     // Off once a server without the 20261108 migration refuses the extra argument.
     var liveShareSendsCaptureTime = true
     // "device": a household publish credential (Keychain-backed); "session": the
@@ -286,7 +291,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     // relaunched phone keeps sharing; "session": the one-hour access token.
     var friendShareMode = "session"
     var friendShareSentLabel: String?
-    private var workoutHeartbeats: [String: WorkoutHeartbeatAttempt] = [:]
+    fileprivate var workoutHeartbeats: [String: WorkoutHeartbeatAttempt] = [:]
     var lastLocationCheckinAt: Double = 0
     var ownerID: String?
     var uiUnlocked = false
@@ -1106,7 +1111,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         sendHouseholdLocation(fix, confirmation: true)
     }
     func publishWorkoutHeartbeat() {
-        guard storeOpened, ownerID != nil, !accountSuspended, !accountDeleting else { return }
+        guard storeOpened, let owner = ownerID, !accountSuspended, !accountDeleting else { return }
         let running = sharedActivity == "workout"
         let now = Date().timeIntervalSince1970
         let credentials = [
@@ -1115,12 +1120,10 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         ]
         for (channel, device, token, endpoint, key, expiry) in credentials {
             guard device, let token, let endpoint, let key, now < expiry - 60 else { continue }
-            let last = workoutHeartbeats[channel]
-            let sameToken = last?.token == token
-            guard running || (sameToken && last?.running == true) else { continue }
-            if sameToken, last?.running == running, now - (last?.sent ?? 0) < 40 { continue }
+            guard let attempt = WorkoutHeartbeatAttempt.next(after: workoutHeartbeats[channel], owner: owner,
+                                                              token: token, running: running, now: now) else { continue }
             let payload: [String: Any] = ["p_token": token, "p_channel": channel, "p_running": running,
-                "p_observed_at": Self.shareTimeFormat.string(from: Date(timeIntervalSince1970: now))]
+                "p_observed_at": Self.workoutHeartbeatTimeFormat.string(from: Date(timeIntervalSince1970: attempt.sent))]
             guard let data = try? JSONSerialization.data(withJSONObject: payload) else { continue }
             var request = URLRequest(url: endpoint.deletingLastPathComponent().appendingPathComponent("publish_workout_heartbeat"))
             request.httpMethod = "POST"
@@ -1128,19 +1131,17 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
             request.timeoutInterval = 12
             request.setValue(key, forHTTPHeaderField: "apikey")
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            let attempt = WorkoutHeartbeatAttempt(token: token, running: running, sent: now)
             workoutHeartbeats[channel] = attempt
-            let requestOwner = ownerID
-            URLSession.shared.dataTask(with: request) { [weak self] _, response, error in
-                let status = (response as? HTTPURLResponse)?.statusCode
-                let transient = error != nil || status == 429 || (status ?? 0) >= 500
-                guard !running, transient else { return }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
-                    guard let self, self.ownerID == requestOwner,
-                          let retry = attempt.clearRetry(previous: last, latest: self.workoutHeartbeats[channel],
-                                                         now: Date().timeIntervalSince1970) else { return }
-                    self.workoutHeartbeats[channel] = retry
-                    self.publishWorkoutHeartbeat()
+            URLSession.shared.dataTask(with: request) { [weak self] body, response, error in
+                let result = WorkoutHeartbeatAttempt.Result(status: (response as? HTTPURLResponse)?.statusCode,
+                                                           body: body, transportFailed: error != nil)
+                DispatchQueue.main.async {
+                    guard let self, self.ownerID == owner,
+                          self.workoutHeartbeats[channel]?.complete(attempt, result: result) == true else { return }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                        guard self.ownerID == owner, self.workoutHeartbeats[channel]?.id == attempt.id else { return }
+                        self.publishWorkoutHeartbeat()
+                    }
                 }
             }.resume()
         }
@@ -1769,7 +1770,10 @@ public class ManualRecorderPlugin: CAPPlugin, CAPBridgedPlugin {
                   let expiry=call.getDouble("expiresAt"),expiry>Date().timeIntervalSince1970+90 else {
                 call.reject("Valid friend sharing credential required.");return
             }
-            if recorder.friendShareToken != publishToken {recorder.friendShareInFlight=false;recorder.friendShareLastSentAt=0}
+            if recorder.friendShareToken != publishToken {
+                recorder.workoutHeartbeats.removeValue(forKey: "friend")
+                recorder.friendShareInFlight=false;recorder.friendShareLastSentAt=0
+            }
             recorder.friendShareToken=publishToken;recorder.friendShareEndpoint=url
             recorder.friendShareApiKey=apiKey;recorder.friendShareTokenExpiresAt=expiry
             recorder.friendShareMode="device";recorder.friendShareStatus=""
@@ -1787,6 +1791,7 @@ public class ManualRecorderPlugin: CAPPlugin, CAPBridgedPlugin {
                 call.reject("Valid household sharing credential required.");return
             }
             if recorder.liveShareToken != publishToken {
+                recorder.workoutHeartbeats.removeValue(forKey: "household")
                 recorder.liveShareInFlight=false;recorder.liveShareLastSentAt=0;recorder.liveShareRetryAt=0
                 recorder.liveShareSentPoint=nil;recorder.liveShareSentActivity=nil
             }

@@ -148,6 +148,13 @@ enum WatchWorkoutLifecycle {
     }
     static func sessionPaused(rideState: String?) -> Action { rideState == "recording" ? .pauseRide : .none }
 
+    enum OrphanRecovery { case recovered, absent, unknown }
+
+    static func orphanRecovery(hasSession: Bool, failed: Bool) -> OrphanRecovery {
+        if failed { return .unknown }
+        return hasSession ? .recovered : .absent
+    }
+
     static func acceptsRecovery(requestedRideID: String, currentRideID: String?, hasSession: Bool) -> Bool {
         requestedRideID == currentRideID && !hasSession
     }
