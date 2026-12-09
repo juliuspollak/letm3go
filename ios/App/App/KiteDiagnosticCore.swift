@@ -277,27 +277,21 @@ final class KiteSessionStore {
         return (try? JSONDecoder().decode(KiteManifest.self, from: data))?.rideID
     }
 
-    func approve(_ id: String) throws {
-        try Data().write(to: directory(id).appendingPathComponent("approved"), options: .atomic)
+    // Ownership and the pending workout are checked again before queueing.
+    func readyToSend(_ id: String, pendingRide: String?) -> Bool {
+        let directory = directory(id)
+        guard !isDiscarded(id),
+              let data = try? Data(contentsOf: directory.appendingPathComponent("manifest.json")),
+              let manifest = try? JSONDecoder().decode(KiteManifest.self, from: data) else { return false }
+        return pendingRide == nil || manifest.rideID != pendingRide
     }
 
-    func isApproved(_ id: String) -> Bool {
-        if FileManager.default.fileExists(atPath: directory(id).appendingPathComponent("approved").path) { return true }
-        // Older workouts wrote this end reason only after the ride was saved.
-        guard let bytes = try? Data(contentsOf: directory(id).appendingPathComponent("summary.json")),
-              let summary = try? JSONDecoder().decode(KiteSummary.self, from: bytes) else { return false }
-        return summary.endReason == "ride-finished"
+    func isDiscarded(_ id: String) -> Bool {
+        FileManager.default.fileExists(atPath: directory(id).appendingPathComponent("discarded").path)
     }
 
-    // A package travels once its own workout is over: `liveRide` is the workout this
-    // Watch is recording right now, so its file waits until the ride is saved. A
-    // session whose workout no longer exists here (a crash, a capped recording, a ride
-    // that was abandoned) has nothing left to wait for, or it would sit on the Watch
-    // until it was deleted by hand.
-    func readyToSend(_ id: String, liveRide: String?) -> Bool {
-        if isApproved(id) { return true }
-        guard let liveRide else { return true }
-        return rideID(of: id) != liveRide
+    func markDiscarded(_ id: String) throws {
+        try Data().write(to: directory(id).appendingPathComponent("discarded"), options: .atomic)
     }
 
     func owner(of id: String) -> String? {

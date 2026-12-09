@@ -21,15 +21,22 @@ export function matchesDate(trip,date,today,nowMs=Date.now()){
  return day?journeyOnDay(trip,day):true;
 }
 
-// A manually recorded or entered activity belongs to its start day in the
-// journal, even if it was left paused and only finished days later.
+// The journal assigns each manually started recording to one calendar day.
+export function journalStartOnly(trip,fallback){
+ const mode=trip.recordingMode??trip.sourceRecords?.[0]?.recordingMode??fallback;
+ return ['manual','historical','watch'].includes(mode)&&Number.isFinite(trip.startedAt);
+}
+
 export function matchesJournalDate(trip,date,today,nowMs=Date.now()){
- const start=trip.startedAt;
- const mode=trip.recordingMode??trip.sourceRecords?.[0]?.recordingMode;
- if((mode==='manual'||mode==='historical')&&Number.isFinite(start)){
-  const day=localDay(new Date(start*1000));
+ if(trip.segments?.length)return trip.segments.some(part=>matchesJournalPart(part,date,today,nowMs,trip.recordingMode));
+ return matchesJournalPart(trip,date,today,nowMs);
+}
+
+function matchesJournalPart(trip,date,today,nowMs,fallback){
+ if(journalStartOnly(trip,fallback)){
+  const start=trip.startedAt;
   const selected=chosenDay(date,today);
-  return selected?day===selected:matchesDate({startedAt:start},date,today,nowMs);
+  return selected?localDay(new Date(start*1000))===selected:matchesDate({startedAt:start},date,today,nowMs);
  }
  return matchesDate(trip,date,today,nowMs);
 }

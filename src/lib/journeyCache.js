@@ -1,6 +1,7 @@
 // A bounded, read-only cache of selected Supabase journey records, for speed and
 // offline viewing. It is only ever replaced from Supabase (mergeScope) or updated
 // after Supabase confirmed a write; it is never uploaded.
+import {sameDistanceTotals} from './gapReconstruction.js';
 import {emptyGrouping} from './journeyGrouping.js';
 import {edgePair,gapRefs,stopRefs} from './journeyMetadata.js';
 export const JOURNEY_CACHE_ACTIVITIES=200,JOURNEY_CACHE_BYTES=16*1024*1024,JOURNEY_CACHE_DAYS=30;
@@ -32,7 +33,11 @@ export function mergeScope(state,snapshot,requested,details,now=Date.now()){
  for(const field of ['links','cuts'])metadata[field]=[...new Set([...base[field],...snapshot.metadata[field]])];
  metadata.sourceLinks=[...new Map([...base.sourceLinks,...snapshot.metadata.sourceLinks].map(pair=>[JSON.stringify(pair),pair])).values()];
  for(const field of ['stopEdits','places','roads'])metadata[field]={...metadata[field],...snapshot.metadata[field]};
- for(const [id,saved] of Object.entries(state.metadata?.distanceSummaries||{}))if(!details.includes(id)&&!saved.listOnly&&metadata.distanceSummaries[id]?.listOnly&&saved.updatedAt===metadata.distanceSummaries[id].updatedAt&&saved.pointCount===metadata.distanceSummaries[id].pointCount)metadata.distanceSummaries[id]=saved;
+ for(const [id,saved] of Object.entries(state.metadata?.distanceSummaries||{})){
+  const next=metadata.distanceSummaries[id];
+  if(!details.includes(id)&&!saved.listOnly&&next?.listOnly&&saved.updatedAt===next.updatedAt&&
+   saved.pointCount===next.pointCount&&sameDistanceTotals(saved.summary,next.summary))metadata.distanceSummaries[id]=saved;
+ }
  metadata.enrichFrom=snapshot.metadata.enrichFrom;
  const cache={...(state.cache||emptyJourneyCache()),scopes:{...state.cache?.scopes}};
  cache.scopes[scopeKey(requested)]={ids,details,places:Object.keys(snapshot.metadata.places),at:now,revision:snapshot.revision,stale:false,unavailable:snapshot.unavailableRefs||[]};

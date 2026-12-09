@@ -1,5 +1,5 @@
 import {walkingDuration} from './walkingDuration.js';
-import {chosenDay,matchesJournalDate} from './activityFilters.js';
+import {chosenDay,journalStartOnly,matchesJournalDate} from './activityFilters.js';
 import {shiftMapDay} from './mapLayers.js';
 
 // Keep the Home summary in sync with the default Activities listing.
@@ -25,10 +25,9 @@ export function dailyJourneyTotals(journeys,selection,today){
   for(const part of parts){
    const distance=Math.max(0,Number(part.distanceMeters)||0);
    const duration=walkingDuration(part)?.moving??Math.max(0,Number(part.durationSeconds)||0);
-   const mode=journey.recordingMode??journey.sourceRecords?.[0]?.recordingMode;
    const from=part.startedAt,to=part.endedAt;
-   if(mode==='manual'||mode==='historical'){
-    if(!matchesJournalDate(journey,selection,today))continue;
+   if(journalStartOnly(part,journey.recordingMode)){
+    if(from<start||from>=end)continue;
     distanceMeters+=distance;
     durationSeconds+=duration;
     if(part.distanceEstimate)estimated=true;

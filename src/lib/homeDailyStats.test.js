@@ -76,3 +76,13 @@ it('keeps a late-finished manual activity and its totals on its start day',()=>{
  expect(recorded).toEqual([activity]);
  expect(dailyJourneyTotals(recorded,'2026-11-03','2026-11-06')).toMatchObject({count:1,durationSeconds:3600,distanceMeters:4000});
 });
+
+it('allocates a grouped Watch recording and an automatic overnight drive by recording mode',()=>{
+ const watch={recordingMode:'watch',startedAt:at('2026-11-03','23:30'),endedAt:at('2026-11-04','00:30'),distanceMeters:4000,durationSeconds:1200};
+ const drive={recordingMode:'automatic',startedAt:at('2026-11-03','23:50'),endedAt:at('2026-11-04','00:10'),distanceMeters:2000,durationSeconds:600};
+ const group={id:'group',startedAt:watch.startedAt,endedAt:watch.endedAt,segments:[watch,drive]};
+ const day1=homeJourneysForDay([group],[],'2026-11-03','2026-11-04');
+ const day2=homeJourneysForDay([group],[],'2026-11-04','2026-11-04');
+ expect(dailyJourneyTotals(day1,'2026-11-03','2026-11-04')).toMatchObject({count:1,distanceMeters:5000,durationSeconds:1500});
+ expect(dailyJourneyTotals(day2,'2026-11-04','2026-11-04')).toMatchObject({count:1,distanceMeters:1000,durationSeconds:300});
+});

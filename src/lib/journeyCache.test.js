@@ -48,3 +48,11 @@ it('keeps the completed enrichment ledger across eviction and the durable row ro
  const next=trimJourneyCache(s,{maxActivities:0,maxBytes:0,now});expect(next.metadata.enriched.a).toBeUndefined();
  const restored=stateFromJourneyRows(journeyRows(next),owner);expect(restored.cache.work.a.state).toBe('done');
 });
+
+it('uses a repaired cloud summary even when the activity and GPS fixes are unchanged',()=>{
+ const local=state();
+ local.metadata.distanceSummaries.a={updatedAt:1,pointCount:2,summary:{estimatedMeters:3000,roadGaps:0,gaps:[]}};
+ const metadata={...emptyGrouping(owner),distanceSummaries:{a:{updatedAt:1,pointCount:2,listOnly:true,summary:{estimatedMeters:4500,roadGaps:1,gaps:[]}}}};
+ const merged=mergeScope(local,{metadata,scope:['a'],revision:2},['a'],[],now);
+ expect(merged.metadata.distanceSummaries.a.summary).toMatchObject({estimatedMeters:4500,roadGaps:1});
+});

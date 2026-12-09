@@ -89,26 +89,25 @@ export function failedRecord(previous, now = Date.now()) {
  const failures = (previous?.failures || 0) + 1;
  // Apple Maps answers an unroutable point (sea, private land) with a server
  // error, not "no route": after repeated failures treat it as no road for now.
- if (failures >= 6) {const {retryAfter: _drop, ...kept} = previous || {}; void _drop; return kept.status === 'route' ? {...kept, failures} : {version: ROAD_VERSION, status: 'none', failures, lookedUpAt: now};}
+ if (failures >= 6) {const {retryAfter: _drop, ...kept} = previous || {}; void _drop; return kept.status === 'route' && kept.version === ROAD_VERSION ? {...kept, failures} : {version: ROAD_VERSION, status: 'none', failures, lookedUpAt: now};}
  return {...(previous || {}), version: previous?.version ?? ROAD_VERSION, retryAfter: now + Math.min(DAY, 10 * 60000 * 2 ** (failures - 1)), failures};
 }
-// Final once answered, like place lookups: only failures are retried.
+// Current answers are final. An obsolete answer is due unless it is backing off.
 export function roadLookupDue(record, now = Date.now()) {
  if (!record) return true;
- return Number.isFinite(record.retryAfter) && record.retryAfter <= now;
+ return Number.isFinite(record.retryAfter) ? record.retryAfter <= now : record.version !== ROAD_VERSION;
 }
 
 // Recorded distance plus, for each gap, the road estimate or (lower confidence)
 // the straight line. Null when the recording has no gap that needs estimating.
-export function estimatedDistance(trip, roads = {}) {
- const gaps = routeGaps(trip);
+export function estimatedDistance(trip, roads = {}, gaps = routeGaps(trip), includeLines = true) {
  if (!gaps.length) return null;
  const recordedMeters = Math.max(0, Number(trip.distanceMeters) || 0);
  let roadMeters = 0, straightMeters = 0, roadGaps = 0;
  const lines = [], parts = gaps.map(gap => {
   const record = roads[gapKey(trip.id, gap)];
   const road = record?.status === 'route' && record.version === ROAD_VERSION && Number.isFinite(record.distanceMeters) && typeof record.line === 'string';
-  if (road) { roadMeters += record.distanceMeters; roadGaps++; lines.push(decodeLine(record.line)); }
+  if (road) { roadMeters += record.distanceMeters; roadGaps++; if (includeLines) lines.push(decodeLine(record.line)); }
   else straightMeters += gap.straightMeters;
   // Why there is or is not a road line, for the recording report.
   const status = road ? 'road' : !record ? 'notLookedUp' : record.status === 'capacityExceeded' ? 'capacityExceeded' : record.retryAfter ? 'retrying' : record.status === 'implausible' ? 'implausible' : record.failures ? 'failed' : 'none';
@@ -135,6 +134,20 @@ export function snapshotCurrent(trip, saved) {
    saved.distanceMeters===(trip.distanceMeters??0) &&
    saved.visibleRouteStart===(trip.visibleRouteStart??null) &&
    saved.visibleRouteEnd===(trip.visibleRouteEnd??null);
+}
+export function sameDistanceTotals(a, b) {
+ if (!a || !b) return a===b;
+ return ['roadMeters','straightMeters','gapCount','roadGaps','unobservedSeconds','estimatedMeters']
+  .every(key=>a[key]===b[key]);
+}
+export function sameDistanceSummary(trip, saved, next) {
+ if (!snapshotCurrent(trip, saved) || !saved.summary || !sameDistanceTotals(saved.summary,next.summary)) return false;
+ const {summary} = next, previous = saved.summary;
+ if (saved.listOnly) return true;
+ return summary.gaps.length === previous.gaps?.length && summary.gaps.every((part, index) => {
+  const old = previous.gaps[index];
+  return part.key === old?.key && part.roadMeters === old.roadMeters && part.status === old.status && part.failures === old.failures;
+ });
 }
 export function savedDistance(trip, metadata) {
  const light=metadata?.distanceSummaries?.[trip.id];

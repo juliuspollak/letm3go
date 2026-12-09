@@ -5,18 +5,18 @@ import {mergeScope,trimJourneyCache} from './journeyCache.js';
 import {activityFromCloudRow} from './cloudActivity.js';
 import {activityCode} from './activityNames.js';
 const EMPTY=[];
-export function cloudPageRequest({date='today',query='',activity='All activities',sort='newest',equipment=null,favourites=null,archived=[],showArchived=false},now=new Date()){
+export function cloudPageRequest({date='today',journalDates=true,query='',activity='All activities',sort='newest',equipment=null,favourites=null,archived=[],showArchived=false},now=new Date()){
  let from=null,to=null;
  const today=new Date(now.getFullYear(),now.getMonth(),now.getDate());
  if(date==='today'||/^\d{4}-\d{2}-\d{2}$/.test(date)){
   const day=date==='today'?today:new Date(date+'T00:00:00');from=day.toISOString();to=new Date(day.getFullYear(),day.getMonth(),day.getDate()+1).toISOString();
  }else if(/^\d+d$/.test(date))from=new Date(now.getTime()-Number(date.slice(0,-1))*86400000).toISOString();
- return {p_list:true,p_from:from,p_to:to,p_query:query.trim(),p_activity:!activity||activity==='All activities'?null:activityCode(activity),p_sort:sort,p_equipment:equipment||null,p_favourite_refs:favourites?.map(id=>id.replace(/^journey:/,'').replace(/^linked:/,''))??null,p_archived_refs:archived.map(id=>id.replace(/^journey:/,'').replace(/^linked:/,'')),p_show_archived:showArchived};
+ return {p_list:true,...(journalDates&&from?{p_journal_dates:true}:{}),p_from:from,p_to:to,p_query:query.trim(),p_activity:!activity||activity==='All activities'?null:activityCode(activity),p_sort:sort,p_equipment:equipment||null,p_favourite_refs:favourites?.map(id=>id.replace(/^journey:/,'').replace(/^linked:/,''))??null,p_archived_refs:archived.map(id=>id.replace(/^journey:/,'').replace(/^linked:/,'')),p_show_archived:showArchived};
 }
-export function useCloudJourneyPage({owner,sync,date='today',query='',activity='All activities',sort='newest',equipment=null,favourites=null,archived=[],showArchived=false}){
+export function useCloudJourneyPage({owner,sync,date='today',journalDates=true,query='',activity='All activities',sort='newest',equipment=null,favourites=null,archived=[],showArchived=false}){
  const day=new Date().toLocaleDateString('en-CA');
- const filterKey=JSON.stringify([date,query,activity,sort,equipment,favourites,archived,showArchived,day]);
- const request=useMemo(()=>{const [date,query,activity,sort,equipment,favourites,archived,showArchived]=JSON.parse(filterKey);return cloudPageRequest({date,query,activity,sort,equipment,favourites,archived,showArchived});},[filterKey]),key=JSON.stringify([owner,request]);
+ const filterKey=JSON.stringify([date,journalDates,query,activity,sort,equipment,favourites,archived,showArchived,day]);
+ const request=useMemo(()=>{const [date,journalDates,query,activity,sort,equipment,favourites,archived,showArchived]=JSON.parse(filterKey);return cloudPageRequest({date,journalDates,query,activity,sort,equipment,favourites,archived,showArchived});},[filterKey]),key=JSON.stringify([owner,request]);
  const [view,setView]=useState({key:null,ids:EMPTY,next:null,loading:false,error:''});
  const generation=useRef(0),busy=useRef(false),current=useRef(null);
  current.current={owner,sync,request,key};

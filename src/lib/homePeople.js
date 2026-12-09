@@ -41,6 +41,7 @@ export function friendsStillLoading({configured=true,householdReady,friendsReady
 export function compactStatus({state,ageSeconds,home,verifiedHome,placeName,activity,distance}){
  const age=shortAge(ageSeconds);
  if(state==='live'||state==='stale'){
+  if(activity==='Workout'&&!placeName&&!home&&!verifiedHome)return age?`Workout · ${age}`:'Workout';
   if(verifiedHome)return age?`Last at home · ${age}`:'Last at home';
   if(placeName)return state==='stale'&&age?`Last at ${placeName} · ${age}`:`At ${placeName}`;
   if(home&&state==='live')return 'At home';
@@ -49,9 +50,17 @@ export function compactStatus({state,ageSeconds,home,verifiedHome,placeName,acti
   if(parts.length)return parts.join(' · ');
   return state==='live'?'Sharing':'Last seen';
  }
+ if(activity==='Workout')return 'Workout';
  if(state==='waiting')return 'Waiting';
  if(state==='off')return 'Not sharing';
  return 'No recent location';
+}
+
+export function personHome({state,home,verifiedHome,placeName,savedPlace}){
+ const namedHome=(savedPlace?.name||placeName)?.trim().toLowerCase()==='home';
+ if(state==='live'&&(home||namedHome))return 'current';
+ if(state==='stale'&&(verifiedHome||namedHome))return 'last-known';
+ return null;
 }
 
 export function homePeople({household=[],friends=[],selfID,selfPosition=null,homeFlags={},homePlace=null,places=[],activities={},unit='km'}){
@@ -64,18 +73,19 @@ export function homePeople({household=[],friends=[],selfID,selfPosition=null,hom
   // Home is shared by the household only; a friend's old position is never placed there.
   const verifiedHome=member.source==='household'&&member.state==='stale'&&atHome(false,member.position,homePlace);
   const savedPlace=home?null:matchVisibleSavedPlace(member.state,member.position,places);
-  const placeName=savedPlace?.name||member.place_name;
+  const placeName=savedPlace?.name||(member.state==='live'||member.state==='stale'?member.place_name:null);
   const location={savedPlace,speedKmh:member.ageSeconds<=30&&member.ageSeconds!=null?member.speed_kmh:null,state:member.state,ageSeconds:member.ageSeconds,home,homeSeconds:home||verifiedHome?secondsAtPlace(member,{allowStale:verifiedHome}):null,activity:activities[member.user_id],lastKnownActivity:activities[member.user_id]?null:lastKnownActivity(member),verifiedHome,placeName,placeSince:member.place_since};
+  const homeState=personHome(location);
   const status=personStatus(location);
   const away=member.state==='live'||member.state==='stale'?distanceAway(selfPosition,member.position,unit):null;
   const live=member.state==='live'||member.state==='stale';
-  people.push({id:member.user_id,userId:member.user_id,name:member.display_name||'Member',position:usable(member.position)?member.position:null,state:member.state,
+  people.push({id:member.user_id,userId:member.user_id,name:member.display_name||'Member',position:live&&usable(member.position)?member.position:null,state:member.state,
    locationAt:live&&usable(member.position)&&member.ageSeconds!=null?Date.parse(member.location_at):null,
    group:member.source==='household'?'household':'friend',
    short:compactStatus({state:member.state,ageSeconds:member.ageSeconds,home,verifiedHome,placeName,activity:activities[member.user_id],distance:live&&!home&&!verifiedHome?distanceShort(selfPosition,member.position,unit):null}),
    ageText:live?shortAge(member.ageSeconds):'',
    distance:home||verifiedHome?null:away,
-   location,
+   location,homeState,
    status:{text:away&&!home&&!verifiedHome?`${status.text} · ${away}`:status.text,tone:home?'home':status.tone}});
  }
  return people.sort((a,b)=>(ORDER[a.state]??2)-(ORDER[b.state]??2)||a.name.localeCompare(b.name));
@@ -92,6 +102,7 @@ export function personTileLocation(location){
   return {text,tone:'home',lastKnown:verifiedHome===true};
  }
  const status=personStatus(location);
+ if(state==='unavailable'&&age)return {...status,text:`Location unavailable · Last update ${age}`};
  if(state!=='live'&&state!=='stale')return status;
  const detail=placeName?(state==='stale'?`Last at ${placeName}`:`At ${placeName}`):state==='live'&&MOVING.includes(activity)?activity:lastKnownActivity?`Last activity: ${lastKnownActivity}`:null;
  const time=state==='stale'?`Last location${age?` · ${age}`:''}`:age?`Location updated ${age}`:'Sharing location';

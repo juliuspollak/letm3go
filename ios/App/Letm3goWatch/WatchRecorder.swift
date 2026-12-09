@@ -105,6 +105,19 @@ final class WatchRecorder: NSObject, ObservableObject {
     private let energyJobs = WatchEnergyJobStore(directory: WatchPaths.energyJobDirectory)
     private let ropeMotion = WatchRopeMotion()
     private let kiteDiagnostic = KiteDiagnosticRecorder.shared
+    private var workoutRecoveryResolved = false
+    private var orphanRecoveryInFlight = false
+
+    func canReleaseDiagnostic(_ id: String, from diagnostics: KiteSessionStore) -> Bool {
+        guard workoutRecoveryResolved else { return false }
+        if let draft, !diagnostics.readyToSend(id, pendingRide: draft.id) { return false }
+        do {
+            return diagnostics.readyToSend(id, pendingRide: try store.pendingRideID())
+        } catch {
+            // Restore will quarantine a broken draft. Until then its identity is unknown.
+            return false
+        }
+    }
 
     override init() {
         super.init()
@@ -293,6 +306,7 @@ final class WatchRecorder: NSObject, ObservableObject {
             status = "An unfinished ride could not be read"
             WatchDiagnostics.log("error", "Watch draft unreadable", ["reason": kept ? "quarantined" : "quarantineFailed"])
             refresh()
+            if kept { recoverOrphanWorkout() }
             return
         }
         restoredWhileRecording = restored?.isRecording == true
@@ -301,6 +315,7 @@ final class WatchRecorder: NSObject, ObservableObject {
             recoverOrphanWorkout()
             return
         }
+        workoutRecoveryResolved = true
         // A crash between saving a finished ride and queueing it: complete the hand-off.
         if ride.isFinished {
             restoredWhileRecording = false
@@ -542,6 +557,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         finishing = false
         WatchDiagnostics.log("watch", "Watch recording discarded")
         announcePresence(force: true)
+        retryUnresolvedWorkoutRecovery()
     }
 
     private func adopt(_ ride: WatchRideDraft) {
@@ -809,8 +825,6 @@ final class WatchRecorder: NSObject, ObservableObject {
             }
         }
 
-        kiteDiagnostic.finish(rideID: ride.id)
-
         // The ride joins the watch's recent list as soon as it is safe.
         let summary = ride.heartRateSummary
         var entry = WatchHistoryEntry(id: ride.id, activity: ride.activity, equipmentID: ride.equipment?.id,
@@ -831,6 +845,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         try? store.clear()
         draft = nil
         handedOff = ride
+        kiteDiagnostic.finish(rideID: ride.id)
         state = "finished"
         status = transfer == nil ? "Ride too short to import" : "Saved · waiting for iPhone"
         pendingCount = WatchTransferQueue.shared.pendingCount()
@@ -843,6 +858,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         finishWorkout(jumpCount: ride.healthWorkoutJumpCount) { [weak self] saved, reading, collectionEnded in
             guard let self else { return }
             self.finishing = false
+            self.retryUnresolvedWorkoutRecovery()
             self.status = saved ? "Saved to Health · waiting for iPhone" : "Saved · waiting for iPhone"
             self.pendingCount = WatchTransferQueue.shared.pendingCount()
             if let job, collectionEnded {
@@ -1103,17 +1119,39 @@ extension WatchRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate 
     }
 
     // Launch with no draft but a live session: nothing to attach it to.
-    private func recoverOrphanWorkout() {
-        guard HKHealthStore.isHealthDataAvailable() else { return }
+    func retryUnresolvedWorkoutRecovery() {
+        if !workoutRecoveryResolved { restore() }
+    }
+
+    private func recoverOrphanWorkout(retries: Int = 2) {
+        guard !orphanRecoveryInFlight else { return }
+        guard HKHealthStore.isHealthDataAvailable() else {
+            workoutRecoveryResolved = true
+            kiteDiagnostic.retryUndelivered()
+            return
+        }
+        orphanRecoveryInFlight = true
         let requestedAt = Date().timeIntervalSince1970
-        health.recoverActiveWorkoutSession { session, _ in
+        health.recoverActiveWorkoutSession { session, error in
             Task { @MainActor in
-                guard let session, self.draft == nil, self.workout == nil, !self.finishing, session.state != .ended,
-                      WatchWorkoutLifecycle.predatesRecoveryRequest(sessionStartedAt: session.startDate?.timeIntervalSince1970,
-                                                                    requestedAt: requestedAt) else { return }
-                session.end()
-                session.associatedWorkoutBuilder().discardWorkout()
-                WatchDiagnostics.log("health", "Stray workout session ended")
+                self.orphanRecoveryInFlight = false
+                switch WatchWorkoutLifecycle.orphanRecovery(hasSession: session != nil, failed: error != nil) {
+                case .unknown:
+                    guard retries > 0 else { return }
+                    try? await Task.sleep(for: .seconds(retries == 2 ? 5 : 15))
+                    guard !self.workoutRecoveryResolved, self.draft == nil else { return }
+                    self.recoverOrphanWorkout(retries: retries - 1)
+                case .recovered, .absent:
+                    if let session, self.draft == nil, self.workout == nil, !self.finishing, session.state != .ended,
+                       WatchWorkoutLifecycle.predatesRecoveryRequest(sessionStartedAt: session.startDate?.timeIntervalSince1970,
+                                                                     requestedAt: requestedAt) {
+                        session.end()
+                        session.associatedWorkoutBuilder().discardWorkout()
+                        WatchDiagnostics.log("health", "Stray workout session ended")
+                    }
+                    self.workoutRecoveryResolved = true
+                    self.kiteDiagnostic.retryUndelivered()
+                }
             }
         }
     }

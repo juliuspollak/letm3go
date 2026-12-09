@@ -251,3 +251,36 @@ it('still enriches a recording the cloud backup reached first: a backup receipt 
  await waitFor(()=>expect(server.metadata.enriched).toEqual({a:expect.any(Number)}));
  expect(mock.lookup).toHaveBeenCalledTimes(1);
 });
+
+it('recovers a distance summary from roads committed before a restart without routing again',async()=>{
+ const end=Date.now()/1000;
+ const drive={...trip,id:'drive-restart',activity:'Driving',recordingMode:'automatic',startedAt:end-600,endedAt:end,distanceMeters:1200,points:[
+  {latitude:-34.5,longitude:150.8,timestamp:end-600,accuracy:5,segment:0},
+  {latitude:-34.52,longitude:150.82,timestamp:end-10,accuracy:5,segment:1},
+ ]};
+ const {routeGaps,gapKey,roadRecord,estimatedDistance,distanceSnapshot}=await import('./gapReconstruction.js');
+ const [gap]=routeGaps(drive);
+ const key=gapKey(drive.id,gap);
+ const road=roadRecord([{distanceMeters:3800,expectedSeconds:450,points:[[-34.51,150.81],[-34.515,150.82]]}],gap);
+ expect(road.status).toBe('route');
+ const presentation={title:'My corrected drive',tags:['work']};
+ const outdated={...distanceSnapshot(drive,estimatedDistance(drive)),presentation};
+ const oldMetadata={enriched:{[drive.id]:1},roads:{[key]:road},distanceSummaries:{[drive.id]:outdated}};
+ let rejectSummary=true;
+ const backend=fakeSupabase({fail:{[APPLY_FUNCTION]:()=>rejectSummary?{message:'Network request failed'}:null}});
+ Object.assign(backend.server.metadata,oldMetadata);
+ const interrupted=await setup({server:backend,cache:{metadata:{...oldMetadata,roads:{}}},activities:[drive]});
+ await waitFor(()=>expect(applies(backend.server)).toHaveLength(1));
+ expect(backend.server.metadata.distanceSummaries[drive.id]).toEqual(outdated);
+ expect(mock.road).not.toHaveBeenCalled();
+ interrupted.view.unmount();
+ await waitFor(()=>expect(applies(backend.server)).toHaveLength(2));
+ rejectSummary=false;
+ const first=await setup({server:backend,cache:{metadata:oldMetadata},activities:[drive]});
+ await waitFor(()=>expect(first.sync.read().metadata.distanceSummaries[drive.id]).toMatchObject({presentation,summary:{roadGaps:1,roadMeters:3800,estimatedMeters:5000}}));
+ expect(mock.road).not.toHaveBeenCalled();expect(mock.lookup).not.toHaveBeenCalled();
+ first.view.unmount();
+ const latest=backend.server.metadata.distanceSummaries[drive.id];
+ await setup({server:backend,cache:{metadata:{...oldMetadata,distanceSummaries:{[drive.id]:{...latest,listOnly:true,summary:{...latest.summary,gaps:[]}}}}},activities:[drive]});
+ expect(backend.server.applied).toHaveLength(1);
+});

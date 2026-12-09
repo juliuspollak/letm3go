@@ -6,7 +6,7 @@ import {recorder,recorderAvailable} from './recorder.js';
 import {config} from './config.js';
 import {sharedPosition} from './sharedPosition.js';
 
-// Only friends see location, only after explicit consent. Locations are visible for up to 30 minutes with timestamps.
+// Only friends see location, only after explicit consent. Coordinates and workouts expire independently.
 const revokeKey=owner=>`letm3go-friend-revoke:${owner}`;
 const hasPendingRevoke=owner=>{try{return localStorage.getItem(revokeKey(owner))==='1';}catch{return false;}};
 const setPendingRevoke=(owner,on)=>{try{on?localStorage.setItem(revokeKey(owner),'1'):localStorage.removeItem(revokeKey(owner));}catch{return;}};

@@ -71,6 +71,7 @@ final class WatchConnectivitySession: NSObject, ObservableObject, @unchecked Sen
         refreshCounts()
     }
 
+    @MainActor
     func activate() {
         // Local repair first: it needs no WatchConnectivity session and it is what makes
         // an interrupted acknowledgement or a lost file visible before anything is sent.
@@ -212,7 +213,11 @@ final class WatchConnectivitySession: NSObject, ObservableObject, @unchecked Sen
         retryTimer = timer
     }
 
+    @MainActor
     private func receive(_ context: [String: Any]) {
+        if let owners = context["deletedDiagnosticOwners"] as? [String] {
+            KiteDiagnosticRecorder.shared.deletePackages(for: owners)
+        }
         receiveAcknowledgements(context["acknowledgements"])
         if let presence = RecordingPresence(dictionary: context["recording"]), presence.device == RecordingPresence.iPhone {
             remoteRecording = CrossDeviceRecording.merged(remoteRecording, presence)

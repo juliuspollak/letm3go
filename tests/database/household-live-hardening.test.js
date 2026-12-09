@@ -126,3 +126,23 @@ it('can be applied twice and leaves one function of each name', async () => {
   expect((await db.query(`select count(*)::int as n from pg_proc where proname='set_my_live_location'`)).rows[0].n).toBe(1);
   expect((await db.query(`select count(*)::int as n from pg_proc where proname='publish_live_location'`)).rows[0].n).toBe(1);
 });
+
+it('shares a GPS-free workout only after both memberships begin and resets it on credential renewal', async () => {
+  await call('true');
+  const issue = async () => (await as('authenticated', a, 'select * from public.issue_my_live_location_token()')).rows[0].publish_token;
+  const beat = (token, when) => as('anon', '', `select public.publish_workout_heartbeat('${token}','household',true,${when}) as ok`);
+  const read = async () => (await as('authenticated', b, `select latitude,longitude,location_at,workout_age from public.my_household_location_status() where user_id='${a}'`)).rows[0];
+  await db.exec(`update public.household_memberships set joined_at=now()-interval '10 seconds' where user_id='${b}'`);
+  const oldToken = await issue();
+  await beat(oldToken, "now()-interval '30 seconds'");
+  expect((await read()).workout_age).toBeNull();
+  await beat(oldToken, 'now()');
+  expect(await read()).toMatchObject({latitude:null,longitude:null,location_at:null,workout_age:expect.any(Number)});
+  const newToken = await issue();
+  expect((await read()).workout_age).toBeNull();
+  expect((await beat(oldToken,'now()')).rows[0].ok).toBe(false);
+  await beat(newToken,'now()');
+  expect((await read()).workout_age).toEqual(expect.any(Number));
+  await call('false');
+  expect((await read()).workout_age).toBeNull();
+});

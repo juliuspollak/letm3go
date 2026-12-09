@@ -14,6 +14,7 @@ import {journeyDurableStorage} from './journeyDurableStorage.js';
 import {emptyGrouping,validateGrouping} from './journeyGrouping.js';
 import {applyChanges,changesEmpty,groupingChanges,mergeChanges} from './journeyMetadata.js';
 export const SNAPSHOT_FUNCTION='journey_metadata_snapshot';
+const DATE_PAGE_FUNCTION='journey_metadata_date_page';
 export const APPLY_FUNCTION='journey_apply_changes';
 export const REVISION_FUNCTION='journey_metadata_revision';
 export const OFFLINE_MESSAGE='Connect to the internet to save journey changes.';
@@ -144,7 +145,13 @@ export async function pushAll(client,owner,changes,revision){
 
 // One request returns the requested relationship context, never the account history.
 export async function loadJourneyScope(client,owner,refs,details=[],placeRefs=[],request={}){
- const {data,error}=await client.rpc(SNAPSHOT_FUNCTION,{p_owner:owner,p_refs:refs,p_detail_refs:details,p_place_refs:placeRefs,p_geometry:details.length>0,...request});
+ const args={p_owner:owner,p_refs:refs,p_detail_refs:details,p_place_refs:placeRefs,p_geometry:details.length>0,...request};
+ let {data,error}=await client.rpc(args.p_journal_dates?DATE_PAGE_FUNCTION:SNAPSHOT_FUNCTION,args);
+ if(args.p_journal_dates&&error?.code==='PGRST202'){
+  const {p_journal_dates: _discard,...legacyArgs}=args;
+  void _discard;
+  ({data,error}=await client.rpc(SNAPSHOT_FUNCTION,legacyArgs));
+ }
  if(error)throw new Error(error.message);
  const {unavailableRefs=[],savedPlaces,activityRows=[],pageRefs,nextActivity,recordsExist,scope,details:loadedDetails,invalidations:_i,next:_n,atRevision:_a,complete,revision,updatedAt,...raw}=data||{};
  void _i;void _n;void _a;

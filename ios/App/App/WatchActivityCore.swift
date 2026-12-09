@@ -1058,10 +1058,19 @@ final class WatchRideDraftStore {
         try save(queued)
     }
 
-    func load() throws -> WatchRideDraft? {
+    func loadMeta() throws -> WatchRideMeta? {
         try prepare()
         guard backend.exists(metaURL), let data = try backend.read(metaURL) else { return nil }
-        let meta = try JSONDecoder().decode(WatchRideMeta.self, from: data)
+        return try JSONDecoder().decode(WatchRideMeta.self, from: data)
+    }
+
+    func pendingRideID() throws -> String? {
+        let meta = try loadMeta()
+        return meta?.queued == true ? nil : meta?.id
+    }
+
+    func load() throws -> WatchRideDraft? {
+        guard let meta = try loadMeta() else { return nil }
         let points = try readPoints()
         // The ride is the fixes and the meta. Unreadable readings cost the readings,
         // and the next save replaces the file.

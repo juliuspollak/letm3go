@@ -46,7 +46,10 @@ struct WatchContentView: View {
                 }
         }
         .onAppear { recorder.refresh() }
-        .onChange(of: scenePhase) { KiteDiagnosticRecorder.shared.scene($0) }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active { recorder.retryUnresolvedWorkoutRecovery() }
+            KiteDiagnosticRecorder.shared.scene(phase)
+        }
         .onChange(of: link.ownerID) { _ in recorder.loadAccountData() }
     }
 }
