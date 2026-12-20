@@ -29,6 +29,16 @@ export async function segmentDetail(id,client=supabase){
  return data||null;
 }
 
+// The segment_efforts owner policy returns only this athlete's times.
+// Include older versions for history, keeping their times out of current PRs.
+export async function mySegmentHistory(id,offset=0,client=supabase){
+ const {data,error}=await need(client).from('segment_efforts')
+  .select('id,started_at,elapsed_seconds,segment_version').eq('segment_id',id)
+  .order('started_at',{ascending:false}).order('id').range(offset,offset+20);
+ if(error)throw failure(error,'Your attempts could not be loaded.');
+ return {rows:data.slice(0,20),more:data.length>20};
+}
+
 export async function updateSegment(id,{name=null,geometry=null,note=''}={},client=supabase){
  const {data,error}=await need(client).rpc('update_segment',{p_id:id,p_name:name,p_geometry:geometry,p_note:note});
  if(error)throw failure(error,'The segment was not changed.');

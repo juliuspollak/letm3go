@@ -6,7 +6,7 @@ import {loadRecent,notificationTarget} from '../lib/notifications.js';
 // request. It reads the same inbox as the badge, so it works whether or not iOS
 // notifications are allowed. Opening one marks just that one read and goes to
 // where it belongs (a segment, Feedback & Support, Home).
-export default function NotificationList({items,onOpen,onRead}){
+export default function NotificationList({items,onOpen,onRead,onReadAll}){
  const earlierID=useId();
  const [earlier,setEarlier]=useState(null),[loading,setLoading]=useState(false),[error,setError]=useState('');
  const expanded=earlier!==null;
@@ -27,6 +27,7 @@ export default function NotificationList({items,onOpen,onRead}){
  const older=(earlier||[]).filter(item=>!unreadIDs.has(item.id));
  return <section className="notification-list" aria-label="Notifications">
   <h3><Bell size={16} aria-hidden="true"/> Notifications</h3>
+  {items.length>0&&onReadAll&&<button type="button" className="text-button" onClick={()=>onReadAll(items.map(item=>item.id))}>Mark all as read</button>}
   {!items.length&&<p className="muted small-copy">No new notifications.</p>}
   <ul>
    {items.map(item=><li key={item.id}><Row item={item} unread onOpen={open}/></li>)}

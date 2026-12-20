@@ -24,11 +24,12 @@ it('keeps Map, Wave and the travel control as independent touch targets',()=>{
 });
 
 it.each([
- [{state:'live',home:true,homeSeconds:4500},'current',null,/At home.*Since 1h 15 min ago/],
+ [{state:'live',home:true,homeSeconds:4500},'current',null,/At home.*Here for 1h 15 min/],
  [{state:'stale',verifiedHome:true,ageSeconds:1260},'last-known','21m ago',/Last verified at home.*21 min ago/],
 ])('shows the house inside the photo with freshness for a last known home', (location,ring,age,description)=>{
  render(grid(person({location,...times})));
  expect(avatar()).toHaveAttribute('data-location',ring);
+ if(ring==='current')expect(screen.getByText('Here for 1h 15 min')).toBeInTheDocument();
  expect(within(avatar()).getByRole('img',{name:description}).querySelector('.lucide-house')).toBeInTheDocument();
  expect(avatar().querySelector('.person-freshness')?.textContent??null).toBe(age);
  expect(avatar().querySelector('.person-travel')).toBeNull();

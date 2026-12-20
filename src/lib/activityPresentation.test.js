@@ -74,9 +74,10 @@ describe('activityPresentation',()=>{
   expect(p.trim).toBeNull();
   expect(p.header.noRouteDetail).toBe('This activity was added manually.');
  });
- it('offers route display only on a finished iPhone recording',()=>{
+ it('offers route display on finished iPhone and Watch recordings',()=>{
   expect(present().trim).toEqual({start:0,end:59,pointCount:60});
-  expect(present({...journey,source:'watch'}).trim).toBeNull();
+  expect(present({...journey,source:'watch'}).trim).toEqual({start:0,end:59,pointCount:60});
+  expect(present({...journey,source:'watch',state:'recording'}).trim).toBeNull();
  });
  it('carries the button wording and the tag limit both screens show',()=>{
   const shown=present(journey,{maximumHeartRate:190,segmentRides:segmentRides(journey,[journey]),grouping:{...grouping,journeys:[journey]}});

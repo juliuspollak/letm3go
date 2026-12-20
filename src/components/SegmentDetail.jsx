@@ -6,7 +6,7 @@ import {activityLabel} from '../lib/activityNames.js';
 import {distanceText} from '../lib/distanceUnits.js';
 import {geometryDistance} from '../lib/mtb.js';
 import {parseGpx,validateGpx} from '../lib/gpx.js';
-import {deleteSegment,effortTime,segmentDetail,updateSegment} from '../lib/segmentsApi.js';
+import {deleteSegment,effortTime,mySegmentHistory,segmentDetail,updateSegment} from '../lib/segmentsApi.js';
 
 const NONE=[];
 // One segment's details, the same wherever it is opened from: the Segments
@@ -48,6 +48,7 @@ export default function SegmentDetail({id,unit='km',onChanged,onDeleted}){
    <div><dt>Your best</dt><dd>{effortTime(stats.my_best_seconds)}</dd></div>
    <div><dt>Your efforts</dt><dd>{stats.my_efforts??0}</dd></div>
   </dl>
+  <AttemptHistory key={id} id={id} version={segment.version}/>
   {!stats.efforts&&<p className="muted small-copy">No efforts yet. Rides, walks and runs that pass along it are matched after they sync.</p>}
   <p className="muted small-copy">Only times are shared, never routes. Your times count anonymously unless you choose otherwise in Account &amp; settings.</p>
   {segment.mine&&segment.status!=='approved'&&<p className="notice">This segment is not public ({segment.status.replace('_',' ')}).</p>}
@@ -106,4 +107,26 @@ function TrimRoute({segment,unit,busy,onCancel,onSave}){
   <div className="detail-actions"><button type="button" className="secondary" onClick={onCancel}>Cancel</button>
    <button type="button" className="primary" disabled={busy||!valid||(range[0]===0&&range[1]===last)} onClick={()=>onSave(geometry.map(([lat,lon])=>[lat,lon]))}>{busy?'Saving…':'Save start & finish'}</button></div>
  </div>;
+}
+
+function AttemptHistory({id,version}){
+ const [attempts,setAttempts]=useState([]),[more,setMore]=useState(true);
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ async function load(){
+  setBusy(true);setError('');
+  try{
+   const page=await mySegmentHistory(id,attempts.length);
+   setAttempts(current=>[...current,...page.rows]);setMore(page.more);
+  }catch{setError('Could not load your attempts. Try again.');}
+  finally{setBusy(false);}
+ }
+ return <section aria-label="Your synced attempts">
+  {attempts.length>0&&<ol>{attempts.map(row=><li key={row.id}>
+   <strong>{effortTime(row.elapsed_seconds)}</strong> · {new Date(row.started_at).toLocaleString('en-AU',{dateStyle:'medium',timeStyle:'short'})}
+   {row.segment_version!==version&&' · Earlier route version'}
+  </li>)}</ol>}
+  {!more&&!attempts.length&&<p>No synced attempts for this segment.</p>}
+  {more&&<button type="button" className="secondary full" disabled={busy} onClick={load}>{busy?'Loading…':attempts.length?'Show older attempts':'Show my synced attempts'}</button>}
+  {error&&<p role="alert">{error}</p>}
+ </section>;
 }

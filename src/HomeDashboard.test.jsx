@@ -83,7 +83,7 @@ it('shows which tiles were affected when the server rejects the refresh request'
  expect(screen.getByRole('button',{name:/Kim: Request failed/}).closest('.person-tile')).toHaveTextContent('22m ago');
 });
 
-it('allows a queued check-in time to get a fix before reading back locations',async()=>{
+it('reads immediately and rechecks a queued location after GPS acquisition',async()=>{
  vi.useFakeTimers();
  try{
   friends.people=[{user_id:'ann',display_name:'Ann',latitude:-34.5,longitude:150.9,updated_at:new Date().toISOString()}];
@@ -95,10 +95,10 @@ it('allows a queued check-in time to get a fix before reading back locations',as
    fireEvent.touchEnd(heading,{touches:[],changedTouches:[{clientX:33,clientY:210}]});
   });
   await act(()=>vi.advanceTimersByTimeAsync(20000));
-  expect(friends.refresh).not.toHaveBeenCalled();
-  expect(screen.getByLabelText(/Show Ann on the Map/).closest('.person-tile')).toHaveTextContent('Refreshing…');
-  await act(()=>vi.advanceTimersByTimeAsync(5000));
   expect(friends.refresh).toHaveBeenCalledOnce();
+  expect(screen.queryByText('Refreshing locations…')).toBeNull();
+  await act(()=>vi.advanceTimersByTimeAsync(5000));
+  expect(friends.refresh).toHaveBeenCalledTimes(2);
   const avatar=screen.getByLabelText(/Show Ann on the Map/).closest('.person-tile-avatar');
   expect(avatar).toHaveAttribute('data-refresh','unchanged');
   expect(avatar).toHaveAttribute('data-location','current');
@@ -280,3 +280,33 @@ it('names the weekday for days other than Today and Yesterday, with the date', (
  expect(title).toBe(day.toLocaleDateString('en-AU',{weekday:'long'})+' · '+day.toLocaleDateString('en-AU',{day:'numeric',month:'long'}));
 });
 
+
+it('keeps targets stable during a round and exits when the Watch starts recording',()=>{
+ const original=HTMLDialogElement.prototype.showModal;
+ const close=HTMLDialogElement.prototype.close;
+ HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ HTMLDialogElement.prototype.close=function(){this.open=false;};
+ vi.stubGlobal('ResizeObserver',class{observe(){} disconnect(){}});
+ vi.stubGlobal('matchMedia',()=>({matches:true,addEventListener(){},removeEventListener(){}}));
+ try{
+  friends.people=[{user_id:'ann',display_name:'Ann'}];
+  const {rerender}=setup([]);
+  fireEvent.click(screen.getByRole('button',{name:'Play snowball fight'}));
+  const game=screen.getByRole('dialog',{name:'Snowball slingshot'});
+  expect(game).toHaveTextContent('Ann');
+  friends.people=[{user_id:'kim',display_name:'Kim'}];
+  rerender(<App/>);
+  expect(game).toHaveTextContent('Ann');
+  const originalState=recorderHook();
+  recorderHook.mockReturnValue({...originalState,state:{...originalState.state,recordingElsewhere:true}});
+  rerender(<App/>);
+  expect(game).not.toBeInTheDocument();
+  recorderHook.mockReturnValue(originalState);
+  rerender(<App/>);
+  expect(screen.queryByRole('dialog',{name:'Snowball slingshot'})).toBeNull();
+ }finally{
+  HTMLDialogElement.prototype.showModal=original;
+  HTMLDialogElement.prototype.close=close;
+  vi.unstubAllGlobals();
+ }
+});

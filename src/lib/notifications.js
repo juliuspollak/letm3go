@@ -82,14 +82,23 @@ export function useNotifications(owner,{onOpen=()=>{}}={}){
  const markRead=useCallback(async kinds=>{
   if(!items.some(item=>!kinds||kinds.includes(item.kind)))return;
   setItems(current=>kinds?current.filter(item=>!kinds.includes(item.kind)):EMPTY);
-  try{await supabase.rpc('mark_notifications_read',{p_kinds:kinds||null});}catch{refresh();}
+  try{const {error}=await supabase.rpc('mark_notifications_read',{p_kinds:kinds||null});if(error)refresh();}catch{refresh();}
   if(Capacitor.isNativePlatform())void PushNotifications.removeAllDeliveredNotifications().catch(()=>{});
  },[items,refresh]);
- // One notification opened from the Profile list.
+ // Mark exactly the visible IDs. Pokes and notifications arriving later stay unread.
  const markOneRead=useCallback(async id=>{
-  setItems(current=>current.filter(item=>item.id!==id));
+  const ids=Array.isArray(id)?id:[id];
+  setItems(current=>current.filter(item=>!ids.includes(item.id)));
   // supabase-js reports a failed call in `error` rather than throwing.
-  try{const {error}=await supabase.rpc('mark_notifications_read_ids',{p_ids:[id]});if(error)refresh();}catch{refresh();}
+  try{const {error}=await supabase.rpc('mark_notifications_read_ids',{p_ids:ids});if(error)refresh();}catch{refresh();}
  },[refresh]);
  return {items,count:items.length,refresh,markRead,markOneRead};
+}
+
+export async function sendSnowball(userID,client=supabase){
+ if(!client)return 'offline';
+ try{
+  const {error}=await client.rpc('send_snowball',{p_to:userID});
+  return !error?'sent':error.code==='P0001'?'cooldown':'offline';
+ }catch{return 'offline';}
 }

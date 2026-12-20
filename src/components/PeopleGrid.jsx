@@ -7,7 +7,7 @@ import {travelDuration} from '../lib/useDriveTimes.js';
 import {Bike,CarFront,Check,CircleAlert,Clock3,Dumbbell,Footprints,Hand,House,LoaderCircle,MapPin,MapPinOff,ShieldOff,Snail,TriangleAlert} from 'lucide-react';
 
 export default function PeopleGrid({people,photos=null,selfId=null,selfAvatar=null,label}){
- return <ul className="people-grid" aria-label={label}>{people.map(person=><li key={person.id}><PersonTile person={person} photos={photos} selfId={selfId} selfAvatar={selfAvatar}/></li>)}</ul>;
+ return <ul className="people-grid" aria-label={label}>{people.map(person=><li key={person.id} data-player={person.userId}><PersonTile person={person} photos={photos} selfId={selfId} selfAvatar={selfAvatar}/></li>)}</ul>;
 }
 
 export function PeopleSkeleton({count=3}){
@@ -162,6 +162,7 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
   {placeLabel&&<span className={nearbyLabel?"person-saved-place person-nearby-place":"person-saved-place"} title={placeLabel}>
    {placeLabel}
   </span>}
+  {current&&status?.stay&&<span className="person-saved-place">{status.stay}</span>}
   <span className="sr-only" role="status">{refresh?`${shown}: ${person.refreshLabel}`:''}</span>
   <dialog ref={dialog} className="person-details" role="dialog" aria-labelledby={titleId} onKeyDown={event=>{
    if(event.key==='Escape'){event.preventDefault();closePanel();}

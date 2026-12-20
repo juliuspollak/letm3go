@@ -59,7 +59,7 @@ export default function NativeActivityDetail(props){
  const handlers=useRef(null);
  useEffect(()=>{
   context.current={client:supabase,trip,ownerID,sharedReadOnly,activities:sharedReadOnly?[]:library,grouping:sharedReadOnly?null:grouping||journeyGrouping,run:sharedReadOnly?null:run,places:sharedReadOnly?[]:places,lastError:props.lastError,auth,onSource:sharedReadOnly?null:onSource,addEquipmentItem:sharedReadOnly?null:onAddEquipment,refreshPresentation:()=>setHeartVersion(version=>version+1)};
-  handlers.current={onBack,onDeleted,onUpdated,run};
+  handlers.current={onFeedback:props.onFeedback,onBack,onDeleted,onUpdated,run};
  });
 
  // Requests in flight, so a screen that goes away stops a long place scan.
@@ -81,6 +81,11 @@ export default function NativeActivityDetail(props){
      const {data,error}=await supabase.functions.invoke('journeys?activity='+encodeURIComponent(id)+'&photo='+encodeURIComponent(args.photoID),{method:'GET'});
      if(error||!data?.url)throw new Error('This shared photograph is unavailable.');
      await nativeDetails.respond({requestID,ok:true,result:{url:data.url}});
+     return;
+    }
+    if(op==='openFeedback'&&handlers.current.onFeedback){
+     await nativeDetails.respond({requestID,ok:true,result:{}});
+     handlers.current.onFeedback();
      return;
     }
     if(!operation)throw new Error('This action is not available in this version.');

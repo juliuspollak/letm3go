@@ -1,0 +1,28 @@
+.snow-game[open]{position:fixed;inset:0;width:100%;max-width:560px;height:100dvh;max-height:100%;margin:auto;padding:calc(8px + env(safe-area-inset-top)) 0 env(safe-area-inset-bottom);border:0;display:flex;flex-direction:column;color:white;background:linear-gradient(#101a43,#354686 32%,#9c81c8 48%,#ffb4a3 63%,#ffdbbc);overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+.snow-game::backdrop{background:#0c143de6}
+.snow-game header,.snow-pages{display:flex;gap:10px;align-items:center;padding:0 12px}
+.snow-game header strong{font-size:18px;flex:1}
+.snow-game header span,.snow-pages{font-size:13px;font-weight:700}
+.snow-game button{color:white;border:none;background:#13205266;width:44px;height:44px;border-radius:50%;display:grid;place-items:center;padding:0}
+.snow-message{font-size:14px;line-height:19px;min-height:42px;text-align:center;margin:5px 18px 0}
+.snow-field{position:relative;flex:1;min-height:0;touch-action:none;background:url('./snow-valley.svg') bottom center/100% 62% no-repeat}
+.snow-field:before,.snow-field:after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(#ffffffaa 1px,transparent 1.6px) 0 0/71px 89px,radial-gradient(#fff9 1.4px,transparent 2px) 33px 35px/97px 107px}
+.snow-field:after{opacity:.65;background-size:113px 149px,139px 181px}
+@media(prefers-reduced-motion:no-preference){
+ .snow-field:before{animation:flurry 7s linear infinite}
+ .snow-field:after{animation:flurry-near 5s linear infinite}
+ .snow-sling,.snow-field .snow-ball{animation:raise-sling .45s ease-out}
+}
+@keyframes flurry{to{background-position:0 89px,33px 142px}}
+@keyframes flurry-near{to{background-position:0 149px,33px 216px}}
+@keyframes raise-sling{from{translate:0 115px;opacity:0}}
+.snow-target{position:absolute;transform:translate(-50%,-50%);z-index:1}
+.snow-target .person-avatar{width:58px;height:58px;border:3px solid white;box-shadow:0 0 0 6px #ffffff24,0 5px 18px #13205244}
+.snow-target>span:last-of-type{position:absolute;top:calc(100% + 8px);left:50%;transform:translateX(-50%);background:#12214daa;border-radius:14px;padding:3px 9px;font-weight:700;font-size:12px;max-width:min(25vw,130px);text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+.snow-splat{position:absolute;inset:0;display:grid;place-items:center;font-size:48px;line-height:1;text-shadow:0 0 8px #2592ed;animation:snow-hit .5s ease-out}
+.snow-pages{position:absolute;top:49%;left:0;right:0;justify-content:space-between;z-index:2;color:white;text-shadow:0 1px 4px #101a43}
+.snow-sling{position:absolute;inset:0;z-index:3;pointer-events:none}
+.snow-field .snow-ball{position:absolute;z-index:4;transform:translate(-50%,-50%);width:50px;height:50px;background:radial-gradient(circle at 36% 24%,white 20%,#d8f3ff 60%,#8dc3e5);box-shadow:0 4px 9px #11276b55,inset 0 0 0 2px #fff9;color:#669fce;touch-action:none;cursor:grab;-webkit-touch-callout:none}
+@keyframes snow-hit{from{transform:scale(2.6) rotate(-60deg);opacity:0}}
+@media(max-height:480px){.snow-game header{height:38px}.snow-message{font-size:12px;min-height:20px;margin:2px}.snow-pages{top:40%}.snow-target .person-avatar{width:46px;height:46px}}
+@media(prefers-reduced-motion:reduce){.snow-splat{animation:none}}

@@ -67,3 +67,20 @@ it('draws every destination with one fixed-size vector glyph',()=>{
   expect(glyph).toHaveAttribute('aria-hidden','true');
  }
 });
+
+it('reserves long press for idle Home and leaves normal taps alone',()=>{
+ vi.useFakeTimers();
+ try{
+  const onPlay=vi.fn(),onSelect=vi.fn();
+  const view=render(<MobileNav tab="Home" onPlay={onPlay} onSelect={onSelect}/>);
+  const button=screen.getByRole('button',{name:'Record'});
+  fireEvent.pointerDown(button,{button:0});vi.advanceTimersByTime(600);
+  fireEvent.pointerUp(button);fireEvent.click(button,{detail:1});
+  expect(onPlay).toHaveBeenCalledOnce();expect(onSelect).not.toHaveBeenCalled();
+  fireEvent.pointerDown(button,{button:0});fireEvent.pointerUp(button);fireEvent.click(button);
+  expect(onSelect).toHaveBeenCalledWith('Record');
+  view.rerender(<MobileNav tab="Home" recordState="recording" onPlay={onPlay} onSelect={onSelect}/>);
+  fireEvent.pointerDown(button,{button:0});vi.advanceTimersByTime(600);
+  expect(onPlay).toHaveBeenCalledOnce();
+ }finally{vi.useRealTimers();}
+});

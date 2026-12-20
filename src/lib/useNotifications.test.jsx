@@ -58,3 +58,12 @@ it('signed out: no inbox and no listeners',async()=>{
  await new Promise(resolve=>setTimeout(resolve,10));
  expect(invoke).not.toHaveBeenCalled();
 });
+
+it('marks all displayed messages in one call and leaves pokes alone',async()=>{
+ rows.current=[{id:1,kind:'feedback_new'},{id:2,kind:'poke'},{id:3,kind:'segment_pb'}];
+ const {result}=renderHook(()=>useNotifications('owner'));
+ await waitFor(()=>expect(result.current.count).toBe(3));
+ await act(()=>result.current.markOneRead([1,3]));
+ expect(result.current.items.map(item=>item.id)).toEqual([2]);
+ expect(rpc).toHaveBeenCalledWith('mark_notifications_read_ids',{p_ids:[1,3]});
+});

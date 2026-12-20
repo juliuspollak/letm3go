@@ -1,6 +1,6 @@
 import {act,cleanup,fireEvent,render,screen} from '@testing-library/react';
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
-const api=vi.hoisted(()=>({segmentDetail:vi.fn(),updateSegment:vi.fn(),deleteSegment:vi.fn()}));
+const api=vi.hoisted(()=>({mySegmentHistory:vi.fn(),segmentDetail:vi.fn(),updateSegment:vi.fn(),deleteSegment:vi.fn()}));
 vi.mock('../lib/segmentsApi.js',async importOriginal=>({...(await importOriginal()),...api}));
 const mapProps=vi.hoisted(()=>({value:null}));
 vi.mock('./JourneyMap.jsx',()=>({default:props=>{mapProps.value=props;return <div aria-label="Segment map"/>;}}));
@@ -99,4 +99,14 @@ it('says when a segment was deleted or cannot be found',async()=>{
  cleanup();api.segmentDetail.mockResolvedValueOnce(null);
  render(<SegmentDetail id="s2"/>);await flush();
  expect(screen.getByText('This segment is no longer available.')).toBeInTheDocument();
+});
+
+it('shows older synced attempts separately from current route records',async()=>{
+ api.segmentDetail.mockResolvedValue(segment({version:2}));
+ api.mySegmentHistory.mockResolvedValue({rows:[{id:'a',elapsed_seconds:73,started_at:'2026-12-10T04:00:00Z',segment_version:1}],more:false});
+ render(<SegmentDetail id="s1"/>);await flush();
+ fireEvent.click(screen.getByRole('button',{name:'Show my synced attempts'}));await flush();
+ expect(await screen.findByText('1:13')).toBeInTheDocument();
+ expect(screen.getByText(/Earlier route version/)).toBeInTheDocument();
+ expect(screen.getByText('Your best').nextSibling).toHaveTextContent('2:10');
 });

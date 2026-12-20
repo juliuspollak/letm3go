@@ -55,6 +55,14 @@ it('opens a notification where it belongs and marks only that one read',()=>{
  expect(onOpen).toHaveBeenLastCalledWith({screen:'feedback',id});
 });
 
+it('clears visible notifications together without opening a destination',()=>{
+ const onReadAll=vi.fn(),onOpen=vi.fn();
+ render(<NotificationList items={[{id:7,title:'Ride'},{id:8,title:'Reply'}]} onOpen={onOpen} onReadAll={onReadAll}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Mark all as read'}));
+ expect(onReadAll).toHaveBeenCalledWith([7,8]);
+ expect(onOpen).not.toHaveBeenCalled();
+});
+
 it('says when there is nothing new',()=>{
  render(<NotificationList items={[]} onOpen={()=>{}} onRead={()=>{}}/>);
  expect(screen.getByText('No new notifications.')).toBeInTheDocument();

@@ -262,3 +262,14 @@ it('welcomes someone who joins through either invitation path to existing member
  expect(await joined(moderator)).toEqual([]);
  expect(await joined(stranger)).toEqual([]);
 });
+
+it('snowball hits only notify a connected player once per cooldown',async()=>{
+ const hit=id=>as('authenticated',ann,`select public.send_snowball('${id}')`);
+ await expect(hit(ann)).rejects.toThrow();
+ await expect(hit(stranger)).rejects.toThrow();
+ await hit(bob);
+ await expect(hit(bob)).rejects.toThrow(/cooldown/);
+ expect((await inbox(bob)).filter(row=>row.kind==='snowball')).toEqual([
+  expect.objectContaining({actor_id:ann,body:expect.stringContaining('Ann hit you'),route:{screen:'home'}})
+ ]);
+});

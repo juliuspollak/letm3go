@@ -106,7 +106,7 @@ function equipmentSection(trip,vehicles){
  const derived=isDerivedEquipment(trip);
  const extras=refs.map(ref=>ref.item).filter(item=>item&&!compatible.some(option=>String(option.id)===String(item.id)));
  const action=refs.length?null:equipmentActionLabel(trip.activity);
- return {label:refs.length?refs.map(ref=>ref.name).join(' + '):null,action:!refs.length&&action&&compatible.length?action:null,editable:!derived&&trip.state!=='recording',multi:trip.activity==='Kitesurfing',
+ return {label:refs.length?refs.map(ref=>ref.name).join(' + '):null,action,editable:!derived&&trip.state!=='recording',multi:trip.activity==='Kitesurfing',
   // The row's icon follows the activity (a drive shows a car, as on the main page), never a fixed bicycle.
   symbol:refs.length?activitySymbol(trip.activity||''):null,
   selected:refs.map(ref=>String(ref.id)),
@@ -238,4 +238,4 @@ export function activityPresentation(trip,{ownerID,segmentRides=[],segmentReport
   privacy:local?privacySection(trip,places):null,
   map:activityMap(trip,{selectedPhotoID,nearby:nearbySegments})};
 }
-function segmentsBlockedTrim(trip,pointCount){return !(trip.source==='device'&&trip.state==='finished'&&pointCount>=2);}
+function segmentsBlockedTrim(trip,pointCount){return !(['device','watch'].includes(trip.source)&&trip.state==='finished'&&pointCount>=2);}

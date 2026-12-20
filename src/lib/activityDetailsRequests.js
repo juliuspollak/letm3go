@@ -126,6 +126,6 @@ export const activityDetailsRequests={
 export async function acceptNativeMutation({run,onUpdated,onDeleted,activityID,kind}){
  if(kind==='deleted'){onDeleted?.();return;}
  const result=await run('getState');
- const updated=result?.trips?.find(trip=>trip.id===activityID);
+ const updated=result?.trips?.find(trip=>trip.id.toLowerCase()===activityID.toLowerCase());
  if(updated)onUpdated?.(recordedJourney(updated));
 }

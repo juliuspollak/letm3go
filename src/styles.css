@@ -1506,3 +1506,40 @@ html,body{overscroll-behavior-y:none;background:var(--bg)}
 
 .person-saved-place{max-width:100%;min-width:0;color:var(--muted);font-size:11px;line-height:1.4;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .person-nearby-place{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;white-space:normal;overflow-wrap:anywhere}
+
+/* Keep session actions outside the scrolling map and activity options. */
+.session-stats{background:linear-gradient(125deg,#15204b,#283b81);color:white;border-radius:22px;padding:14px;margin:12px 0}
+.session-stats .record-clock{margin:0;font-size:clamp(34px,10vw,50px);font-weight:750;line-height:1.15}
+.session-stats .record-metrics{margin:12px 0 0;gap:4px;grid-template-columns:repeat(3,minmax(0,1fr))}
+.session-stats .record-metrics>div{padding:10px 2px;background:#ffffff12}
+.session-stats .record-metrics strong{font-size:clamp(12px,3.6vw,18px);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.session-stats .record-metrics span{color:#d3defe;margin-top:4px;font-size:11px}
+.record-panel .record-controls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:0}
+.record-panel .record-controls button,.record-dock .record-start{min-width:0;min-height:50px;padding:8px;margin:0;white-space:normal;border-radius:16px}
+.finish-activity{display:flex;align-items:center;justify-content:center;gap:8px;background:#bf283c;color:white;font-weight:700;border:0}
+.record-dock{margin:12px 0}
+.record-dock .notice{margin:0;padding:0;background:none;border:0}
+.record-dock p{margin:0 0 8px;text-align:center}
+@media(max-width:760px),(pointer:coarse) and (max-height:500px){
+ .record-panel{padding-bottom:160px}
+ .record-dock{position:fixed;z-index:490;bottom:calc(74px + env(safe-area-inset-bottom));left:max(8px,env(safe-area-inset-left));right:max(8px,env(safe-area-inset-right));margin:0 auto;max-width:560px;padding:8px;background:var(--surface);box-shadow:0 4px 24px #09163d26;border:1px solid var(--line);border-radius:22px}
+ .record-panel .record-status{flex-wrap:wrap;gap:6px}
+ .record-panel .section-heading{flex-wrap:wrap;gap:4px}
+}
+@media(min-width:761px) and (pointer:coarse) and (max-height:500px){
+ .record-dock{bottom:max(8px,env(safe-area-inset-bottom));left:240px}
+}
+.record-panel .gps-wait{padding:clamp(14px,4vh,32px) 12px}
+.record-panel .gps-wait h3{font-size:16px;margin:6px 0}
+.record-panel .gps-wait p{margin:0}
+.release-tour[open]{position:fixed;inset:0;width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0;background:transparent;color:var(--ink);overflow:hidden;overscroll-behavior:none}
+.release-tour::backdrop{background:transparent}
+.tour-focus{position:absolute;border-radius:50%;border:2px solid #c5dbff;box-shadow:0 0 0 200vmax #091330ba;pointer-events:none}
+.release-tour:has(.tour-focus[hidden]){background:#091330ba}
+.release-tour section{position:absolute;inset-inline:16px;margin:auto;max-width:400px;max-height:calc(100dvh - 132px);overflow:auto;background:var(--surface);border-radius:26px;padding:22px;box-shadow:0 12px 48px #09133040}
+.release-tour section>div,.release-tour footer{display:flex;gap:10px;align-items:center;color:var(--accent);font-weight:700;font-size:13px}
+.release-tour h2{margin:14px 0 6px;font-size:22px}
+.release-tour p{color:var(--muted);line-height:1.5;margin:0 0 18px}
+.release-tour footer{justify-content:space-between}
+.release-tour button{min-height:44px}
+.mobile-nav-record.can-throw{touch-action:none;-webkit-touch-callout:none;user-select:none;-webkit-user-select:none}

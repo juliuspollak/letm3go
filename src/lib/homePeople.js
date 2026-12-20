@@ -74,7 +74,7 @@ export function homePeople({household=[],friends=[],selfID,selfPosition=null,hom
   const verifiedHome=member.source==='household'&&member.state==='stale'&&atHome(false,member.position,homePlace);
   const savedPlace=home?null:matchVisibleSavedPlace(member.state,member.position,places);
   const placeName=savedPlace?.name||(member.state==='live'||member.state==='stale'?member.place_name:null);
-  const location={savedPlace,speedKmh:member.ageSeconds<=30&&member.ageSeconds!=null?member.speed_kmh:null,state:member.state,ageSeconds:member.ageSeconds,home,homeSeconds:home||verifiedHome?secondsAtPlace(member,{allowStale:verifiedHome}):null,activity:activities[member.user_id],lastKnownActivity:activities[member.user_id]?null:lastKnownActivity(member),verifiedHome,placeName,placeSince:member.place_since};
+  const location={savedPlace,speedKmh:member.ageSeconds<=30&&member.ageSeconds!=null?member.speed_kmh:null,state:member.state,ageSeconds:member.ageSeconds,home,homeSeconds:home?secondsAtPlace(member):null,staySeconds:secondsAtPlace(member),activity:activities[member.user_id],lastKnownActivity:activities[member.user_id]?null:lastKnownActivity(member),verifiedHome,placeName,placeSince:member.place_since};
   const homeState=personHome(location);
   const status=personStatus(location);
   const away=member.state==='live'||member.state==='stale'?distanceAway(selfPosition,member.position,unit):null;
@@ -98,8 +98,13 @@ export function personTileLocation(location){
  const age=shortAge(ageSeconds).replace(/(\d+)([mhd]) ago$/,(_,amount,unit)=>`${amount} ${unit==='m'?'min':unit} ago`);
  if((state==='live'&&home)||verifiedHome){
   const duration=location.homeSeconds>=60?formatDuration(location.homeSeconds).replace(/(\d+)m$/, '$1 min'):'';
-  const text=duration?`Since ${duration} ago`:location.homeSeconds!=null?'Since just now':age?`Seen ${age}`:verifiedHome?'Last seen at home':'At home';
-  return {text,tone:'home',lastKnown:verifiedHome===true};
+  const stay=state==='live'&&duration?`Here for ${duration}`:null;
+  const text=stay||(state==='live'&&location.homeSeconds!=null?'Just arrived':age?`Seen ${age}`:verifiedHome?'Last seen at home':'At home');
+  return {text,tone:'home',lastKnown:verifiedHome===true,...(stay?{stay}:{})};
+ }
+ if(state==='live'&&location.staySeconds>=60&&!MOVING.includes(activity)){
+  const duration=formatDuration(location.staySeconds).replace(/(\d+)m$/, '$1 min');
+  return {stay:'Here for '+duration,text:[placeName?'At '+placeName:null,'Here for '+duration].filter(Boolean).join(' · '),tone:'live'};
  }
  const status=personStatus(location);
  if(state==='unavailable'&&age)return {...status,text:`Location unavailable · Last update ${age}`};
