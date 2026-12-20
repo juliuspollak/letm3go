@@ -3,7 +3,7 @@ import UIKit
 import WatchConnectivity
 
 // Receives a Kitesurfing Sensor Diagnostic package from the Watch, keeps it in the
-// app container, and offers the iOS share sheet (AirDrop / Save to Files). Nothing is uploaded; nothing
+// app container, and offers the iOS share sheet (AirDrop / Save to Files). The ZIP remains local. No package
 // is deleted unless the user chooses Delete. The Watch keeps its own copy until the user deletes it too.
 final class KiteDiagnosticInbox {
     static let shared = KiteDiagnosticInbox()
@@ -77,6 +77,21 @@ final class KiteDiagnosticInbox {
             if requestedExport, self.activePackage != target { self.offered.remove(target) }
             self.presentWhenActive()
         }
+    }
+
+    // Do not block WatchConnectivity delivery while streaming a ride's motion CSV.
+    func feedbackSignals(owner: UUID, ride: UUID, limit: Int) async -> String {
+        let directory = directory(for: owner)
+        return await Task.detached(priority: .userInitiated) {
+            let files = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)) ?? []
+            var result = ""
+            for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) where file.pathExtension == "zip" {
+                if let segment = KiteFeedback.signals(in: file, ride: ride, limit: limit - result.utf8.count) {
+                    result += segment
+                }
+            }
+            return result
+        }.value
     }
 
     func presentWhenActive() {

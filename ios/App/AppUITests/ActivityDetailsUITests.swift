@@ -120,7 +120,7 @@ final class ActivityDetailsUITests: XCTestCase {
     }
     func testRouteTrimEditorKeepsTheMapInView() {
         drag(from: height * 0.8, to: height * 0.2, speed: .slow)
-        let choose = app.buttons["Choose visible route"]
+        let choose = app.buttons["Trim activity"]
         for _ in 0..<10 where !choose.isHittable { drag(from: height * 0.8, to: height * 0.3, speed: .slow) }
         guard choose.isHittable else { return XCTFail("Route section not reachable") }
         choose.tap()
@@ -222,7 +222,7 @@ final class ActivityDetailsUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 8), "a one-minute segment saves")
     }
     func testRouteTrimSaveReturnsToThePage() {
-        let choose = app.buttons["Choose visible route"]
+        let choose = app.buttons["Trim activity"]
         reach(choose); choose.tap()
         let full = app.buttons["Show full route"]
         XCTAssertTrue(full.waitForExistence(timeout: 5))
@@ -276,7 +276,7 @@ final class ActivityDetailsUITests: XCTestCase {
         XCTAssertTrue(title.waitForExistence(timeout: 30))
         Thread.sleep(forTimeInterval: 1)
         shot("large")
-        let choose = app.buttons["Choose visible route"]
+        let choose = app.buttons["Trim activity"]
         drag(from: height * 0.8, to: height * 0.2, speed: .slow)
         for _ in 0..<16 where !choose.isHittable { drag(from: height * 0.85, to: height * 0.25, speed: .fast) }
         guard choose.isHittable else { return XCTFail("Route section not reachable") }

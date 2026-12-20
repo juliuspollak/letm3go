@@ -92,6 +92,7 @@ struct WatchActivityTransfer: Codable, Equatable {
     var energyWorkoutExternalUUID: String?
     var energySessionIDs: [String]?
     // Rope skipping jumps and intervals. Optional: other activities and older builds never carry it.
+    var kiteJumpHeights: [Double]? = nil
     var ropeMotionTrace: String?
     var ropeSkipping: RopeSkippingSummary?
 
@@ -179,6 +180,7 @@ extension WatchActivityTransfer {
         energySessionIDs = try? c.decodeIfPresent([String].self, forKey: .energySessionIDs)
         // A value this build cannot read costs the jump data, never the whole activity.
         ropeMotionTrace = try? c.decodeIfPresent(String.self, forKey: .ropeMotionTrace)
+        kiteJumpHeights = try? c.decodeIfPresent([Double].self, forKey: .kiteJumpHeights)
         ropeSkipping = (try? c.decodeIfPresent(RopeSkippingSummary.self, forKey: .ropeSkipping)) ?? nil
     }
     // The bike as an equipment reference, when its fields are usable. Invalid
@@ -454,6 +456,11 @@ enum WatchActivityImport {
             "Recorded on Apple Watch and transferred to this iPhone",
             usesGPS ? "Watch active time \(active)s, moving time \(moving)s, elevation gain \(gain)m" : "Watch workout time \(active)s"
         ]
+        if transfer.activity == "Kitesurfing", let heights = transfer.kiteJumpHeights,
+           heights.count <= 1000, heights.allSatisfy({ $0.isFinite && (2...100).contains($0) }),
+           let best = heights.max() {
+            details.trackingNotes?.append("Estimated kite jumps: \(heights.count) · Best \(String(format: "%.1f", best)) m")
+        }
         if transfer.activity == "Rope skipping", let summary = transfer.ropeSkipping?.validated(elapsedSeconds: max(1, transfer.endedAt - transfer.startedAt)) {
             details.ropeSkipping = summary
             if let trace = transfer.ropeMotionTrace, trace.utf8.count <= 256_000 { details.ropeMotionTrace = trace }
@@ -614,6 +621,7 @@ struct WatchRideMeta: Codable, Equatable {
     var energySessions: [WatchEnergySession]? = nil
     var activeEnergySessionID: String? = nil
     // Rope skipping only: jumps and intervals counted so far, checkpointed with the ride.
+    var kiteJumpHeights: [Double]? = nil
     var ropeMotionTrace: String?
     var ropeSkipping: RopeSkippingSummary? = nil
 }
@@ -641,6 +649,7 @@ struct WatchRideDraft {
     // Per-workout-session cumulative energy, durable across pause/system-end/restart.
     var energySessions: [WatchEnergySession]
     var activeEnergySessionID: String?
+    var kiteJumpHeights: [Double]? = nil
     var ropeMotionTrace: String?
     var ropeSkipping: RopeSkippingSummary?
 
@@ -707,6 +716,7 @@ struct WatchRideDraft {
         segment = max(segment, keptPoints.last?.segment ?? 0)
         energySessions = meta.energySessions ?? []
         activeEnergySessionID = meta.activeEnergySessionID
+        kiteJumpHeights = meta.kiteJumpHeights
         ropeSkipping = meta.ropeSkipping
         ropeMotionTrace = meta.ropeMotionTrace
     }
@@ -720,7 +730,7 @@ struct WatchRideDraft {
                       pausedAt: pausedAt, pausePeriods: pausePeriods.isEmpty ? nil : pausePeriods,
                       heartRateCount: heartRate.count,
                       energySessions: energySessions.isEmpty ? nil : energySessions,
-                      activeEnergySessionID: activeEnergySessionID, ropeMotionTrace: ropeMotionTrace, ropeSkipping: ropeSkipping)
+                      activeEnergySessionID: activeEnergySessionID, kiteJumpHeights: kiteJumpHeights, ropeMotionTrace: ropeMotionTrace, ropeSkipping: ropeSkipping)
     }
 
     // Anything that ran. Too little to keep is reported on screen, never dropped quietly.
@@ -934,7 +944,7 @@ struct WatchRideDraft {
         guard elapsed > 0 else { return nil }
         let schema = WatchActivityTransfer.newFitnessActivities.contains(activity)
             ? WatchActivityTransfer.fitnessSchema : WatchActivityTransfer.currentSchema
-        return WatchActivityTransfer(
+        var transfer = WatchActivityTransfer(
             id: id, ownerID: ownerID, activity: activity, startedAt: startedAt, endedAt: endedAt,
             activeSeconds: min(max(0, activeSeconds), elapsed), points: points,
             trailID: trail?.trailID, trailName: trail?.name, trailSegmentID: trail?.segmentID,
@@ -950,6 +960,8 @@ struct WatchRideDraft {
             energySessionIDs: energySessions.isEmpty ? nil : energySessions.map { $0.id },
             ropeSkipping: WatchCatalog.isRopeSkipping(activity) ? ropeSkipping : nil,
             ropeMotionTrace: WatchCatalog.isRopeSkipping(activity) ? ropeMotionTrace : nil)
+        if activity == "Kitesurfing" { transfer.kiteJumpHeights = kiteJumpHeights }
+        return transfer
     }
 }
 

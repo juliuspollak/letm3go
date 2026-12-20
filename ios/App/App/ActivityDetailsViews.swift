@@ -120,11 +120,12 @@ struct ActivityDetailsRootView: View {
                 ActivityHeaderSection(model: model).background(ScrollViewReporter(found: trackScrollView))
                 ActivitySummarySection(items: model.presentation.summary)
                 ActivityNoticesSection(model: model)
+                ActivityRouteSection(model: model)
                 ActivityMomentsSection(model: model)
                 ActivityStorySection(model: model)
                 ActivityTagsSection(model: model)
                 ActivityStopsSection(model: model)
-                ActivityRouteSection(model: model)
+
                 ActivitySegmentsSection(model: model)
                 ActivityTrailSection(model: model)
                 ActivityHeartSection(model: model)

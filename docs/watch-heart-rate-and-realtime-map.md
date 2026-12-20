@@ -43,14 +43,15 @@ Walking, Running, Cycling and Other can be marked Indoor. Finish & Save keeps an
 
 ## Recording screen lock
 
-On the Watch, **Settings → Lock Method** applies to every activity. **Water Lock** uses the
-Digital Crown to unlock. **Hold to Unlock** uses a long press on the recording screen. When
-watchOS cannot enable Water Lock, the app uses Hold to Unlock.
+The Watch locks when a recording starts or resumes. Unlocking leaves the workout
+running. Swipe to the controls and tap **Lock** to lock again.
 
-**Automatically Lock During Recording** controls locking at the start of a recording. With
-it off, swipe from the workout metrics to the controls and tap **Lock** to use the selected
-method. Unlocking leaves the workout recording and leaves the screen unlocked until you
-tap Lock again.
+- **Kitesurfing** uses Water Lock. Hold the Digital Crown to unlock once the Watch
+  confirms Water Lock. Until then, the on-screen lock guards the recording controls.
+  The app retries every five seconds while the workout is running and the app is active.
+  If Water Lock stays unavailable, use **Hold to Unlock** on screen.
+- **All other activities** use **Hold to Unlock**. Hold the on-screen button for
+  1.5 seconds. This works even when HealthKit has not started a workout.
 
 ## One recording per account
 
@@ -86,7 +87,7 @@ Publishing skips movement under 5 m, slows to 10 s in Low Power Mode, and never 
 
 1. Heart rate appears on the Watch while walking, running and cycling, and continues with the screen off.
 2. Denying heart rate in Health shows Heart Rate Unavailable and GPS continues.
-3. Water Lock engages on start, heart rate continues under it, and the Crown unlocks without pausing.
+3. Start Kitesurfing, verify Water Lock engages and heart rate continues, then hold the Crown to unlock without pausing. Pause and resume to check automatic relocking. Repeat with Walking and verify the on-screen hold works instead.
 4. Force-quitting the Watch app mid-ride restores it paused, with one workout in Apple Health.
 5. A Watch ride recorded away from the iPhone arrives later with its heart rate.
 6. Starting on one device shows the other as recording, and offline starts keep both.

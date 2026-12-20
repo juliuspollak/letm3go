@@ -47,8 +47,11 @@ struct WatchContentView: View {
         }
         .onAppear { recorder.refresh() }
         .onChange(of: scenePhase) { phase in
-            if phase == .active { recorder.retryUnresolvedWorkoutRecovery() }
+            if phase == .active { recorder.retryUnresolvedWorkoutRecovery(); recorder.refreshRecordingLock() }
             KiteDiagnosticRecorder.shared.scene(phase)
+        }
+        .onChange(of: recorder.recordingLock.state) { state in
+            if state != .unlocked && path.last != .recording { path = [.recording] }
         }
         .onChange(of: link.ownerID) { _ in recorder.loadAccountData() }
     }
@@ -137,6 +140,7 @@ struct WatchActionButton: View {
     let symbol: String
     var tint: Color = .white
     var filled = false
+    var height: CGFloat = 52
     let action: () -> Void
     var body: some View {
         Button(action: action) {
@@ -149,7 +153,7 @@ struct WatchActionButton: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity, minHeight: 52, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: height, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(WatchCardStyle(fill: filled ? WatchStyle.accent : WatchStyle.card))
@@ -166,26 +170,49 @@ struct WatchHome: View {
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 8) {
-                if recorder.hasRide {
-                    WatchActionButton(title: "Resume Activity", detail: resumeDetail, symbol: recorder.isRecording ? "record.circle" : "pause.circle.fill", filled: true) {
-                        path = [.recording]
+            VStack(spacing: 5) {
+                Button {
+                    path = recorder.hasRide ? [.recording] : [.activities]
+                } label: {
+                    HStack(spacing: 8) {
+                        Image(systemName: recorder.hasRide ? "waveform.path.ecg" : "play.fill")
+                            .font(.title3.bold()).frame(width: 38, height: 38)
+                            .background(.black.opacity(0.85), in: Circle()).foregroundStyle(.mint)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(recorder.hasRide ? "Resume Activity" : "Start Activity")
+                                .font(.system(.headline, design: .rounded).bold()).lineLimit(2).minimumScaleFactor(0.75)
+                            if recorder.hasRide { Text(resumeDetail).font(.caption2).monospacedDigit() }
+                        }
+                        Spacer(minLength: 0)
                     }
-                } else {
-                    WatchActionButton(title: "Start Activity", symbol: "play.fill", filled: true) { path = [.activities] }
-                }
+                    .foregroundStyle(.black).padding(.horizontal, 10)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(LinearGradient(colors: [.mint, .cyan], startPoint: .topLeading, endPoint: .bottomTrailing))
+                    .clipShape(RoundedRectangle(cornerRadius: 22, style: .continuous))
+                }.buttonStyle(.plain)
                 if !recorder.hasRide, let phone = phoneRecording {
                     Label(phone.label, systemImage: "iphone").font(.caption2.weight(.semibold)).foregroundStyle(WatchStyle.hold)
                 }
-                WatchActionButton(title: "Past Activities", detail: waitingDetail, symbol: "clock.arrow.circlepath") { path = [.history] }
                 // The last setup, one tap from Ready ("Mountain bike · Turbo Levo").
                 if !recorder.hasRide, let last = recorder.memory.last {
-                    WatchActionButton(title: "Start again", detail: [WatchCatalog.choice(last.activity)?.title, last.detail].compactMap { $0 }.joined(separator: " · "),
-                                      symbol: WatchCatalog.choice(last.activity)?.symbol ?? "arrow.clockwise", tint: WatchStyle.accent) {
+                    WatchActionButton(title: "Start again", detail: last.detail ?? WatchCatalog.choice(last.activity)?.title,
+                                      symbol: WatchCatalog.choice(last.activity)?.symbol ?? "arrow.clockwise", tint: WatchStyle.accent, height: 44) {
                         path = [.ready(last)]
                     }
                 }
-                WatchActionButton(title: "Settings", symbol: "gearshape", tint: WatchStyle.quiet) { path = [.settings] }
+                HStack(spacing: 6) {
+                    Button { path = [.history] } label: {
+                        Label("History", systemImage: "clock.arrow.circlepath")
+                            .font(.footnote.weight(.semibold)).foregroundStyle(.cyan)
+                            .lineLimit(1).minimumScaleFactor(0.75)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    }.buttonStyle(WatchCardStyle())
+                        .accessibilityLabel("Past Activities")
+                    Button { path = [.settings] } label: {
+                        Image(systemName: "gearshape.fill").font(.title3).frame(width: 48, height: 44)
+                    }.buttonStyle(WatchCardStyle()).accessibilityLabel("Settings")
+                }
+                if let waitingDetail { Text(waitingDetail).font(.caption2).foregroundStyle(WatchStyle.hold) }
             }
         }
         .navigationTitle("Letm3go")
@@ -227,16 +254,19 @@ struct WatchActivityGrid: View {
     var body: some View {
         ScrollView {
             LazyVGrid(columns: [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)], spacing: 8) {
-                ForEach(items) { item in
+                ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                    let palette: [Color] = [.mint, .orange, .cyan, .pink, .yellow, WatchStyle.accent]
+                    let tint = palette[index % palette.count]
                     Button { choose(item.id) } label: {
                         VStack(spacing: 6) {
-                            WatchActivityIcon(symbol: item.symbol, size: 22)
+                            WatchActivityIcon(symbol: item.symbol, tint: tint, size: 24)
+                                .padding(3).background(tint.opacity(0.15), in: Circle())
                             Text(item.title).font(.footnote.weight(.semibold)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.7)
                         }
                         .frame(maxWidth: .infinity, minHeight: 84)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(WatchCardStyle())
+                    .buttonStyle(WatchCardStyle(fill: tint.opacity(0.13)))
                     .accessibilityLabel(item.title)
                 }
             }
@@ -312,29 +342,25 @@ struct WatchReadyView: View {
         path = recorder.hasRide ? [.recording] : path
     }
 
-    var body: some View {
+    private var details: some View {
         ScrollView {
             VStack(spacing: 10) {
-                WatchActivityIcon(symbol: WatchCatalog.choice(setup.activity)?.symbol ?? "figure.walk", size: 22)
-                Text(setup.title).font(.headline).multilineTextAlignment(.center)
+                HStack(spacing: 4) {
+                    WatchActivityIcon(symbol: WatchCatalog.choice(setup.activity)?.symbol ?? "figure.walk", size: 16)
+                    Text(WatchCatalog.choice(setup.activity)?.title ?? setup.title)
+                        .font(.headline).lineLimit(2).minimumScaleFactor(0.75)
+                }
                 if let bike = setup.equipmentName {
                     Label(bike, systemImage: setup.equipmentKind == "ebike" ? "bolt.fill" : "bicycle")
                         .font(.footnote).foregroundStyle(.secondary).lineLimit(1)
                 }
                 if !indoor,["MTB","Cycling","Road cycling","Walking","Hiking","Running"].contains(setup.activity) {
                     let count=segmentLink.segmentCatalogue?.definitions.filter {WatchLiveSegments.compatible($0.activity,setup.activity)}.count ?? 0
-                    Text(count>0 ? "\(count) segments ready offline" : "Segments unavailable offline. Open the iPhone app online before riding.")
+                    Text(count>0 ? "\(count) segments ready offline" : "No offline segments. Open the iPhone app online to sync.")
                         .font(.caption2).foregroundStyle(.secondary).multilineTextAlignment(.center)
                     if count>0 && !recorder.segmentBackgroundAlerts {
                         Button("Enable screen-off segment alerts"){recorder.enableSegmentAlerts()}.font(.caption)
                     }
-                }
-                if let other = recorder.startBlocked {
-                    Label(other.label, systemImage: "iphone").font(.footnote.weight(.semibold)).foregroundStyle(WatchStyle.hold)
-                    Button("Start Anyway") { begin(anyway: true) }.font(.footnote)
-                } else {
-                    WatchActionButton(title: "Start", symbol: "play.fill", filled: true) { begin(anyway: false) }
-                        .disabled(recorder.hasRide)
                 }
                 if WatchCatalog.supportsIndoor(setup.activity) {
                     Toggle("Indoor", isOn: $indoor).font(.footnote).tint(WatchStyle.accent)
@@ -360,15 +386,33 @@ struct WatchReadyView: View {
                     .accessibilityLabel("GPS accuracy, \(precision.title). \(precision.detail)")
                     .accessibilityHint("Changes to the next option")
                 }
-                if !recorder.hasRide, recorder.status.hasPrefix("Can't start") {
-                    Text(recorder.status).font(.caption2).foregroundStyle(WatchStyle.danger).multilineTextAlignment(.center)
-                }
                 if recorder.permission == "denied" || recorder.permission == "restricted" {
                     Text("Location is off. Allow it in Settings › Privacy › Location.").font(.caption2).foregroundStyle(WatchStyle.hold).multilineTextAlignment(.center)
                 } else if recorder.permission == "unknown", !recorder.hasRide, recorder.status.hasPrefix("Allow") {
                     Text(recorder.status).font(.caption2).foregroundStyle(WatchStyle.hold).multilineTextAlignment(.center)
                 }
             }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            details
+            VStack(spacing: 3) {
+                if let other = recorder.startBlocked {
+                    Label(other.label, systemImage: "iphone")
+                        .font(.caption2.weight(.semibold)).foregroundStyle(WatchStyle.hold)
+                        .lineLimit(2).minimumScaleFactor(0.75)
+                    WatchActionButton(title: "Start Anyway", symbol: "play.fill", tint: WatchStyle.hold, height: 44) { begin(anyway: true) }
+                } else {
+                    if !recorder.hasRide, recorder.status.hasPrefix("Can't start") {
+                        Text(recorder.status).font(.caption2).foregroundStyle(WatchStyle.danger)
+                            .multilineTextAlignment(.center).lineLimit(3).minimumScaleFactor(0.75)
+                    }
+                    WatchActionButton(title: "Start", symbol: "play.fill", filled: true, height: 44) { begin(anyway: false) }
+                        .disabled(recorder.hasRide)
+                }
+            }.background(Color.black)
         }
         .navigationTitle("Ready")
         .onAppear { indoor = setup.indoor == true; precision = recorder.precision(for: setup.activity) }
@@ -407,9 +451,23 @@ struct WatchRecordingView: View {
         // Metrics first, controls one swipe away, as in Apple's Workout app. Under Water
         // Lock the numbers stay on screen, and on-screen lock leaves only the numbers.
         Group {
-            if recorder.softLocked {
-                // Pinned, so the way out is on screen however long the numbers run.
-                VStack(spacing: 2) { metrics; softLock }
+            if recorder.waterLockActive {
+                VStack(spacing: 4) {
+                    Label("Hold Crown to unlock", systemImage: "drop.fill")
+                        .font(.footnote.bold()).foregroundStyle(.cyan).lineLimit(1).minimumScaleFactor(0.7)
+                    metrics
+                }
+            } else if recorder.softLocked {
+                // Keep the long press away from the curved bottom edge and
+                // outside both the metrics scroll gesture and the page swipe.
+                VStack(spacing: 4) {
+                    if recorder.recordingLock.state == .awaitingWaterLock {
+                        Text("Water Lock off · Touch locked").font(.caption2).foregroundStyle(WatchStyle.hold)
+                            .lineLimit(1).minimumScaleFactor(0.7)
+                    }
+                    softLock.padding(.horizontal, 4).layoutPriority(1)
+                    metrics
+                }
             } else {
                 TabView(selection: $tab) {
                     metrics.tag(0)
@@ -418,12 +476,25 @@ struct WatchRecordingView: View {
                 .tabViewStyle(.page)
             }
         }
-        .navigationTitle(WatchCatalog.title(recorder.config.activity))
+        .overlay {
+            if recorder.config.activity == "Kitesurfing", let height = kiteDiagnostic.jumpBanner {
+                VStack(spacing: 1) {
+                    Text("EST. JUMP").font(.caption.bold()).foregroundStyle(.cyan)
+                    Text(String(format: "%.1f m", height)).font(.system(size: 42, weight: .bold, design: .rounded))
+                        .lineLimit(1).minimumScaleFactor(0.6).monospacedDigit()
+                }
+                .frame(maxWidth: .infinity).padding(.vertical, 6)
+                .background(.black, in: RoundedRectangle(cornerRadius: 18))
+                .frame(maxHeight: .infinity, alignment: recorder.softLocked ? .bottom : .center)
+                .allowsHitTesting(false)
+            }
+        }
+        .navigationTitle(recorder.config.activity == "MTB" ? "MTB" : WatchCatalog.choice(recorder.config.activity)?.title ?? recorder.config.activity)
         .navigationBarTitleDisplayMode(.inline)
         .navigationBarBackButtonHidden(recorder.hasRide)
         .toolbar {
             ToolbarItem(placement: .cancellationAction) {
-                if recorder.hasRide && !recorder.softLocked { Button { path = [] } label: { Image(systemName: "house") }.accessibilityLabel("Home") }
+                if recorder.hasRide && recorder.recordingLock.state == .unlocked { Button { path = [] } label: { Image(systemName: "house") }.accessibilityLabel("Home") }
             }
         }
         .sheet(isPresented: $confirming) {
@@ -440,6 +511,9 @@ struct WatchRecordingView: View {
             }
         }
         .onChange(of: recorder.hasRide) { open in if !open && path.last == .recording { path = [] } }
+        .onChange(of: recorder.recordingLock.state) { state in
+            if state != .unlocked { confirming = false; tab = 0 }
+        }
         .onChange(of: recorder.isRecording) { _ in tab = 0 }
     }
 
@@ -459,25 +533,43 @@ struct WatchRecordingView: View {
     // While the screen is locked in the app there is nothing to press by accident:
     // Water Lock itself blocks touch, and the on-screen lock takes a long press.
     private var controls: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                if recorder.isRecording {
-                    WatchActionButton(title: "Pause", symbol: "pause.fill", tint: WatchStyle.hold) { recorder.pause() }
-                } else {
-                    WatchActionButton(title: "Resume", symbol: "play.fill", filled: true) { recorder.resume() }
+        VStack(spacing: 6) {
+            if recorder.isRecording {
+                WatchActionButton(title: "Pause", symbol: "pause.fill", tint: WatchStyle.hold, height: 44) { recorder.pause() }
+            } else {
+                WatchActionButton(title: "Resume", symbol: "play.fill", filled: true, height: 44) { recorder.resume() }
+            }
+            HStack(spacing: 6) {
+                control("Lock", recorder.screenLockMode == .waterLock ? "drop.fill" : "lock.fill", .cyan) {
+                    tab = 0
+                    recorder.lockScreen()
                 }
-                WatchActionButton(title: "Finish", symbol: "stop.fill") { confirming = true }
-                WatchActionButton(title: "Lock", symbol: recorder.screenLockMode == .waterLock ? "drop.fill" : "lock.fill", tint: WatchStyle.quiet) { tab = 0; recorder.lockScreen() }
+                control("Finish", "stop.fill", WatchStyle.danger) { confirming = true }
             }
         }
+        .padding(.bottom, 16)
+        .dynamicTypeSize(...DynamicTypeSize.large)
+    }
+
+    private func control(_ title: String, _ symbol: String, _ color: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 2) {
+                Image(systemName: symbol).foregroundStyle(color).accessibilityHidden(true)
+                Text(title).font(.caption.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.75)
+            }
+            .frame(maxWidth: .infinity, minHeight: 48)
+            .contentShape(Rectangle())
+        }.buttonStyle(WatchCardStyle(fill: color.opacity(0.16)))
     }
 
     private var softLock: some View {
         Label(unlockPressed ? "Keep holding…" : "Hold to Unlock", systemImage: "lock.fill")
             .font(.footnote.weight(.semibold))
-            .frame(maxWidth: .infinity, minHeight: 44)
+            .lineLimit(1).minimumScaleFactor(0.65)
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .foregroundStyle(.white)
             .background {
-                Capsule().fill(WatchStyle.card)
+                Capsule().fill(WatchStyle.accent.opacity(0.28))
                     .overlay {
                         Capsule().fill(WatchStyle.accent.opacity(0.4))
                             .scaleEffect(x: unlockPressed ? 1 : 0, y: 1, anchor: .leading)
@@ -486,7 +578,7 @@ struct WatchRecordingView: View {
                     .clipShape(Capsule())
             }
             .overlay {
-                Capsule().strokeBorder(WatchStyle.accent.opacity(unlockPressed ? 1 : 0), lineWidth: 1)
+                Capsule().strokeBorder(WatchStyle.accent.opacity(unlockPressed ? 1 : 0.55), lineWidth: 1)
             }
             .contentShape(Capsule())
             .onLongPressGesture(minimumDuration: unlockHoldSeconds, maximumDistance: 18, perform: recorder.softUnlock) {
@@ -501,7 +593,7 @@ struct WatchRecordingView: View {
     private var metrics: some View {
         TimelineView(.periodic(from: .now, by: 5)) { context in
             ScrollView {
-                VStack(spacing: 4) {
+                VStack(spacing: recorder.softLocked ? 1 : 4) {
                     if isRope { ropeStatus } else { status(now: context.date.timeIntervalSince1970) }
                     if let warning = recorder.storageWarning {
                         Label(warning, systemImage: "exclamationmark.triangle.fill").font(.caption2.weight(.semibold)).foregroundStyle(WatchStyle.danger)
@@ -514,9 +606,16 @@ struct WatchRecordingView: View {
                     }
                     if isRope { ropeHero } else {
                     Text(WatchFormat.clock(recorder.activeSeconds))
-                        .font(.system(size: 42, weight: .bold, design: .rounded)).monospacedDigit()
+                        .font(.system(size: recorder.softLocked ? 32 : 42, weight: .bold, design: .rounded)).monospacedDigit()
                         .minimumScaleFactor(0.6).lineLimit(1)
+                        .foregroundStyle(recorder.isRecording ? Color.mint : WatchStyle.hold)
                         .accessibilityLabel("Elapsed \(WatchFormat.clock(recorder.activeSeconds))")
+                    }
+                    if recorder.config.activity == "Kitesurfing" {
+                        HStack {
+                            metric(kiteDiagnostic.lastJump.map { String(format: "%.1f m", $0) } ?? "—", "LAST EST.")
+                            metric(kiteDiagnostic.bestJump.map { String(format: "%.1f m", $0) } ?? "—", "BEST EST.")
+                        }
                     }
                     if let feedback=recorder.segmentFeedback {
                         VStack(spacing:3) {
@@ -589,7 +688,7 @@ struct WatchRecordingView: View {
     private func metric(_ value: String, _ label: String) -> some View {
         VStack(spacing: 0) {
             Text(value).font(.title3.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
-            Text(label).font(.system(size: 10, weight: .semibold)).foregroundStyle(WatchStyle.quiet)
+            Text(label).font(.system(size: 10, weight: .bold)).foregroundStyle(WatchStyle.accent)
         }
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity)
@@ -611,19 +710,23 @@ struct WatchFinishSheet: View {
     @State private var confirmingDiscard = false
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 8) {
-                Text(title).font(.headline).lineLimit(2).multilineTextAlignment(.center)
-                Text("\(WatchFormat.clock(seconds)) · \(jumps.map { "\($0) jumps" } ?? WatchFormat.distance(meters))").font(.footnote).monospacedDigit().foregroundStyle(WatchStyle.quiet)
-                WatchActionButton(title: "Save", symbol: "checkmark", filled: true, action: save)
-                WatchActionButton(title: "Keep Recording", symbol: "arrow.uturn.backward", action: keepRecording)
-                Button { confirmingDiscard = true } label: {
-                    Text("Discard activity").font(.footnote.weight(.semibold)).foregroundStyle(WatchStyle.danger)
+        VStack(spacing: 5) {
+            Text("\(WatchFormat.clock(seconds)) · \(jumps.map { "\($0) jumps" } ?? WatchFormat.distance(meters))")
+                .font(.footnote.weight(.semibold)).monospacedDigit().lineLimit(1).minimumScaleFactor(0.7)
+                .accessibilityLabel("\(title), \(WatchFormat.clock(seconds))")
+            WatchActionButton(title: "Save", symbol: "checkmark", filled: true, height: 44, action: save)
+            HStack(spacing: 6) {
+                Button(action: keepRecording) {
+                    Text("Go back").font(.footnote.weight(.semibold)).lineLimit(1).minimumScaleFactor(0.7)
                         .frame(maxWidth: .infinity, minHeight: 44).contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+                }.buttonStyle(WatchCardStyle()).accessibilityLabel("Keep Recording")
+                Button { confirmingDiscard = true } label: {
+                    Image(systemName: "trash").foregroundStyle(WatchStyle.danger)
+                        .frame(width: 46, height: 44).contentShape(Rectangle())
+                }.buttonStyle(WatchCardStyle()).accessibilityLabel("Discard activity")
             }
         }
+        .padding(.horizontal, 4)
         .confirmationDialog("Discard this activity? It can't be recovered.", isPresented: $confirmingDiscard, titleVisibility: .visible) {
             Button("Discard", role: .destructive, action: discard)
             Button("Keep", role: .cancel) {}
@@ -635,15 +738,11 @@ struct WatchSettingsView: View {
     @ObservedObject var recorder: WatchRecorder
     var body: some View {
         List {
-            Toggle("Automatically Lock During Recording", isOn: $recorder.autoLock)
-            Picker("Lock Method", selection: $recorder.screenLockMode) {
-                ForEach(WatchScreenLockMode.allCases, id: \.self) { method in
-                    Text(method.title).tag(method)
-                }
-            }
-            Text(recorder.screenLockMode == .waterLock
-                 ? "Hold the Digital Crown to unlock. If Water Lock is unavailable, hold Unlock on the screen."
-                 : "Touch and hold Unlock on the recording screen.")
+            Label("Water activities", systemImage: "drop.fill").foregroundStyle(.cyan)
+            Text("Hold the Digital Crown to release Water Lock. If unavailable, use Hold to Unlock on screen.")
+                .font(.caption2).foregroundStyle(.secondary)
+            Label("Other activities", systemImage: "lock.fill")
+            Text("Hold the on-screen button to unlock. Recording locks automatically on start and resume.")
                 .font(.caption2).foregroundStyle(.secondary)
             NavigationLink("Kite Diagnostic") { KiteDiagnosticView() }
         }
@@ -656,16 +755,23 @@ struct WatchSummaryView: View {
     @ObservedObject var link: WatchConnectivitySession
     @Binding var path: [WatchRoute]
 
-    var body: some View {
+    private var details: some View {
         ScrollView {
             VStack(spacing: 8) {
                 if let ride = recorder.lastFinished {
-                    Image(systemName: "checkmark.circle.fill").font(.system(size: 34)).foregroundStyle(WatchStyle.accent).accessibilityHidden(true)
-                    Text(ride.config.title).font(.headline)
-                    if let bike = ride.equipmentName { Text(bike).font(.footnote).foregroundStyle(.secondary) }
+                    Label(WatchCatalog.choice(ride.activity)?.title ?? ride.config.title, systemImage: "checkmark.circle.fill")
+                        .font(.footnote.weight(.semibold)).foregroundStyle(.mint)
+                        .lineLimit(1).minimumScaleFactor(0.7)
                     HStack {
                         if ride.config.indoor != true { summaryMetric(WatchFormat.distance(ride.distanceMeters), "DISTANCE") }
                         summaryMetric(WatchFormat.clock(ride.activeSeconds), "TIME")
+                    }
+                    if let bike = ride.equipmentName { Text(bike).font(.footnote).foregroundStyle(.secondary) }
+                    if ride.activity == "Kitesurfing", let best = recorder.finishedKiteHeights.max() {
+                        HStack {
+                            summaryMetric(String(recorder.finishedKiteHeights.count), "JUMPS")
+                            summaryMetric(String(format: "%.1f m", best), "EST. BEST")
+                        }
                     }
                     if let rope = recorder.ropeSummary, WatchCatalog.isRopeSkipping(ride.activity) {
                         HStack {
@@ -689,8 +795,15 @@ struct WatchSummaryView: View {
                     Image(systemName: "exclamationmark.circle").font(.system(size: 30)).foregroundStyle(WatchStyle.hold)
                     Text(recorder.status).font(.footnote).multilineTextAlignment(.center)
                 }
-                WatchActionButton(title: "Done", symbol: "checkmark", filled: true) { path = [] }
             }
+        }
+    }
+
+    var body: some View {
+        VStack(spacing: 3) {
+            details
+            WatchActionButton(title: "Done", symbol: "checkmark", filled: true, height: 44) { path = [] }
+                .background(Color.black)
         }
         .navigationBarBackButtonHidden(true)
         .navigationTitle("Saved")
@@ -699,7 +812,7 @@ struct WatchSummaryView: View {
     private func summaryMetric(_ value: String, _ label: String) -> some View {
         VStack(spacing: 0) {
             Text(value).font(.title3.weight(.semibold)).monospacedDigit().minimumScaleFactor(0.6).lineLimit(1)
-            Text(label).font(.system(size: 10, weight: .semibold)).foregroundStyle(WatchStyle.quiet)
+            Text(label).font(.system(size: 10, weight: .bold)).foregroundStyle(WatchStyle.accent)
         }
         .padding(.vertical, 7)
         .frame(maxWidth: .infinity)

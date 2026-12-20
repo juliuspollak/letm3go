@@ -43,7 +43,8 @@ check(many.stats.gaps.count == KiteStreamTracker.listedGapLimit && many.stats.ga
 // session: timestamps preserved exactly, incremental writing, errors, interruption, stall
 let store = tempStore()
 let clock = Clock()
-let m = manifest()
+var m = manifest()
+m.rideID = UUID().uuidString
 let s = try! KiteRecordingSession(store: store, manifest: m, wall: { clock.wall }, mono: { clock.mono })
 check(s.status == .requested, "requested is not delivering")
 check(!s.events.isEmpty && s.events[0].kind == "requested", "request logged")
@@ -103,6 +104,12 @@ _ = ps.finish(reason: "user")
 
 // export integrity
 let zip = try! KitePackage.build(store: store, id: m.sessionID)
+let feedbackRide = UUID(uuidString: m.rideID!)!
+let signals = KiteFeedback.signals(in: zip, ride: feedbackRide, limit: 10000) ?? ""
+check(signals.contains("B,1000,0.25,101.3") && signals.contains("A,1000,300"), "signals matched and projected")
+check(!signals.contains("-33.8") && !signals.contains("151.2") && !signals.contains(m.sessionID), "no GPS or session identifiers")
+check(KiteFeedback.signals(in: zip, ride: UUID(), limit: 10000) == nil, "reject another ride")
+check(KiteFeedback.signals(in: zip, ride: feedbackRide, limit: 10) == nil, "respect report budget")
 let list = Process(); list.executableURL = URL(fileURLWithPath: "/usr/bin/unzip"); list.arguments = ["-t", zip.path]
 let pipe = Pipe(); list.standardOutput = pipe; list.standardError = pipe
 try! list.run(); list.waitUntilExit()
@@ -119,14 +126,20 @@ let decodedManifest = try! JSONDecoder().decode(KiteManifest.self, from: Data(co
 check(decodedManifest.wallMinusMono == m.wallMinusMono && decodedManifest.algorithmVersion == "kite-diag-1", "manifest preserved")
 check(decodedManifest.model == "Watch7,1" && !String(data: try! Data(contentsOf: ex.appendingPathComponent("manifest.json")), encoding: .utf8)!.lowercased().contains("name"), "manifest has no personal fields")
 // large file round trip (multi-chunk deflate)
-let bigStore = tempStore(); let big = manifest()
+let bigStore = tempStore(); var big = manifest()
+big.rideID = feedbackRide.uuidString.lowercased()
 let bs = try! KiteRecordingSession(store: bigStore, manifest: big, wall: { clock.wall }, mono: { clock.mono })
 for i in 0..<20000 { bs.vector(.gyroscope, mono: 5000 + Double(i) * 0.01, recv: 5000 + Double(i) * 0.01, x: Double(i % 7), y: 0.5, z: -1) }
+bs.deviceMotion(mono: 5201, recv: 5201, gravity: (1, 0, 0), user: (0.25, 0, 0), quaternion: (0, 0, 0, 1), rotation: (0, 0, 0))
 _ = bs.finish(reason: "user")
 let bigZip = try! KitePackage.build(store: bigStore, id: big.sessionID)
 let t2 = Process(); t2.executableURL = URL(fileURLWithPath: "/usr/bin/unzip"); t2.arguments = ["-t", bigZip.path]; let p2 = Pipe(); t2.standardOutput = p2; t2.standardError = p2
 try! t2.run(); t2.waitUntilExit()
 check(t2.terminationStatus == 0, "multi-chunk zip valid")
+check(KiteFeedback.signals(in: bigZip, ride: feedbackRide, limit: 1024)?.contains("A,4201000,-250") == true, "motion beyond the first buffer, rotated wrist")
+let broken = bigZip.deletingLastPathComponent().appendingPathComponent("broken.zip")
+try! Data(contentsOf: bigZip).dropLast(4).write(to: broken)
+check(KiteFeedback.signals(in: broken, ride: feedbackRide, limit: 1024) == nil, "ignore truncated ZIP")
 
 // partial recording recovery (simulated kill: marker + rows but no summary)
 let rstore = tempStore(); var rm = manifest(); rm.rideID = "restored-ride"
@@ -226,5 +239,28 @@ check(reloaded.record("a").attempts == 2 && reloaded.record("a").lastError == "p
 ledger.noteDelivered("a")
 check(!ledger.canSend("a", now: 1e6) && ledger.record("a").delivered, "delivered stops sending")
 check(rstore.sessionIDs().count == 1, "transfer ledger never deletes recordings")
+
+func estimate(_ heights: [Double], motion: Bool = true, gap: Bool = false) -> [Double] {
+    var detector = KiteJumpDetector()
+    var results = [Double]()
+    for (i,height) in heights.enumerated() {
+        let t = Double(i) + (gap && i >= 5 ? 5 : 0)
+        if motion {
+            for n in 0..<100 {
+                detector.motion(time: t-0.99+Double(n)/100, upwardG: i == 3 && n > 70 ? 0.55 : 0)
+            }
+        }
+        if let jump = detector.altitude(time:t, metres:height) { results.append(jump) }
+    }
+    return results
+}
+let arc = [0.0,0.1,-0.1,2.2,4.5,2.8,0.4,0.1]
+check(estimate(arc) == [4.5], "one haptic-worthy estimate after return to baseline")
+check(estimate(arc.map { $0+15 }) == [4.5], "uses relative height")
+check(estimate(arc,motion:false).isEmpty, "no launch motion")
+check(estimate(arc,gap:true).isEmpty, "no estimate across sensor gaps")
+check(estimate([0,0,0,4,0,0]).isEmpty, "reject single pressure spike")
+check(estimate([0,0,0,1,0,1,0]).isEmpty, "reject small chop")
+check(estimate(Array(arc.prefix(6))).isEmpty, "no alert before landing")
 
 print("KITE DIAGNOSTIC TESTS PASSED (\(assertions) assertions)")

@@ -51,24 +51,12 @@ final class WatchRecorder: NSObject, ObservableObject {
     @Published private(set) var storageWarning: String?
     @Published private(set) var startBlocked: RecordingPresence?
     @Published private(set) var otherRecording: RecordingPresence?
-    @Published private(set) var waterLockActive = false
-    // On-screen lock selected in Settings or used when Water Lock cannot engage.
-    @Published private(set) var softLocked = false
-    @Published private(set) var waterLockUnavailable = false
-    @Published var autoLock = true {
-        didSet {
-            UserDefaults.standard.set(autoLock, forKey: Self.autoLockKey)
-            waterLock.automatic = autoLock
-        }
-    }
-
-    @Published var screenLockMode: WatchScreenLockMode = .waterLock {
-        didSet { UserDefaults.standard.set(screenLockMode.rawValue, forKey: Self.screenLockModeKey) }
-    }
+    @Published private(set) var recordingLock = WatchRecordingLock()
+    var screenLockMode: WatchScreenLockMode { .forActivity(draft?.activity ?? config.activity) }
+    var softLocked: Bool { recordingLock.state == .onScreen || recordingLock.state == .awaitingWaterLock }
+    var waterLockActive: Bool { recordingLock.state == .waterLocked }
 
     static let activityKey = "watch.activity"
-    static let autoLockKey = "watch.autoLock"
-    private static let screenLockModeKey = "watch.screenLockMode"
     // Fixes are persisted at most this often, which bounds flash wear without
     // risking more than a few seconds of a ride.
     private static let persistInterval = 5.0
@@ -84,7 +72,6 @@ final class WatchRecorder: NSObject, ObservableObject {
     private var lastPersistAt = 0.0
     private var pendingStart = false
     private var healthWorkoutSaves = true
-    private var waterLock = WatchWaterLockPolicy(automatic: true)
     private var healthRequestRideID: String?
     private var collectionFailure = false
     // User intent is separate from the effective data cutoff, which a delayed
@@ -104,6 +91,7 @@ final class WatchRecorder: NSObject, ObservableObject {
     private var heartSidecarLogged = false
     private let energyJobs = WatchEnergyJobStore(directory: WatchPaths.energyJobDirectory)
     private let ropeMotion = WatchRopeMotion()
+    @Published private(set) var finishedKiteHeights: [Double] = []
     private let kiteDiagnostic = KiteDiagnosticRecorder.shared
     private var workoutRecoveryResolved = false
     private var orphanRecoveryInFlight = false
@@ -126,16 +114,20 @@ final class WatchRecorder: NSObject, ObservableObject {
         activity = UserDefaults.standard.string(forKey: Self.activityKey) ?? "MTB"
         if !WatchCatalog.activities.contains(activity) { activity = "MTB" }
         config = WatchStartConfig(activity: activity)
+        kiteDiagnostic.onJump = { [weak self] id, height in
+            guard let self, var ride = self.draft, ride.id == id, ride.activity == "Kitesurfing", ride.isRecording else { return }
+            var heights = ride.kiteJumpHeights ?? []
+            guard heights.count < 1000 else { return }
+            heights.append(height)
+            ride.kiteJumpHeights = heights
+            self.draft = ride
+        }
         loadAccountData()
         WatchConnectivitySession.shared.receiveHistory = { [weak self] synced in
             Task { @MainActor in self?.applySynced(synced) }
         }
         permission = Self.permissionLabel(manager.authorizationStatus)
         pendingCount = WatchTransferQueue.shared.pendingCount()
-        autoLock = UserDefaults.standard.object(forKey: Self.autoLockKey) as? Bool ?? true
-        waterLock.automatic = autoLock
-        screenLockMode = UserDefaults.standard.string(forKey: Self.screenLockModeKey)
-            .flatMap(WatchScreenLockMode.init(rawValue:)) ?? .waterLock
     }
 
     var isRecording: Bool { draft?.isRecording == true }
@@ -195,8 +187,10 @@ final class WatchRecorder: NSObject, ObservableObject {
         ]
         let iPhone = RecordingPresence(device: RecordingPresence.iPhone, ownerID: nil, sessionID: "P", activity: "Running", state: "recording", startedAt: now, updatedAt: now)
         if screen == "ready-blocked" { startBlocked = iPhone }
-        guard screen.hasPrefix("recording") || screen == "controls" || screen == "finish" else { return }
+        if screen == "summary" { lastFinished = history.first; return }
+        guard screen.hasPrefix("recording") || screen == "controls" || screen == "controls-paused" || screen == "finish" else { return }
         config = WatchStartConfig(activity: "MTB", equipment: levo, indoor: false)
+        if screen.hasPrefix("recording-water") { config = WatchStartConfig(activity: "Kitesurfing") }
         if screen == "recording-indoor" { config = WatchStartConfig(activity: "Running", indoor: true) }
         draft = WatchRideDraft(activity: config.activity, startedAt: now - 1843, equipment: config.equipment, indoor: config.indoor == true)
         state = "recording"
@@ -208,9 +202,15 @@ final class WatchRecorder: NSObject, ObservableObject {
         heartRate = .live(142)
         heartRateSummary = WatchHeartRateSummary(average: 136, maximum: 171, minimum: 88, samples: 368, gaps: 0)
         switch screen {
+        case "controls-paused":
+            draft?.pause(at: now)
+            state = "paused"
+            heartRate = .paused
         case "recording-waiting": heartRate = .waiting; heartRateSummary = nil
         case "recording-unavailable": heartRate = .unavailable; heartRateSummary = nil
-        case "recording-softlock": softLocked = true; waterLockUnavailable = true
+        case "recording-softlock": recordingLock.arm(.holdToUnlock)
+        case "recording-water": recordingLock.arm(.waterLock); recordingLock.observeWaterLock(true)
+        case "recording-water-pending": recordingLock.arm(.waterLock)
         case "recording-conflict": otherRecording = iPhone
         case "recording-storage": storageWarning = "Not saving · Watch storage problem"
         default: break
@@ -436,10 +436,6 @@ final class WatchRecorder: NSObject, ObservableObject {
         activeSeconds = 0
         pointCount = 0
         lastPersistAt = now
-        waterLock.reset()
-        waterLockActive = false
-        waterLockUnavailable = false
-        softLocked = false
         lastHeartRate = nil
         heartRateWaitingSince = now
         heartRateGapOpen = false
@@ -451,8 +447,9 @@ final class WatchRecorder: NSObject, ObservableObject {
         awaitingHealth = false; healthRequestRideID = nil
         collectionFailure = false; sessionFailure = false
         if ride.activity == "Kitesurfing" { kiteDiagnostic.begin(rideID: ride.id, ownerID: ride.ownerID) }
+        if ride.activity == "Kitesurfing" { kiteDiagnostic.restoreEstimates(ride.kiteJumpHeights ?? []) }
         startLocation()
-        activateLockIfWanted()
+        lockScreen()
         requestHealthAccessThenStartWorkout()
         startTicker()
         WatchDiagnostics.log("watch", "Watch recording started", ["activity": ride.activity, "indoor": String(ride.indoor)])
@@ -502,6 +499,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         ride.resume(at: resumedNow)
         draft = ride
         if ride.activity == "Kitesurfing" { kiteDiagnostic.begin(rideID: ride.id, ownerID: ride.ownerID) }
+        if ride.activity == "Kitesurfing" { kiteDiagnostic.restoreEstimates(ride.kiteJumpHeights ?? []) }
         if WatchCatalog.isRopeSkipping(ride.activity) {
             ropeMotion.resume(at: resumedNow)
             rope = ropeMotion.reading()
@@ -519,21 +517,21 @@ final class WatchRecorder: NSObject, ObservableObject {
         } else if workout?.state == .paused {
             workout?.resume()
         }
-        activateLockIfWanted()
+        lockScreen()
         startTicker()
         announcePresence(force: true)
     }
 
-    // A deliberate unlock stays unlocked: only this explicit press locks again.
     func lockScreen() {
         guard hasRide else { return }
-        waterLock.noteManualLock()
-        activateScreenLock()
+        recordingLock.arm(screenLockMode)
+        refreshRecordingLock()
+        WatchDiagnostics.log("watch", "Recording lock armed", ["activity": config.activity, "lock": String(describing: recordingLock.state)])
     }
+
     func softUnlock() {
         guard softLocked else { return }
-        softLocked = false
-        waterLock.noteSoftUnlock()
+        recordingLock.unlockOnScreen()
         WKInterfaceDevice.current().play(.success)
     }
 
@@ -553,7 +551,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         state = "idle"; status = "Ride discarded"
         distanceMeters = 0; activeSeconds = 0; pointCount = 0
         heartRate = .off; heartRateSummary = nil; storageWarning = nil
-        waterLock.reset(); waterLockActive = false; softLocked = false
+        recordingLock.reset()
         finishing = false
         WatchDiagnostics.log("watch", "Watch recording discarded")
         announcePresence(force: true)
@@ -701,6 +699,7 @@ final class WatchRecorder: NSObject, ObservableObject {
     }
 
     private func tick() {
+        refreshRecordingLock()
         // A paused ride is still an open recording, so the iPhone keeps hearing of it.
         announcePresence(force: false)
         guard var ride = draft, ride.isRecording else { return }
@@ -719,7 +718,6 @@ final class WatchRecorder: NSObject, ObservableObject {
         persist(force: false)
         refreshHeartRateDisplay(now: now)
         noteGPSSilence(now: now)
-        observeWaterLock()
         refreshCrossDevice(now: now)
     }
 
@@ -759,7 +757,7 @@ final class WatchRecorder: NSObject, ObservableObject {
             finishing = false
             status = "Nothing was recorded"
             discardWorkout()
-            waterLock.reset(); waterLockActive = false; softLocked = false
+            recordingLock.reset()
             WatchDiagnostics.log("watch", "Watch recording too short to keep")
             announcePresence(force: true)
             return
@@ -835,6 +833,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         entry.maximumHeartRate = summary?.maximum
         entry.indoor = ride.indoor ? true : nil
         record(entry)
+        finishedKiteHeights = ride.kiteJumpHeights ?? []
         lastFinished = entry
         heartRateSummary = summary
         heartRate = .off
@@ -850,7 +849,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         status = transfer == nil ? "Ride too short to import" : "Saved · waiting for iPhone"
         pendingCount = WatchTransferQueue.shared.pendingCount()
         WatchConnectivitySession.shared.sendPending()
-        waterLock.reset(); waterLockActive = false; softLocked = false
+        recordingLock.reset()
         WatchDiagnostics.log("watch", "Watch recording queued", ["points": String(ride.points.count),
             "heartRateSamples": String(ride.heartRate.count), "heartRateGaps": String(summary?.gaps ?? 0)])
         announcePresence(force: true)
@@ -1005,8 +1004,7 @@ extension WatchRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate 
         // recording and heart rate depend on the workout session.
         status = "Recording without a workout session"
         heartRate = .unavailable
-        waterLockUnavailable = true
-        activateLockIfWanted(workoutUnavailable: true)
+        refreshRecordingLock()
     }
 
     private func startWorkout() {
@@ -1381,7 +1379,7 @@ extension WatchRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate 
                 case .pauseSession: workoutSession.pause()
                 default: break
                 }
-                self.activateLockIfWanted()
+                self.refreshRecordingLock()
             }
         default:
             break
@@ -1498,54 +1496,27 @@ extension WatchRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate 
 
     // MARK: - Recording screen lock
 
-    private func activateLockIfWanted(workoutUnavailable: Bool = false) {
-        let ready = screenLockMode.readyForAutomaticLock(workoutRunning: workout?.state == .running,
-                                                         workoutUnavailable: workoutUnavailable)
-        guard waterLock.shouldLock(ready: ready, recording: isRecording) else { return }
-        waterLock.noteRequested()
-        activateScreenLock()
-    }
-
-    private func activateScreenLock() {
-        if screenLockMode == .holdToUnlock {
-            softLocked = true
-            WatchDiagnostics.log("watch", "On-screen lock on")
-            return
-        }
-        // watchOS accepts requests from a frontmost app with a running workout.
-        // Read the device state back because the call does not report a refusal.
-        guard let rideID = draft?.id, workout?.state == .running, WKExtension.shared().applicationState == .active else {
-            useSoftLock(reason: "noWorkoutOrBackground")
-            return
-        }
+    func refreshRecordingLock() {
+        #if DEBUG
+        // Sample screens have no live workout or device lock to observe.
+        if ProcessInfo.processInfo.arguments.contains("-demoScreen") { return }
+        #endif
+        guard hasRide, screenLockMode == .waterLock,
+              recordingLock.state == .awaitingWaterLock || waterLockActive else { return }
         let device = WKInterfaceDevice.current()
-        device.enableWaterLock()
-        observeWaterLock()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
-            guard let self, self.draft?.id == rideID, self.screenLockMode == .waterLock else { return }
-            self.observeWaterLock()
-            if !self.waterLockActive, !self.waterLock.unlockedByRider { self.useSoftLock(reason: "notEnabled") }
+        var next = recordingLock
+        next.observeWaterLock(device.isWaterLockEnabled)
+        if next.shouldRequestWaterLock(active: WKExtension.shared().applicationState == .active,
+                                       running: workout?.state == .running,
+                                       uptime: ProcessInfo.processInfo.systemUptime) {
+            device.enableWaterLock()
+            next.observeWaterLock(device.isWaterLockEnabled)
         }
-    }
-
-    private func useSoftLock(reason: String) {
-        waterLockUnavailable = true
-        softLocked = true
-        WatchDiagnostics.log("watch", "Water Lock unavailable: on-screen lock used", ["reason": reason])
-    }
-
-    private func observeWaterLock() {
-        let locked = WKInterfaceDevice.current().isWaterLockEnabled
-        switch waterLock.observe(locked: locked) {
-        case .locked:
-            waterLockActive = true
-            WatchDiagnostics.log("watch", "Water Lock on")
-        case .unlocked:
-            // Only the screen changes: the recording carries on exactly as it was.
-            waterLockActive = false
-            WatchDiagnostics.log("watch", "Water Lock released by the rider")
-        case nil:
-            break
+        if next != recordingLock {
+            if next.state != recordingLock.state {
+                WatchDiagnostics.log("watch", "Water Lock changed", ["state": String(describing: next.state)])
+            }
+            recordingLock = next
         }
     }
 

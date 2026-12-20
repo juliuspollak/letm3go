@@ -79,6 +79,9 @@ final class LiveActivityDetailsService: ActivityDetailsService {
     }
     func perform(_ mutation: ActivityMutation, activityID id: String, ownerID: String, loadedUpdatedAt: Double?) async throws {
         try requireAccount(ownerID)
+        // Cloud UUIDs use lowercase. Resolve once to the spelling used by local storage.
+        let presentedID = id
+        let id = recorder.trips.first { ActivityIdentity.matches($0.id, presentedID) }?.id ?? presentedID
         switch mutation {
         case .edit(let edit):
             let current = recorder.trips.first { $0.id == id }
@@ -94,14 +97,14 @@ final class LiveActivityDetailsService: ActivityDetailsService {
         case .resolveEnergy(let accept): try recorder.resolveEnergy(id: id, accept: accept)
         case .delete: try recorder.deleteActivity(id)
         }
-        host?.noteMutation(activityID: id, kind: mutation.isDeletion ? "deleted" : "updated")
+        host?.noteMutation(activityID: presentedID, kind: mutation.isDeletion ? "deleted" : "updated")
     }
     func request(_ op: String, args: [String: Any], timeout: TimeInterval, progress: ((String) -> Void)?) async throws -> [String: Any] {
         guard let host else { throw ActivityDetailsError.cancelled }
         return try await host.request(op, args: args, timeout: timeout, progress: progress)
     }
     private func trip(_ id: String) -> RecordedActivity? {
-        recorder.trips.first { $0.id == id } ?? recorder.automaticTrip.flatMap { $0.id == id ? $0 : nil } ?? recorder.active.flatMap { $0.id == id ? $0 : nil }
+        recorder.trips.first { ActivityIdentity.matches($0.id, id) } ?? recorder.automaticTrip.flatMap { $0.id == id ? $0 : nil } ?? recorder.active.flatMap { $0.id == id ? $0 : nil }
     }
     func points(activityID: String) -> [GPSPoint] { trip(activityID)?.points ?? [] }
     func isAutomatic(activityID: String) -> Bool { trip(activityID)?.recordingMode == "automatic" }

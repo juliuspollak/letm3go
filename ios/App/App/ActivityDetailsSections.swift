@@ -516,7 +516,7 @@ struct ActivityRouteSection: View {
         if let trim = model.presentation.trim, trim.pointCount >= 2 {
             DetailCard(title: "Route shown on map", symbol: "point.topleft.down.curvedto.point.bottomright.up") {
                 DetailFootnote(text: "Choose which part of this recording appears on the map. Original GPS points are kept.")
-                Button("Choose visible route") { model.startTrim() }.buttonStyle(DetailButtonStyle())
+                Button("Trim activity") { model.startTrim() }.buttonStyle(DetailButtonStyle())
             }
         }
     }
@@ -733,16 +733,42 @@ struct ActivityDiagnosticsSection: View {
     @State private var sent: String?
     @State private var sendError: String?
     @State private var ids = (token: UUID().uuidString.lowercased(), report: UUID().uuidString.lowercased())
+    @State private var sensorStatus = ""
+    private var isKite: Bool { model.presentation.header.activity == "Kitesurfing" }
     private func send(_ report: String) async {
         sending = true; sendError = nil
         do {
-            let result = try await model.request("sendRecordingReport", args: ["note": note, "report": report, "token": ids.token, "reportID": ids.report], timeout: 60)
+            var text = report
+            if isKite {
+                let activity = model.presentation
+                guard let owner = UUID(uuidString: activity.ownerID),
+                      let ride = UUID(uuidString: activity.activityID) else { throw ActivityDetailsError.cancelled }
+                let recorder = LocationRecorder.shared
+                guard recorder.uiUnlocked, recorder.ownerID?.lowercased() == activity.ownerID.lowercased() else { throw ActivityDetailsError.cancelled }
+                let signals = await KiteDiagnosticInbox.shared.feedbackSignals(owner: owner, ride: ride, limit: 10 * 1024 * 1024 - report.utf8.count - 512)
+                guard recorder.uiUnlocked, !recorder.accountDeleting, recorder.ownerID?.lowercased() == activity.ownerID.lowercased(),
+                      model.presentation.activityID == activity.activityID, isKite else { throw ActivityDetailsError.cancelled }
+                sensorStatus = signals.isEmpty ? "No matching Watch sensor readings available on this iPhone." : "Watch sensor readings included."
+                text += "\n\n" + sensorStatus
+                if !signals.isEmpty {
+                    text += "\nB: elapsed ms,relative altitude m,pressure kPa\nA: elapsed ms,upward acceleration in thousandths of g\n" + signals
+                }
+            }
+            let result = try await model.request("sendRecordingReport", args: ["note": note, "report": text, "token": ids.token, "reportID": ids.report], timeout: 60)
             sent = result["reference"] as? String ?? ""
         } catch { sendError = error.localizedDescription }
         sending = false
     }
     var body: some View {
         if let d = model.presentation.diagnostics {
+            Button {
+                Task {
+                    do { _ = try await model.request("openFeedback") }
+                    catch { sendError = error.localizedDescription }
+                }
+            } label: {
+                Label("Feedback & Support", systemImage: "bubble.left.and.bubble.right").frame(maxWidth: .infinity)
+            }.buttonStyle(DetailButtonStyle())
             DisclosureGroup("Recording diagnostics") {
                 VStack(alignment: .leading, spacing: 8) {
                     DetailFootnote(text: "The measurements below are from GPS samples actually saved with this activity. They cannot reconstruct missing travel.")
@@ -753,10 +779,14 @@ struct ActivityDiagnosticsSection: View {
                     }
                     ForEach(Array(d.events.enumerated()), id: \.offset) { Text($0.element).font(.caption).foregroundColor(DetailStyle.muted) }
                     if let sent {
+                        if !sensorStatus.isEmpty { DetailFootnote(text: sensorStatus) }
                         DetailFootnote(text: "Sent as feedback \(sent). Quote this number when you ask about it; replies appear under Feedback → My feedback.")
                     } else {
                         TextField("What went wrong? (optional)", text: $note).font(.footnote).textFieldStyle(.roundedBorder).disabled(sending)
-                        Button(sending ? "Sending…" : "Send recording report as feedback") { Task { await send(d.report) } }
+                        if isKite {
+                            DetailFootnote(text: "Includes matching Watch altitude, pressure and vertical acceleration readings saved on this iPhone. The sensor attachment excludes GPS coordinates.")
+                        }
+                        Button(sending ? "Sending…" : "Send diagnostic report") { Task { await send(d.report) } }
                             .buttonStyle(DetailButtonStyle()).disabled(sending)
                         if let sendError { DetailFootnote(text: sendError) }
                     }

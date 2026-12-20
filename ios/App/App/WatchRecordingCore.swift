@@ -186,50 +186,45 @@ enum WatchWorkoutLifecycle {
 
 // MARK: - Recording screen lock
 
-enum WatchScreenLockMode: String, CaseIterable {
-    case waterLock
-    case holdToUnlock
+enum WatchScreenLockMode {
+    case waterLock, holdToUnlock
 
-    var title: String {
-        switch self {
-        case .waterLock: return "Water Lock"
-        case .holdToUnlock: return "Hold to Unlock"
-        }
-    }
-
-    func readyForAutomaticLock(workoutRunning: Bool, workoutUnavailable: Bool) -> Bool {
-        self == .holdToUnlock || workoutRunning || workoutUnavailable
+    static func forActivity(_ activity: String) -> Self {
+        // Kitesurfing is currently the only water sport in WatchCatalog.
+        activity == "Kitesurfing" ? .waterLock : .holdToUnlock
     }
 }
 
-// The one automatic activation per recording. A rider who unlocks with the Digital
-// Crown meant to, so the screen stays unlocked until they lock it again. Unlocking
-// changes nothing else: the recording keeps its state.
-struct WatchWaterLockPolicy: Equatable {
-    enum Event: Equatable { case locked, unlocked }
+// Start, resume and manual Lock arm a new lock. A foreground event or a
+// HealthKit callback may upgrade protection but must never undo an unlock.
+struct WatchRecordingLock: Equatable {
+    enum State { case unlocked, onScreen, awaitingWaterLock, waterLocked }
+    private(set) var state: State = .unlocked
+    private var retryAfter: TimeInterval = 0
 
-    var automatic: Bool
-    private(set) var requested = false
-    private(set) var locked = false
-    private(set) var unlockedByRider = false
-
-    init(automatic: Bool) { self.automatic = automatic }
-
-    func shouldLock(ready: Bool, recording: Bool) -> Bool {
-        automatic && ready && recording && !requested && !locked && !unlockedByRider
+    mutating func arm(_ mode: WatchScreenLockMode) {
+        state = mode == .waterLock ? .awaitingWaterLock : .onScreen
+        retryAfter = 0
     }
-    mutating func noteRequested() { requested = true }
-    mutating func noteSoftUnlock() { unlockedByRider = true }
-    // The rider pressed Lock: an explicit request replaces an earlier unlock.
-    mutating func noteManualLock() { requested = true; unlockedByRider = false }
-    mutating func observe(locked now: Bool) -> Event? {
-        guard now != locked else { return nil }
-        locked = now
-        if now { return .locked }
-        unlockedByRider = true
-        return .unlocked
+
+    mutating func reset() { self = Self() }
+
+    mutating func unlockOnScreen() {
+        if state == .onScreen || state == .awaitingWaterLock { reset() }
     }
-    mutating func reset() { requested = false; locked = false; unlockedByRider = false }
+
+    mutating func observeWaterLock(_ enabled: Bool) {
+        if enabled && state == .awaitingWaterLock { state = .waterLocked }
+        else if !enabled && state == .waterLocked { reset() }
+    }
+
+    // The device can decline a request without an error. Keep touch guarded
+    // and retry while frontmost, without scheduling callbacks across rides.
+    mutating func shouldRequestWaterLock(active: Bool, running: Bool, uptime: TimeInterval) -> Bool {
+        guard state == .awaitingWaterLock, active, running, uptime >= retryAfter else { return false }
+        retryAfter = uptime + 5
+        return true
+    }
 }
 
 // MARK: - One recording per account

@@ -2,6 +2,16 @@ import Foundation
 var assertions = 0
 func check(_ ok: @autoclosure () -> Bool, _ message: String) { assertions += 1; if !ok() { fatalError(message) } }
 func point(_ latitude: Double, _ timestamp: Double, accuracy: Double = 5) -> GPSPoint { GPSPoint(latitude: latitude, longitude: 151, timestamp: timestamp, accuracy: accuracy, altitude: 20, speed: 1) }
+check(JourneyContinuation.decide(stoppedAt:100,now:580,distance:450,family:.onFoot,movement:nil,window:7200) == .finish(reason:"Walk resumed away from its last stop"),"a distant unknown departure must leave walking standby")
+do {
+    var probe = WalkingResumption()
+    let stop = point(-33,100)
+    _ = probe.observe(point(-33,500), after:stop, motionSupported:true)
+    _ = probe.observe(point(-32.9999,510), after:stop, motionSupported:true)
+    var fast = point(-32.9997,520)
+    fast.speed = 7
+    check(!probe.observe(fast,after:stop,motionSupported:true) && probe.points.isEmpty,"fast departure cannot inherit a walk after a stop")
+}
 var trip = RecordedActivity(activity: "Walking", startedAt: 100, resumedAt: 100, title: "Test walk")
 check(trip.accept(point(-33,100), now:100), "first fix")
 check(!trip.accept(point(-33,100), now:100), "duplicate timestamp")
@@ -1129,6 +1139,14 @@ var watchTransfer = WatchActivityTransfer(
     trailSegmentID: watchSegmentID,
     trailDistanceMeters: 1_450
 )
+do {
+    var kite = watchTransfer
+    kite.activity = "Kitesurfing"
+    kite.kiteJumpHeights = [2.5, 4.2]
+    let restored = try! JSONDecoder().decode(WatchActivityTransfer.self, from: JSONEncoder().encode(kite))
+    check(restored.kiteJumpHeights == kite.kiteJumpHeights, "estimated kite jumps survive transfer")
+    check(WatchActivityImport.activity(from: restored, now: 2000)?.details?.trackingNotes?.last?.contains("4.2 m") == true, "kite estimate appears in recording report")
+}
 let importedWatchRide = WatchActivityImport.activity(from: watchTransfer, now: 2_000)
 check(importedWatchRide != nil, "a valid watch ride imports")
 check(importedWatchRide?.source == "watch", "watch rides are attributed to the watch")
@@ -3302,27 +3320,37 @@ do {
     retry.finish(at: start + 130)
     check(retry.endedAt == start + 130 && retry.duration(at: start + 130) == 100, "the retry credits no extra time")
 
-    // Water Lock: once per recording, and never straight back on.
-    var lock = WatchWaterLockPolicy(automatic: true)
-    check(!lock.shouldLock(ready: false, recording: true), "needs a running workout session")
-    check(lock.shouldLock(ready: true, recording: true), "locks when recording starts")
-    lock.noteRequested()
-    check(lock.observe(locked: true) == .locked && lock.observe(locked: true) == nil, "lock observed once")
-    check(lock.observe(locked: false) == .unlocked && lock.unlockedByRider, "unlock noted")
-    check(!lock.shouldLock(ready: true, recording: true), "does not re-lock after a deliberate unlock")
-    lock.noteManualLock()
-    check(lock.observe(locked: true) == .locked, "the rider can lock again")
+    var lock = WatchRecordingLock()
+    for activity in WatchCatalog.activities {
+        let mode = WatchScreenLockMode.forActivity(activity)
+        lock.arm(mode)
+        check(lock.state == (activity == "Kitesurfing" ? .awaitingWaterLock : .onScreen), "immediate protection for \(activity)")
+        lock.unlockOnScreen()
+        check(lock.state == .unlocked, "touch unlock for \(activity)")
+    }
+    lock.arm(.holdToUnlock)
+    check(!lock.shouldRequestWaterLock(active:true,running:true,uptime:0), "land activities never engage Water Lock")
+    lock.unlockOnScreen()
+    lock.arm(.holdToUnlock)
+    check(lock.state == .onScreen, "resume re-arms after unlocking to pause")
+    lock.arm(.waterLock)
+    check(!lock.shouldRequestWaterLock(active:true,running:false,uptime:0), "workout pending")
+    check(!lock.shouldRequestWaterLock(active:false,running:true,uptime:1), "wait for foreground")
+    check(lock.shouldRequestWaterLock(active:true,running:true,uptime:2), "foreground upgrades touch protection")
+    lock.observeWaterLock(false)
+    check(lock.state == .awaitingWaterLock && !lock.shouldRequestWaterLock(active:true,running:true,uptime:3), "refusal keeps touch protection")
+    check(lock.shouldRequestWaterLock(active:true,running:true,uptime:7), "retry refused request")
+    lock.observeWaterLock(true)
+    lock.unlockOnScreen()
+    check(lock.state == .waterLocked, "only the Crown releases active Water Lock")
+    lock.observeWaterLock(false)
+    check(lock.state == .unlocked && !lock.shouldRequestWaterLock(active:true,running:true,uptime:20), "no automatic relock after Crown release")
+    lock.arm(.waterLock)
+    lock.unlockOnScreen()
+    check(!lock.shouldRequestWaterLock(active:true,running:true,uptime:30), "late workout cannot override a fallback unlock")
+    lock.arm(.waterLock)
     lock.reset()
-    check(lock.shouldLock(ready: true, recording: true), "the next recording locks")
-    check(!WatchWaterLockPolicy(automatic: false).shouldLock(ready: true, recording: true), "the setting turns it off")
-    let holdReady = WatchScreenLockMode.holdToUnlock.readyForAutomaticLock(workoutRunning: false, workoutUnavailable: false)
-    let waterReady = WatchScreenLockMode.waterLock.readyForAutomaticLock(workoutRunning: false, workoutUnavailable: false)
-    check(holdReady && !waterReady, "on-screen lock can start before HealthKit, Water Lock waits")
-    check(WatchScreenLockMode.waterLock.readyForAutomaticLock(workoutRunning: false, workoutUnavailable: true),
-          "Water Lock can fall back when a workout session is unavailable")
-    lock.noteRequested()
-    lock.noteSoftUnlock()
-    check(!lock.shouldLock(ready: holdReady, recording: true), "touch and hold unlock stays unlocked")
+    check(lock.state == .unlocked, "finish clears pending lock")
 
     // One recording per account.
     let watchNow = RecordingPresence(device: RecordingPresence.watch, ownerID: ownerA, sessionID: "W", activity: "Running", state: "recording", startedAt: start, updatedAt: start)

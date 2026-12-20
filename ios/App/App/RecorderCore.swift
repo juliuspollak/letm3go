@@ -1770,8 +1770,10 @@ struct JourneyContinuation {
             return .finish(reason: changeReason(from: family, to: change))
         }
         if family == .onFoot {
-            guard movement == .onFoot else { return .waiting }
-            return distance <= radius ? .resume : .finish(reason: "Walk resumed away from its last stop")
+            // A distant departure without a recognised motion type must still reach
+            // departure detection instead of being held for the entire walk window.
+            guard distance <= radius else { return .finish(reason: "Walk resumed away from its last stop") }
+            return movement == .onFoot ? .resume : .waiting
         }
         if distance > radius { return .finish(reason: "Stopped journey ended: movement resumed away from the stop") }
         switch family {
@@ -3171,6 +3173,9 @@ struct WalkingResumption {
             guard point.timestamp > last.timestamp else { return false }
             if point.timestamp - last.timestamp > 45 { clear() }
         }
+        // A walking motion reading can outlive boarding a vehicle. Reject a
+        // fast fix even when averaging it with waiting time looks walkable.
+        guard point.speed <= 3.8 else { clear(); return false }
         points.append(point)
         if points.count > 40 { points.removeFirst() }
         guard let first = points.first, point.timestamp - first.timestamp >= 8 else { return false }
@@ -3179,7 +3184,7 @@ struct WalkingResumption {
         let threshold = max(12, (first.accuracy + point.accuracy) * (motionSupported ? 0.4 : 0.65))
         let speed = displacement / (point.timestamp - first.timestamp)
         return points.count >= 3 && fromStop >= max(20, (stop.accuracy + point.accuracy) / 2) &&
-            displacement >= threshold && (0.4...3.8).contains(speed)
+            displacement >= threshold && speed >= 0.4 && speed <= (motionSupported ? 3.8 : 2.6)
     }
 
     mutating func clear() { points.removeAll() }

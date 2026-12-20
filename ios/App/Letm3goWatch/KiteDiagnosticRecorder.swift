@@ -19,6 +19,18 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
     @Published private(set) var message = ""
     @Published private(set) var captureWarning: String?
 
+    @Published private(set) var lastJump: Double?
+    @Published private(set) var bestJump: Double?
+    var onJump: ((String, Double) -> Void)?
+    func restoreEstimates(_ heights: [Double]) {
+        lastJump = heights.last
+        bestJump = heights.max()
+    }
+    @Published private(set) var jumpBanner: Double?
+    private var jumpDetector = KiteJumpDetector() // ioQueue only
+    private var visibleRun: UUID? // main thread, rejects late callbacks
+    private var bannerTimer: Timer?
+
     private let store = KiteSessionStore(root: KiteDiagnosticPaths.root)
     private var ledger = KiteTransferLedger(url: KiteDiagnosticPaths.root.appendingPathComponent("transfers.json"))
     // All sample handling happens on this one queue; the main actor only reads snapshots.
@@ -71,10 +83,13 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
         }
         guard self.rideID == nil else { return }
         captureWarning = nil
+        lastJump = nil; bestJump = nil
+        self.rideID = rideID
+        defer { resumeSensors() }
         let gate = store.canStart()
         guard gate.ok else {
             message = gate.reason ?? "Cannot start"
-            captureWarning = "Kite sensors unavailable · check diagnostic storage"
+            captureWarning = "Diagnostic storage full · live estimates only"
             return
         }
         let mono = ProcessInfo.processInfo.systemUptime, wall = Date().timeIntervalSince1970
@@ -92,9 +107,7 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
             return
         }
         ioQueue.sync { session = created }
-        self.rideID = rideID
         message = ""
-        resumeSensors()
     }
 
     @MainActor
@@ -111,10 +124,10 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
     }
 
     private func close(reason: String, discard: Bool = false) {
-        guard let created = ioQueue.sync(execute: { session }) else { return }
         stopSensors()
-        ioQueue.sync { _ = created.finish(reason: reason); session = nil }
         rideID = nil
+        guard let created = ioQueue.sync(execute: { session }) else { return }
+        ioQueue.sync { _ = created.finish(reason: reason); session = nil }
         if discard {
             delete(created.id)
             status = .idle
@@ -135,11 +148,17 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
     }
 
     private func resumeSensors() {
-        guard timer == nil, let active = ioQueue.sync(execute: { session }), ioQueue.sync(execute: { active.isActive }) else { return }
+        guard timer == nil, rideID != nil else { return }
+        let active = ioQueue.sync { session?.isActive == true ? session : nil }
         let run = UUID()
+        visibleRun = run
+        if !motion.isDeviceMotionAvailable || !CMAltimeter.isRelativeAltitudeAvailable() {
+            captureWarning = "Jump sensors unavailable"
+        }
         ioQueue.sync {
+            jumpDetector = KiteJumpDetector()
             sensorRun = run
-            active.lifecycleEvent("workout sensor capture started")
+            active?.lifecycleEvent("workout sensor capture started")
             startSensors(run, session: active)
         }
         lastTick = ProcessInfo.processInfo.systemUptime
@@ -147,50 +166,69 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
         refreshSnapshot()
     }
 
-    private func startSensors(_ run: UUID, session: KiteRecordingSession) {
+    private func startSensors(_ run: UUID, session: KiteRecordingSession?) {
         let interval = 1 / Self.requestedHz
-        if motion.isAccelerometerAvailable {
+        if session != nil, motion.isAccelerometerAvailable {
             motion.accelerometerUpdateInterval = interval
             motion.startAccelerometerUpdates(to: sensorQueue) { [weak self] data, error in
                 guard self?.sensorRun == run else { return }
-                if let error { session.sensorError(.accelerometer, error.localizedDescription); return }
+                if let error { session?.sensorError(.accelerometer, error.localizedDescription); return }
                 guard let d = data else { return }
-                session.vector(.accelerometer, mono: d.timestamp, recv: ProcessInfo.processInfo.systemUptime, x: d.acceleration.x, y: d.acceleration.y, z: d.acceleration.z)
+                session?.vector(.accelerometer, mono: d.timestamp, recv: ProcessInfo.processInfo.systemUptime, x: d.acceleration.x, y: d.acceleration.y, z: d.acceleration.z)
             }
-        } else { session.sensorUnavailable(.accelerometer, "isAccelerometerAvailable == false") }
-        if motion.isGyroAvailable {
+        } else { session?.sensorUnavailable(.accelerometer, "isAccelerometerAvailable == false") }
+        if session != nil, motion.isGyroAvailable {
             motion.gyroUpdateInterval = interval
             motion.startGyroUpdates(to: sensorQueue) { [weak self] data, error in
                 guard self?.sensorRun == run else { return }
-                if let error { session.sensorError(.gyroscope, error.localizedDescription); return }
+                if let error { session?.sensorError(.gyroscope, error.localizedDescription); return }
                 guard let d = data else { return }
-                session.vector(.gyroscope, mono: d.timestamp, recv: ProcessInfo.processInfo.systemUptime, x: d.rotationRate.x, y: d.rotationRate.y, z: d.rotationRate.z)
+                session?.vector(.gyroscope, mono: d.timestamp, recv: ProcessInfo.processInfo.systemUptime, x: d.rotationRate.x, y: d.rotationRate.y, z: d.rotationRate.z)
             }
-        } else { session.sensorUnavailable(.gyroscope, "isGyroAvailable == false") }
+        } else { session?.sensorUnavailable(.gyroscope, "isGyroAvailable == false") }
         if motion.isDeviceMotionAvailable {
-            motion.deviceMotionUpdateInterval = interval
+            motion.deviceMotionUpdateInterval = session == nil ? 1.0/25 : interval
             motion.startDeviceMotionUpdates(using: .xArbitraryZVertical, to: sensorQueue) { [weak self] data, error in
                 guard self?.sensorRun == run else { return }
-                if let error { session.sensorError(.deviceMotion, error.localizedDescription); return }
+                if let error { session?.sensorError(.deviceMotion, error.localizedDescription); return }
                 guard let d = data else { return }
-                session.deviceMotion(mono: d.timestamp, recv: ProcessInfo.processInfo.systemUptime,
+                let g = d.gravity, a = d.userAcceleration
+                self?.jumpDetector.motion(time: d.timestamp, upwardG: -(g.x*a.x + g.y*a.y + g.z*a.z))
+                session?.deviceMotion(mono: d.timestamp, recv: ProcessInfo.processInfo.systemUptime,
                                      gravity: (d.gravity.x, d.gravity.y, d.gravity.z), user: (d.userAcceleration.x, d.userAcceleration.y, d.userAcceleration.z),
                                      quaternion: (d.attitude.quaternion.x, d.attitude.quaternion.y, d.attitude.quaternion.z, d.attitude.quaternion.w),
                                      rotation: (d.rotationRate.x, d.rotationRate.y, d.rotationRate.z))
             }
-        } else { session.sensorUnavailable(.deviceMotion, "isDeviceMotionAvailable == false") }
+        } else { session?.sensorUnavailable(.deviceMotion, "isDeviceMotionAvailable == false") }
         if CMAltimeter.isRelativeAltitudeAvailable() {
             altimeter.startRelativeAltitudeUpdates(to: sensorQueue) { [weak self] data, error in
                 guard self?.sensorRun == run else { return }
-                if let error { session.sensorError(.barometer, error.localizedDescription); return }
+                if let error { session?.sensorError(.barometer, error.localizedDescription); return }
                 guard let d = data else { return }
-                session.barometer(mono: d.timestamp, recv: ProcessInfo.processInfo.systemUptime, wall: Date().timeIntervalSince1970,
+                if let height = self?.jumpDetector.altitude(time: d.timestamp, metres: d.relativeAltitude.doubleValue) {
+                    if session?.isActive == true { session?.lifecycleEvent("Estimated kite jump", ["metres": String(height)]) }
+                    DispatchQueue.main.async { [weak self] in
+                        guard let self, self.visibleRun == run else { return }
+                        self.lastJump = height
+                        self.bestJump = max(height, self.bestJump ?? 0)
+                        if let id = self.rideID { self.onJump?(id, height) }
+                        self.jumpBanner = height
+                        WKInterfaceDevice.current().play(.success)
+                        self.bannerTimer?.invalidate()
+                        self.bannerTimer = Timer.scheduledTimer(withTimeInterval: 6, repeats: false) { [weak self] _ in
+                            self?.jumpBanner = nil
+                        }
+                    }
+                }
+                session?.barometer(mono: d.timestamp, recv: ProcessInfo.processInfo.systemUptime, wall: Date().timeIntervalSince1970,
                                   altitude: d.relativeAltitude.doubleValue, pressureKPa: d.pressure.doubleValue)
             }
-        } else { session.sensorUnavailable(.barometer, "CMAltimeter.isRelativeAltitudeAvailable == false") }
+        } else { session?.sensorUnavailable(.barometer, "CMAltimeter.isRelativeAltitudeAvailable == false") }
     }
 
     private func stopSensors() {
+        visibleRun = nil
+        bannerTimer?.invalidate(); bannerTimer = nil; jumpBanner = nil
         ioQueue.sync {
             sensorRun = nil
             motion.stopAccelerometerUpdates()
@@ -237,10 +275,12 @@ final class KiteDiagnosticRecorder: NSObject, ObservableObject {
             if session?.hasHitLimit == true { _ = session?.finish(reason: "max-duration") }
         }
         refreshSnapshot()
-        // The session ended itself (write failure): stop the sensors instead of letting them burn battery.
+        // Raw logging has a storage/time cap. Live jump detection continues
+        // with only the two required streams, including after pause/resume.
         if timer != nil, !isRecording {
-            stopSensors()
-            captureWarning = "Kite sensor capture ended early · route still recording"
+            if motion.isAccelerometerActive { motion.stopAccelerometerUpdates() }
+            if motion.isGyroActive { motion.stopGyroUpdates() }
+            if captureWarning == nil { captureWarning = "Raw log ended · live estimates only" }
         } else if elapsed > 5, counts[.deviceMotion, default: 0] == 0 {
             captureWarning = "Kite motion samples unavailable"
         }

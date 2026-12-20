@@ -756,3 +756,168 @@ struct KiteTransferLedger {
     mutating func noteDelivered(_ id: String) { var r = record(id); r.delivered = true; r.lastError = nil; records[id] = r; save() }
     mutating func forget(_ id: String) { records[id] = nil; save() }
 }
+
+// A conservative, experimental wrist-height estimate. The barometer supplies
+// height relative to the pre-launch surface. A sustained upward acceleration
+// corroborates launch without double-integrating wrist motion into distance.
+struct KiteJumpDetector {
+    private struct Flight {
+        let baseline: Double
+        let start: Double
+        var peak: Double
+        var elevated = 1
+    }
+    private var surface: [Double] = []
+    private var flight: Flight?
+    private var lastAltitude: (time: Double, height: Double)?
+    private var lastMotion: Double?
+    private var impulse = 0.0
+    private var launch: Double?
+
+    mutating func motion(time: Double, upwardG: Double) {
+        guard time.isFinite, upwardG.isFinite else { return }
+        let dt = time - (lastMotion ?? time)
+        guard dt >= 0 else { return }
+        lastMotion = time
+        if dt > 0.15 { impulse = 0; launch = nil; flight = nil; surface.removeAll() }
+        // Ignore isolated impacts and integrate only a short burst of lift.
+        impulse = max(0, impulse + (min(upwardG, 2) - 0.14) * min(dt, 0.05))
+        if impulse >= 0.045 { launch = time; impulse = 0 }
+    }
+
+    mutating func altitude(time: Double, metres: Double) -> Double? {
+        guard time.isFinite, metres.isFinite else { return nil }
+        if let last = lastAltitude {
+            let dt = time - last.time
+            guard dt > 0 else { return nil }
+            if dt > 2.2 || abs(metres-last.height) > 13 * dt + 1 {
+                flight = nil; surface.removeAll(); launch = nil
+            }
+        }
+        lastAltitude = (time, metres)
+        if var active = flight {
+            let rise = metres - active.baseline
+            let duration = time - active.start
+            if duration > 16 || rise < -1.2 {
+                flight = nil; surface.removeAll(); launch = nil
+            } else if rise <= 0.9 {
+                flight = nil; surface = [metres]; launch = nil; impulse = 0
+                guard active.elevated >= 2, duration >= 1.4, active.peak >= 2,
+                      let lastMotion, abs(time-lastMotion) <= 1 else { return nil }
+                return active.peak
+            } else {
+                active.peak = max(active.peak, rise)
+                active.elevated += 1
+                flight = active
+                return nil
+            }
+        }
+        if surface.count == 3, let launch, (-0.3...2.5).contains(time-launch) {
+            let sorted = surface.sorted()
+            let rise = metres - sorted[1]
+            if sorted[2]-sorted[0] <= 1.2 && rise >= 1.25 {
+                flight = Flight(baseline: sorted[1], start: time, peak: rise)
+                return nil
+            }
+        }
+        surface.append(metres)
+        if surface.count > 3 { surface.removeFirst() }
+        return nil
+    }
+}
+
+#if !os(watchOS)
+import zlib
+
+// Read only packages written by KitePackage. Stream the large motion file in
+// bounded chunks and export only numeric signals needed to replay a jump.
+enum KiteFeedback {
+    private enum Failure: Error { case invalid }
+    static func signals(in url: URL, ride: UUID, limit: Int) -> String? {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe),
+              data.count >= 22, data.count <= KiteDiagnostic.maxSessionBytes else { return nil }
+        return try? data.withUnsafeBytes { (bytes: UnsafeRawBufferPointer) -> String? in
+            func word(_ index: Int) -> Int { Int(bytes[index]) + Int(bytes[index+1]) * 256 }
+            func long(_ index: Int) -> Int { word(index) + word(index+2) * 65536 }
+            let end = bytes.count - 22
+            guard long(end) == 0x06054b50, word(end+10) <= 10 else { return nil }
+            var index = long(end+16)
+            var entries = [String: (Range<Int>, Int, Int)]()
+            while index < end {
+                guard index+46 <= end, long(index) == 0x02014b50, word(index+10) == 8 else { return nil }
+                let nameEnd = index+46+word(index+28)
+                let local = long(index+42)
+                guard nameEnd <= end, local+30 <= end, long(local) == 0x04034b50 else { return nil }
+                let start = local+30+word(local+26)+word(local+28)
+                let stop = start+long(index+20)
+                guard stop <= end else { return nil }
+                let name = String(decoding: bytes[index+46..<nameEnd], as: UTF8.self)
+                entries[name] = (start..<stop, long(index+24), long(index+16))
+                index = nameEnd+word(index+30)+word(index+32)
+            }
+            func read(_ name: String, cap: Int, consume: (UnsafeRawBufferPointer) throws -> Void) throws {
+                guard let (range,size,checksum) = entries[name] else { return }
+                var stream = z_stream()
+                guard size <= cap, inflateInit2_(&stream, -15, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size)) == Z_OK else { throw Failure.invalid }
+                defer { inflateEnd(&stream) }
+                stream.next_in = UnsafeMutablePointer(mutating: bytes.baseAddress!.advanced(by: range.lowerBound).assumingMemoryBound(to: UInt8.self))
+                stream.avail_in = uInt(range.count)
+                let buffer = UnsafeMutablePointer<UInt8>.allocate(capacity: 65536)
+                defer { buffer.deallocate() }
+                var crc: uLong = 0
+                while true {
+                    stream.next_out = buffer
+                    stream.avail_out = 65536
+                    let status = inflate(&stream, Z_NO_FLUSH)
+                    let count = 65536 - Int(stream.avail_out)
+                    guard (status == Z_OK || status == Z_STREAM_END), stream.total_out <= size else { throw Failure.invalid }
+                    crc = crc32(crc, buffer, uInt(count))
+                    try consume(UnsafeRawBufferPointer(start: buffer, count: count))
+                    if status == Z_STREAM_END { break }
+                }
+                guard stream.total_out == size, crc == checksum else { throw Failure.invalid }
+            }
+            var json = Data()
+            try read("manifest.json", cap: 65536) { json.append(contentsOf: $0) }
+            let manifest = try JSONDecoder().decode(KiteManifest.self, from: json)
+            guard manifest.rideID.flatMap(UUID.init(uuidString:)) == ride else { return nil }
+            var output = "\nWatch jump signals, start Unix s \(manifest.startWall)\n"
+            let headerSize = output.utf8.count
+            func rows(_ file: String, prefix: String, parse: ([Substring]) -> String?) throws {
+                var pending = Data()
+                let marker = Array(prefix.utf8)
+                try read(file, cap: KiteDiagnostic.maxSessionBytes) { chunk in
+                    pending.append(contentsOf: chunk)
+                    var start = pending.startIndex
+                    while let newline = pending[start...].firstIndex(of: 10) {
+                        let line = pending[start..<newline]
+                        if line.starts(with: marker), let row = parse(String(decoding: line, as: UTF8.self).split(separator: ",", omittingEmptySubsequences: false)) {
+                            guard output.utf8.count + row.utf8.count <= limit else { throw Failure.invalid }
+                            output += row
+                        }
+                        start = newline+1
+                    }
+                    pending.removeSubrange(..<start)
+                    if pending.count > 4096 { throw Failure.invalid }
+                }
+            }
+            func millis(_ value: Substring) -> Int? {
+                guard let t = Double(value), abs(t-manifest.startMono) < 86400 else { return nil }
+                return Int(((t-manifest.startMono)*1000).rounded())
+            }
+            try rows("barometer.csv", prefix: "") { c in
+                guard c.count == 6, let ms = millis(c[1]), let h = Double(c[4]), let p = Double(c[5]), h.isFinite, p.isFinite else { return nil }
+                return "B,\(ms),\(h),\(p)\n"
+            }
+            try rows("motion.csv", prefix: "deviceMotion,") { c in
+                guard c.count == 20, let ms = millis(c[2]), let gx = Double(c[7]), let gy = Double(c[8]), let gz = Double(c[9]),
+                      let ux = Double(c[10]), let uy = Double(c[11]), let uz = Double(c[12]) else { return nil }
+                let up = -(gx*ux + gy*uy + gz*uz)
+                guard abs(up) < 100 else { return nil }
+                return "A,\(ms),\(Int((up*1000).rounded()))\n"
+            }
+            return output.utf8.count > headerSize ? output : nil
+        }
+    }
+}
+#endif
