@@ -42,17 +42,16 @@
 .ice-meter{position:absolute;bottom:180px;left:50%;transform:translateX(-50%);z-index:4;pointer-events:none;background:#111f48ed;border-radius:14px;padding:6px 10px 8px;width:134px;text-align:center;line-height:15px}
 .ice-meter strong{display:block;color:var(--ice);letter-spacing:1.3px;font-size:10px}
 .ice-meter i{display:block;border-radius:4px;height:5px;background:#ffffff35;overflow:hidden;margin-bottom:4px}
-.ice-meter i:before{content:"";display:block;height:100%;background:var(--ice);transform-origin:left;animation:ice-charge var(--charge) linear both}
-.snow-reward{position:absolute;top:-26px;left:50%;transform:translateX(-50%);color:#ffea81;font-size:21px;line-height:1;text-shadow:0 2px 4px #0d245b;animation:snow-points .95s ease-out forwards}
+.ice-meter i:before{content:"";display:block;height:100%;background:var(--ice);transform-origin:left;transform:scaleX(var(--charge))}
+.snow-reward{position:absolute;top:-43px;left:50%;transform:translateX(-50%);color:#ffea81;font-size:21px;line-height:1;text-shadow:0 2px 4px #0d245b;animation:snow-points .95s ease-out forwards}
 .snow-splat[data-kind=perfect]{color:var(--gold)}
 .snow-splat[data-kind=ice]{color:var(--ice)}
 .snow-splat:after{content:"";position:absolute;width:5px;height:5px;border-radius:50%;box-shadow:0 -32px,23px -23px,32px 0,23px 23px,0 32px,-23px 23px,-32px 0,-23px -23px;animation:ice-shatter .55s ease-out forwards}
-@keyframes ice-charge{from{transform:scaleX(0)}to{transform:scaleX(1)}}
 @keyframes ice-shatter{from{transform:scale(.35)}to{transform:scale(2.1);opacity:0}}
 @keyframes snow-points{0%{translate:0 12px;opacity:0}25%,65%{opacity:1}100%{translate:0 -18px;opacity:0}}
 @media(max-width:350px){.snow-game header{gap:6px}.snow-game header strong{font-size:16px}.snow-message{font-size:13px;margin-inline:8px}}
 @media(max-height:480px){.ice-meter{bottom:12px;left:8px;transform:none;width:100px}.snow-message{height:38px}}
-@media(prefers-reduced-motion:reduce){.snow-splat:after{display:none}.snow-reward{animation:none}.snow-game[data-power=snow] .ice-meter i:before{transform:scaleX(.5)}}
+@media(prefers-reduced-motion:reduce){.snow-splat:after{display:none}.snow-reward{animation:none}}
 
 .snow-game .snow-online{width:auto;min-width:60px;padding:0 10px;border:1px solid #a6f3ff77;border-radius:20px;background:#70deff24;color:#abf6ff;font-size:13px;font-weight:700}
 .snow-game button:disabled{opacity:.55}
@@ -60,16 +59,16 @@
 .snow-gift small{position:absolute;top:100%;font-size:10px;font-weight:800;color:#fff39a;text-shadow:0 1px 4px #422555}
 .snow-gift:before,.snow-gift:after{content:"";position:absolute;right:98%;width:16px;height:11px;border-radius:4px 0 3px 16px;background:white;box-shadow:0 4px #a6daff;rotate:14deg}
 .snow-gift:after{left:98%;scale:-1 1;rotate:-14deg}
-.snow-target .snow-shield{position:absolute;inset:-15% -13% -19%;pointer-events:none;color:#71efff;filter:drop-shadow(0 2px 3px #12388c99)}
-.snow-shield[data-hp="2"]{color:#ffdb69}
-.snow-shield[data-hp="1"]{color:#ff876e}
+.snow-target .snow-shield{position:absolute;inset:69% -11% -29%;pointer-events:none;color:#71efff;filter:drop-shadow(0 2px 3px #12388c99)}
+.snow-target .snow-shield[data-hp="2"]{color:#ffdb69}
+.snow-target .snow-shield[data-hp="1"]{color:#ff876e}
 .snow-shield svg{display:block;width:100%;height:100%}
 .shield-crack{fill:none;stroke:white;stroke-width:2;stroke-linejoin:bevel;filter:drop-shadow(0 1px 1px #17254a)}
 .snow-shield>div{display:flex;gap:3px;position:absolute;top:0;left:50%;transform:translate(-50%,-35%);padding:3px;background:#101f48;border-radius:8px}
 .snow-shield i{width:11px;height:5px;background:#ffffff40;border-radius:4px}
 .snow-shield .intact{background:currentColor}
 .snow-game .shield-status{display:flex;align-items:center;gap:4px;color:#82fbff}
-.shield-fragments{position:absolute;inset:0;display:grid;place-items:center;pointer-events:none}
+.shield-fragments{position:absolute;inset:50% 0 -50%;display:grid;place-items:center;pointer-events:none}
 .shield-fragments i{position:absolute;opacity:0;width:14px;height:21px;clip-path:polygon(0 0,100% 25%,32% 100%);background:linear-gradient(45deg,#57c6ff,white 55%,#8efffc)}
 @media(prefers-reduced-motion:no-preference){.snow-shield{animation:shield-hit .3s ease-out}}
 @keyframes shield-hit{0%{scale:1.13;filter:brightness(1.8)}42%{scale:.91}100%{scale:1}}
@@ -109,3 +108,13 @@
 .snow-game:focus{outline:none}
 .snow-mission{white-space:nowrap}
 @media(max-height:520px){.snow-field:has(.split-mirror) .ice-meter{bottom:12px;left:8px;transform:none}}
+
+/* Face the sling. Leave the avatar and its rear edge visible above the ice. */
+.snow-target:not(.snow-gift)>span:last-of-type{top:calc(100% + 22px)}
+.snow-life{position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);display:flex;gap:2px;padding:3px 4px;border-radius:10px;background:#101f48;color:white;font:bold 10px system-ui}
+.snow-life i{width:7px;height:5px;border-radius:2px;background:#ffffff38}
+.snow-life i[data-full=true]{background:#70fac0}
+.snow-target[data-out=true] .person-avatar{filter:grayscale(1);opacity:.35}
+.snow-game .snow-reset{position:absolute;z-index:6;top:45%;left:50%;transform:translate(-50%,-50%);width:max-content;border-radius:24px;background:#152454;padding:0 22px;font-weight:700}
+
+@media(max-width:379px){.snow-target .person-avatar{width:46px;height:46px}}

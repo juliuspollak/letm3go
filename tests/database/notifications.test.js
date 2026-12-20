@@ -281,7 +281,7 @@ it('runs a private timed match with server scores, gift cooldowns and three-hit 
  await expect(room(stranger,'join',code)).rejects.toThrow(/invalid/);
  await expect(room(bob,'state',code)).rejects.toThrow();
  await expect(room(ann,'start',code)).rejects.toThrow(/Waiting/);
- expect((await room(bob,'join',code)).players).toHaveLength(2);
+ expect((await room(bob,'join',code)).players.map(p=>p.shieldHP)).toEqual([3,3]);
  expect((await room(bob,'join',code)).players).toHaveLength(2);
  await expect(room(bob,'start',code)).rejects.toThrow();
  await expect(as('authenticated',ann,'update public.snow_players set points=200')).rejects.toThrow();
@@ -345,6 +345,8 @@ it('scores a mirror volley atomically and limits the shooter to one split per wi
  await expect(split([bob,admin,moderator],true)).rejects.toThrow(/Invalid/);
  await expect(split([bob],false,1)).rejects.toThrow(/expired/);
  await as('authenticated',bob,`select public.snow_room('gift','${code}')`);
+ // Two exposed targets and one guarded target in the same volley.
+ await db.exec(`reset role;update public.snow_players set shield=0 where room='${id}' and player in ('${admin}','${moderator}')`);
  const result=await split([bob,admin,moderator]);
  expect(result).toMatchObject({award:45,bonus:25,blocked:1});
  expect(result.scored.sort()).toEqual([admin,moderator].sort());
@@ -357,5 +359,34 @@ it('scores a mirror volley atomically and limits the shooter to one split per wi
  await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '25 seconds' where id='${id}';update public.snow_players set last_shot=null,gift_at=null where room='${id}'`);
  const refresh=await split([admin],true,2,bob);
  expect(refresh.players.find(p=>p.userId===bob)).toMatchObject({shieldHP:3});
+ const charged=async power=>(await as('authenticated',ann,
+  `select public.snow_split('${code}',2,'{${bob},${moderator}}'::uuid[],false,'${power}') as game`)).rows[0].game;
+ await expect(charged('invalid')).rejects.toThrow(/Invalid shot/);
+ const impact=await charged('ice');
+ expect(impact.players.find(p=>p.userId===bob)).toMatchObject({shieldHP:1,life:6});
+ expect(impact.players.find(p=>p.userId===moderator)).toMatchObject({life:2});
  await as('authenticated',ann,`select public.snow_room('leave','${code}')`);
+});
+
+it('resolves charged frontal hits, rear hits, and elimination in a shared room',async()=>{
+ const play=async(user,action,code='',target=null)=>(await as('authenticated',user,
+  `select public.snow_room('${action}','${code}',${target?"'"+target+"'":'null'}) as game`)).rows[0].game;
+ const {code,id}=await play(ann,'create');
+ await play(bob,'join',code);
+ await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '1 second' where id='${id}'`);
+ await play(bob,'gift',code);
+ const fire=async action=>{
+  await db.exec(`reset role;update public.snow_players set last_shot=null where room='${id}'`);
+  return (await play(ann,action,code,bob)).players.find(p=>p.userId===bob);
+ };
+ await expect(fire('hit_perfect')).rejects.toThrow(/Charge/);
+ await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '5 seconds' where id='${id}'`);
+ expect(await fire('hit_ice')).toMatchObject({life:6,shieldHP:1});
+ await db.exec(`reset role;update public.snow_players set last_shot=now()-interval '1 second' where room='${id}'`);
+ await expect(play(ann,'lob_perfect',code,bob)).rejects.toThrow(/Charge/);
+ expect(await fire('lob_perfect')).toMatchObject({life:3,shieldHP:1});
+ expect(await fire('hit_perfect')).toMatchObject({life:3,shieldHP:0});
+ expect(await fire('hit_perfect')).toMatchObject({life:0,shieldHP:0});
+ await expect(play(bob,'hit',code,ann)).rejects.toThrow(/out/);
+ await expect(fire('gift')).rejects.toThrow(/over/);
 });

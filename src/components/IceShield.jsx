@@ -18,13 +18,14 @@ export default function IceShield({hp,capacity=3}){
  },[hp]);
  return <>
   {hp>0&&<div key={hp} className="snow-shield" data-hp={hp} role="img" aria-label={`Shield, ${hp} of ${capacity} hits remaining`}>
-   <svg viewBox="0 0 80 84" aria-hidden="true">
-    <path d="M40 3 73 15 72 43Q69 65 40 81 11 65 8 43L7 15Z" fill="currentColor" fillOpacity=".24" stroke="currentColor" strokeWidth="4" strokeLinejoin="round"/>
-    <path d="M40 6 70 17 62 22 40 14 18 22 10 17Z" fill="#fff" opacity=".76"/>
-    <path d="M10 17 18 22 18 45 26 63 12 47ZM70 17 62 22 62 45 54 63 68 47Z" fill="currentColor" opacity=".68"/>
-    <path d="M40 9 67 19 66 43Q64 60 40 74 16 60 14 43L13 19Z" stroke="white" strokeOpacity=".72" strokeWidth="1.5" fill="none"/>
-    {hp<capacity&&<path className="shield-crack" d="M71 23 54 32 58 39 44 44 48 52 38 63M54 32 51 22 44 18M58 39 69 42"/>}
-    {capacity>1&&hp===1&&<path className="shield-crack" d="M9 26 24 33 19 40 34 45 30 54 44 44M24 33 30 19 25 9M30 54 19 57M48 52 56 61 55 71M38 63 42 77"/>}
+   <svg viewBox="0 0 84 40" aria-hidden="true">
+    <path d="M3 9 15 3 26 7 39 2 52 6 67 2 81 9 77 29 60 35 42 38 20 35 6 29Z" fill="#1975c5" stroke="#ddffff" strokeWidth="2.5" strokeLinejoin="round"/>
+    <path d="M4 10 16 5 29 10 40 4 55 9 67 4 80 10 76 25 56 32 41 35 20 31 8 26Z" fill="currentColor"/>
+    <path d="M4 10 20 16 16 5 29 10 20 31 40 14 56 32 55 9 68 14 76 25 80 10 67 4 55 9 40 4 29 10" fill="white" opacity=".56"/>
+    <path d="M8 26 20 16 20 31ZM29 10 40 14 41 35 20 31ZM56 32 68 14 76 25Z" fill="#0664ba" opacity=".46"/>
+    <path d="M5 10 20 16 40 14 54 17 68 14 79 10M20 16V30M55 17 56 31" fill="none" stroke="white" opacity=".8"/>
+    {hp<capacity&&<path className="shield-crack" d="M25 7 32 16 26 21 37 24 32 35M32 16 40 12M26 21 19 24"/>}
+    {capacity>1&&hp===1&&<path className="shield-crack" d="M67 3 58 13 62 20 48 25 55 34M62 20 73 23M48 25 39 18 37 24"/>}
    </svg>
    <div aria-hidden="true">{[1,2,3].slice(0,capacity).map(n=><i key={n} className={n<=hp?'intact':''}/>)}</div>
   </div>}

@@ -1,13 +1,26 @@
 // Work in CSS pixels. Scale launch velocity and gravity to the available field
 // so the same pull reaches the top on both a small phone and a tall one.
 export const frameMs=11;
-export const iceMs=1200, perfectEndMs=1650;
+export const maxChargeMs=3600;
 const snow={kind:'snow',frameMs,radius:13,points:10};
 const ice={kind:'ice',frameMs:8,radius:21,points:20};
 const perfect={...ice,kind:'perfect',points:30};
 
 export function snowPower(heldMs){
- return heldMs<iceMs?snow:heldMs<perfectEndMs?perfect:ice;
+ const charge=Math.max(0,Math.min(1,heldMs/maxChargeMs));
+ const tier=heldMs<1000?snow:heldMs<2400?ice:perfect;
+ return {...tier,charge,frameMs:frameMs-5*charge};
+}
+
+// Use the same pull for the rubber band, guide and collision simulation.
+// Lateral movement leaves the pull strength unchanged.
+export function chargedPull(pull,heldMs,reducedMotion=false){
+ if(heldMs<=450||pull.y<12)return pull;
+ const t=(heldMs-450)/1000;
+ const level=Math.min(1,t/(maxChargeMs/1000-.45));
+ const phase=(reducedMotion?4:7)*t*(1+.9*level);
+ const swing=.72*Math.sin(phase)+.28*Math.sin(phase*2.17);
+ return {...pull,x:pull.x+level*(reducedMotion?16:27)*swing};
 }
 
 export function snowReward(power,streak){
@@ -21,19 +34,45 @@ export function targetPosition(target,ms){
  return {x:target.x+target.drift*Math.sin(t),y:target.y+target.bob*Math.sin(t*1.4)};
 }
 
+export function ballScale(y,height){
+ return .44+.56*Math.min(1,Math.max(0,y/Math.max(1,height-108)));
+}
+
+// A wall of ice spans the lower edge of each avatar. Only a ball coming
+// down onto the exposed upper half can bypass it.
+function impactAt(target,x,y,ms,radius,falling){
+ if(target.life===0)return null;
+ const pos=targetPosition(target,ms),dx=Math.abs(x-pos.x),dy=y-pos.y;
+ const body=Math.hypot(dx,dy)<=target.radius+radius;
+ if(target.gift||target.mirror)return body?'object':null;
+ if(falling&&dy<0&&body)return 'above';
+ if(target.hp){
+  const edgeX=Math.max(0,dx-target.radius*1.14);
+  const edgeY=Math.max(0,Math.abs(dy-target.radius)-target.radius*.55);
+  return Math.hypot(edgeX,edgeY)<=radius?'shield':null;
+ }
+ return body?'player':null;
+}
+
 export function snowPath({width,height},pull,targets,startMs=0,power=snow){
  const start={x:width/2,y:height-108};
  const points=[];
- for(let frame=0;frame<=120;frame++){
+ // One trajectory at every strength. Keep the apex on screen so a missed
+ // shot can come back down through the moving targets.
+ const speed=pull.y/67;
+ const crestFactor=height/(4*Math.max(1,start.y-14));
+ const gravity=Math.max(Math.min(.42,(78/67)**2*crestFactor),speed*speed*crestFactor);
+ for(let frame=0;frame<=190;frame++){
   const t=frame/60;
   const x=start.x-pull.x*5*t;
-  const y=start.y+height*(0.42*t*t-pull.y*t/67);
+  const y=start.y+height*(gravity*t*t-speed*t);
+  const falling=frame>0&&y>points.at(-1).y;
   points.push({x,y});
-  const hit=targets.find(target=>{
-   const pos=targetPosition(target,startMs+frame*power.frameMs);
-   return Math.hypot(pos.x-x,pos.y-y)<=target.radius+power.radius;
-  });
-  if(hit)return {points,hit};
+  const radius=power.radius*ballScale(y,height);
+  for(const target of targets){
+   const impact=impactAt(target,x,y,startMs+frame*power.frameMs,radius,falling);
+   if(impact)return {points,hit:target,fromAbove:impact==='above'};
+  }
   if(y>height||x<0||x>width)break;
  }
  return {points,hit:null};
@@ -49,7 +88,7 @@ export function mirrorFor({width,height},wave){
 
 export function snowVolley(size,pull,targets,startMs,power,mirror){
  const first=snowPath(size,pull,mirror?[...targets,mirror]:targets,startMs,power);
- if(!first.hit?.mirror)return {frames:first.points.map(point=>[point]),hits:first.hit?[first.hit]:[],splitAt:-1};
+ if(!first.hit?.mirror)return {frames:first.points.map(point=>[point]),hits:first.hit?[first.hit]:[],fromAbove:first.fromAbove===true,splitAt:-1};
  const {width,height}=size;
  const contact=first.points.at(-1);
  const frames=first.points.map(point=>[point]),splitAt=frames.length;
@@ -67,10 +106,7 @@ export function snowVolley(size,pull,targets,startMs,power,mirror){
    const y=contact.y-(contact.y-height*.20)*t-height*.10*t*(1-t);
    if(x<0||x>width||y<0){branch.alive=false;continue;}
    frame.push({x,y});
-   const hit=targets.find(target=>{
-    const pos=targetPosition(target,startMs+frames.length*power.frameMs);
-    return Math.hypot(pos.x-x,pos.y-y)<=target.radius+power.radius;
-   });
+   const hit=targets.find(target=>impactAt(target,x,y,startMs+frames.length*power.frameMs,power.radius*ballScale(y,height),false));
    if(hit){hits.add(hit);branch.alive=false;}
   }
   frames.push(frame);
@@ -94,21 +130,31 @@ export function shieldHealth(player){
  return player.shieldHP??(player.shield?1:0);
 }
 
-export function soloVolley(hits,launch,streak,shields,challenge){
+export const maxLife=6;
+export const shotDamage=kind=>kind==='perfect'?3:kind==='ice'?2:1;
+
+export function soloVolley(hits,launch,streak,shields,challenge,health={},fromAbove=false){
  const reward=snowReward(launch,streak);
  const gift=hits.some(t=>t.gift);
- const players=hits.filter(t=>!t.gift);
- const scored=players.filter(t=>!shields[t.userId]);
- const broken=players.filter(t=>shields[t.userId]===1).length;
- const next={...shields};
- // An impact spends only one layer, including when the same volley hits
- // a gift. Solo gifts also chip the other existing shields.
- const damaged=new Set(players.map(t=>t.userId));
- if(gift)for(const id of Object.keys(shields))damaged.add(id);
- for(const id of damaged){
-  if(shields[id]>1)next[id]--;
-  else if(shields[id]===1)delete next[id];
-  else next[id]=shieldStrength;
+ const life={...health},next={...shields},damage=shotDamage(launch.kind);
+ const players=hits.filter(t=>!t.gift&&health[t.userId]!==0);
+ const scored=[];
+ let broken=0;
+ for(const player of players){
+  const id=player.userId;
+  if(!fromAbove&&shields[id]){
+   if(shields[id]<=damage){delete next[id];broken++;}
+   else next[id]-=damage;
+   continue;
+  }
+  scored.push(player);
+  life[id]=Math.max(0,(health[id]??maxLife)-damage);
+  if(!life[id])delete next[id];
+ }
+ // A gift chips other shields, never the same target twice.
+ if(gift)for(const id of Object.keys(shields)){
+  if(players.some(t=>t.userId===id))continue;
+  if(--next[id]===0)delete next[id];
  }
  const count=scored.length+Number(gift);
  const blocked=players.length-scored.length;
@@ -117,7 +163,7 @@ export function soloVolley(hits,launch,streak,shields,challenge){
  return {
   scored,blocked,broken,gift,bonus,completed,
   award:reward.points*scored.length+(gift?50:0)+bonus+(completed?40:0),
-  shields:next,
+  shields:next,life,
   multiplier:count?reward.multiplier:0,
   perHit:reward.points,
  };

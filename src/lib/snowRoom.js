@@ -76,10 +76,10 @@ export function newerSnapshot(old,next){
  return next;
 }
 
-export async function splitShot(code,hits,wave,client=supabase){
+export async function splitShot(code,hits,wave,client=supabase,power=null){
  const sent=Date.now();
  const {data,error}=await client.rpc('snow_split',{
-  p_code:code,p_wave:wave,p_targets:hits.filter(t=>!t.gift).map(t=>t.userId),p_gift:hits.some(t=>t.gift)
+  ...(power?{p_power:power}:{}),p_code:code,p_wave:wave,p_targets:hits.filter(t=>!t.gift).map(t=>t.userId),p_gift:hits.some(t=>t.gift)
  });
  if(error)throw new Error(error.code==='P0001'?error.message:'Split shot could not be scored.');
  return {...data,offset:Date.parse(data.now)-(sent+Date.now())/2};
