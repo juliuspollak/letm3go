@@ -462,10 +462,10 @@ struct WatchRecordingView: View {
                 // outside both the metrics scroll gesture and the page swipe.
                 VStack(spacing: 4) {
                     if recorder.recordingLock.state == .awaitingWaterLock {
-                        Text("Water Lock off · Touch locked").font(.caption2).foregroundStyle(WatchStyle.hold)
+                        Text(recorder.recordingLock.fallbackAvailable ? "Water Lock off · Touch locked" : "Starting Water Lock…").font(.caption2).foregroundStyle(WatchStyle.hold)
                             .lineLimit(1).minimumScaleFactor(0.7)
                     }
-                    softLock.padding(.horizontal, 4).layoutPriority(1)
+                    if recorder.recordingLock.canUnlockOnScreen { softLock.padding(.horizontal, 4).layoutPriority(1) }
                     metrics
                 }
             } else {

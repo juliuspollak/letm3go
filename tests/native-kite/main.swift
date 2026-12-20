@@ -240,14 +240,15 @@ ledger.noteDelivered("a")
 check(!ledger.canSend("a", now: 1e6) && ledger.record("a").delivered, "delivered stops sending")
 check(rstore.sessionIDs().count == 1, "transfer ledger never deletes recordings")
 
-func estimate(_ heights: [Double], motion: Bool = true, gap: Bool = false) -> [Double] {
+func estimate(_ heights: [Double], motion: Bool = true, gap: Bool = false, rate: Int = 100, spike: Bool = false) -> [Double] {
     var detector = KiteJumpDetector()
     var results = [Double]()
     for (i,height) in heights.enumerated() {
         let t = Double(i) + (gap && i >= 5 ? 5 : 0)
         if motion {
-            for n in 0..<100 {
-                detector.motion(time: t-0.99+Double(n)/100, upwardG: i == 3 && n > 70 ? 0.55 : 0)
+            for n in 1...rate {
+                let lift = spike ? (n == rate-1 ? 1.5 : 0) : (n > rate*7/10 ? 0.55 : 0)
+                detector.motion(time: t-1+Double(n)/Double(rate), upwardG: i == 3 ? lift : 0)
             }
         }
         if let jump = detector.altitude(time:t, metres:height) { results.append(jump) }
@@ -255,6 +256,10 @@ func estimate(_ heights: [Double], motion: Bool = true, gap: Bool = false) -> [D
     return results
 }
 let arc = [0.0,0.1,-0.1,2.2,4.5,2.8,0.4,0.1]
+for rate in [25,100] {
+    check(estimate(arc, rate: rate, spike: true).isEmpty, "isolated impact at \(rate) Hz")
+    check(estimate(arc, rate: rate) == [4.5], "sustained lift at \(rate) Hz")
+}
 check(estimate(arc) == [4.5], "one haptic-worthy estimate after return to baseline")
 check(estimate(arc.map { $0+15 }) == [4.5], "uses relative height")
 check(estimate(arc,motion:false).isEmpty, "no launch motion")

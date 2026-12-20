@@ -49,7 +49,7 @@ running. Swipe to the controls and tap **Lock** to lock again.
 - **Kitesurfing** uses Water Lock. Hold the Digital Crown to unlock once the Watch
   confirms Water Lock. Until then, the on-screen lock guards the recording controls.
   The app retries every five seconds while the workout is running and the app is active.
-  If Water Lock stays unavailable, use **Hold to Unlock** on screen.
+  If Water Lock is still unavailable after 15 seconds, **Hold to Unlock** appears on screen.
 - **All other activities** use **Hold to Unlock**. Hold the on-screen button for
   1.5 seconds. This works even when HealthKit has not started a workout.
 

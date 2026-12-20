@@ -201,16 +201,21 @@ struct WatchRecordingLock: Equatable {
     enum State { case unlocked, onScreen, awaitingWaterLock, waterLocked }
     private(set) var state: State = .unlocked
     private var retryAfter: TimeInterval = 0
+    private var waitingSince: TimeInterval?
+    private(set) var fallbackAvailable = false
+    var canUnlockOnScreen: Bool { state == .onScreen || (state == .awaitingWaterLock && fallbackAvailable) }
 
     mutating func arm(_ mode: WatchScreenLockMode) {
         state = mode == .waterLock ? .awaitingWaterLock : .onScreen
         retryAfter = 0
+        waitingSince = nil
+        fallbackAvailable = false
     }
 
     mutating func reset() { self = Self() }
 
     mutating func unlockOnScreen() {
-        if state == .onScreen || state == .awaitingWaterLock { reset() }
+        if canUnlockOnScreen { reset() }
     }
 
     mutating func observeWaterLock(_ enabled: Bool) {
@@ -221,7 +226,11 @@ struct WatchRecordingLock: Equatable {
     // The device can decline a request without an error. Keep touch guarded
     // and retry while frontmost, without scheduling callbacks across rides.
     mutating func shouldRequestWaterLock(active: Bool, running: Bool, uptime: TimeInterval) -> Bool {
-        guard state == .awaitingWaterLock, active, running, uptime >= retryAfter else { return false }
+        guard state == .awaitingWaterLock, active else { return false }
+        // Keep an escape route when HealthKit or watchOS cannot engage Water Lock.
+        if waitingSince == nil { waitingSince = uptime }
+        if uptime - (waitingSince ?? uptime) >= 15 { fallbackAvailable = true }
+        guard running, uptime >= retryAfter else { return false }
         retryAfter = uptime + 5
         return true
     }

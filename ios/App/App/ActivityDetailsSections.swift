@@ -748,7 +748,7 @@ struct ActivityDiagnosticsSection: View {
                 let signals = await KiteDiagnosticInbox.shared.feedbackSignals(owner: owner, ride: ride, limit: 10 * 1024 * 1024 - report.utf8.count - 512)
                 guard recorder.uiUnlocked, !recorder.accountDeleting, recorder.ownerID?.lowercased() == activity.ownerID.lowercased(),
                       model.presentation.activityID == activity.activityID, isKite else { throw ActivityDetailsError.cancelled }
-                sensorStatus = signals.isEmpty ? "No matching Watch sensor readings available on this iPhone." : "Watch sensor readings included."
+                sensorStatus = signals.isEmpty ? "No Watch readings included. The matching archive may be missing, unreadable or too large." : "Watch sensor readings included."
                 text += "\n\n" + sensorStatus
                 if !signals.isEmpty {
                     text += "\nB: elapsed ms,relative altitude m,pressure kPa\nA: elapsed ms,upward acceleration in thousandths of g\n" + signals

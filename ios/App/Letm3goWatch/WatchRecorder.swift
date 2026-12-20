@@ -530,7 +530,7 @@ final class WatchRecorder: NSObject, ObservableObject {
     }
 
     func softUnlock() {
-        guard softLocked else { return }
+        guard recordingLock.canUnlockOnScreen else { return }
         recordingLock.unlockOnScreen()
         WKInterfaceDevice.current().play(.success)
     }

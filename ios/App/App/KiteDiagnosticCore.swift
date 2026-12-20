@@ -771,6 +771,7 @@ struct KiteJumpDetector {
     private var flight: Flight?
     private var lastAltitude: (time: Double, height: Double)?
     private var lastMotion: Double?
+    private var liftTime = 0.0
     private var impulse = 0.0
     private var launch: Double?
 
@@ -779,10 +780,11 @@ struct KiteJumpDetector {
         let dt = time - (lastMotion ?? time)
         guard dt >= 0 else { return }
         lastMotion = time
-        if dt > 0.15 { impulse = 0; launch = nil; flight = nil; surface.removeAll() }
+        if dt > 0.15 { impulse = 0; liftTime = 0; launch = nil; flight = nil; surface.removeAll() }
         // Ignore isolated impacts and integrate only a short burst of lift.
         impulse = max(0, impulse + (min(upwardG, 2) - 0.14) * min(dt, 0.05))
-        if impulse >= 0.045 { launch = time; impulse = 0 }
+        liftTime = upwardG > 0.14 ? liftTime + min(dt, 0.05) : 0
+        if liftTime >= 0.06 && impulse >= 0.045 { launch = time; impulse = 0; liftTime = 0 }
     }
 
     mutating func altitude(time: Double, metres: Double) -> Double? {
@@ -801,7 +803,7 @@ struct KiteJumpDetector {
             if duration > 16 || rise < -1.2 {
                 flight = nil; surface.removeAll(); launch = nil
             } else if rise <= 0.9 {
-                flight = nil; surface = [metres]; launch = nil; impulse = 0
+                flight = nil; surface = [metres]; launch = nil; impulse = 0; liftTime = 0
                 guard active.elevated >= 2, duration >= 1.4, active.peak >= 2,
                       let lastMotion, abs(time-lastMotion) <= 1 else { return nil }
                 return active.peak
