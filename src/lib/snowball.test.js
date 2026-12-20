@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {ballScale,chargedPull,snowPath,snowPower,snowReward,mirrorFor,snowVolley,soloVolley} from './snowball.js';
+import {playerRoute,targetPosition,circuitMs,ballScale,chargedPull,snowPath,snowPower,snowReward,mirrorFor,snowVolley,soloVolley} from './snowball.js';
 import {sendSnowball} from './notifications.js';
 it.each([[320,430],[390,650],[430,780]])('can reach each target on a %i wide field',(width,height)=>{
  const targets=[1/6,1/2,5/6].map((part,i)=>({x:width*part,y:height*(i%2?.31:.19),radius:29}));
@@ -103,7 +103,7 @@ it.each([[0,1],[2000,2],[2500,3]])('applies charge at %i ms to the front or rear
 
 it.each([[320,420],[375,535],[390,620],[430,790]])('direct shots, gifts and falling shots are reachable at %i × %i',(width,height)=>{
  const size={width,height},pull={x:0,y:78},power=snowPower(0);
- const players=[0,1,2].map(i=>({x:width*(i+.5)/3,y:Math.max(75,Math.min(210,height*(i%2?.20:.24))),radius:width<380?23:29,hp:3}));
+ const players=[0,1,2].map(i=>({...playerRoute(size,i,3,true),hp:3}));
  const gift={gift:true,x:width*.31,y:Math.max(26,height*.06),radius:22};
  const front=snowVolley(size,pull,players,0,power,null);
  expect(front.hits).toEqual([players[1]]);
@@ -145,4 +145,40 @@ it('wobbles the actual trajectory more over time and preserves pull strength',()
  const shot=snowVolley(size,aimed,[],0,snowPower(3900),null);
  expect(shot.frames.flat()).toEqual(guide);
  expect(guide.at(-1).x).not.toBe(size.width/2);
+});
+
+it.each([[320,465],[375,564],[390,620],[430,829]])('shares both sides and the centre evenly without stacking players at %i × %i',(width,height)=>{
+ for(const count of [1,2,3]){
+  const routes=Array.from({length:count},(_,i)=>playerRoute({width,height},i,count));
+  const samples=routes.map(route=>Array.from({length:240},(_,i)=>targetPosition(route,i*circuitMs/240)));
+  const exposure=samples.map(points=>points.filter(p=>Math.abs(p.x-width/2)<36).length);
+  expect(new Set(exposure).size).toBe(1);
+  for(const [i,points] of samples.entries()){
+   expect(Math.min(...points.map(p=>p.x))).toBeLessThan(width*.25);
+   expect(Math.max(...points.map(p=>p.x))).toBeGreaterThan(width*.75);
+   expect(points.every(p=>p.x>=42&&p.x<=width-42&&p.y>=75&&p.y+65<height-108)).toBe(true);
+   for(const other of samples.slice(i+1)){
+    expect(Math.min(...points.map((p,k)=>Math.hypot(p.x-other[k].x,p.y-other[k].y)))).toBeGreaterThan(90);
+   }
+  }
+ }
+});
+
+it('keeps reduced motion targets still until the turn changes, and freezes the exact moving position',()=>{
+ const size={width:390,height:620};
+ const slots=[0,1,2].map(turn=>playerRoute(size,1,3,true,turn));
+ expect(new Set(slots.map(t=>t.x)).size).toBe(3);
+ expect(targetPosition(slots[0],5000)).toBe(slots[0]);
+ const route=playerRoute(size,1,3);
+ const frozen={...route,...targetPosition(route,2100),drift:0};
+ expect(targetPosition(frozen,6100)).toMatchObject(targetPosition(route,2100));
+});
+
+it('rotates slots between shots when the field is too short for crossing paths',()=>{
+ const size={width:667,height:270};
+ for(const turn of [0,1,2]){
+  const players=[0,1,2].map(i=>playerRoute(size,i,3,false,turn));
+  expect(new Set(players.map(t=>t.x)).size).toBe(3);
+  expect(players.every(t=>targetPosition(t,3000)===t)).toBe(true);
+ }
 });

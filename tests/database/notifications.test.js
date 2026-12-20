@@ -390,3 +390,33 @@ it('resolves charged frontal hits, rear hits, and elimination in a shared room',
  await expect(play(bob,'hit',code,ann)).rejects.toThrow(/out/);
  await expect(fire('gift')).rejects.toThrow(/over/);
 });
+
+it('locks uneven teams, authenticates pilot streams and prevents friendly fire and post-win shots',async()=>{
+ const play=async(user,action,code='',target=null)=>(await as('authenticated',user,
+  `select public.snow_room('${action}','${code}',${target?"'"+target+"'":'null'}) as game`)).rows[0].game;
+ const {code,id,battle}=await play(ann,'battle');
+ expect(battle).toBe(true);
+ for(const user of [bob,admin,moderator])await play(user,'join',code);
+ await play(bob,'blue',code);await play(admin,'blue',code);
+ await expect(play(moderator,'blue',code)).rejects.toThrow(/full/);
+ await expect(play(ann,'start',code)).rejects.toThrow(/choose/);
+ await play(moderator,'red',code);
+ const match=await play(ann,'start',code);
+ expect(match.players.map(p=>p.side)).toEqual(['blue','blue','blue','red']);
+ await expect(play(bob,'red',code)).rejects.toThrow(/locked/);
+ const stream=async(user,send)=>(await as('authenticated',user,`select public.snow_stream_allowed('pilot:${id}:${bob}',${send}) as ok`)).rows[0].ok;
+ expect(await stream(bob,true)).toBe(true);
+ expect(await stream(ann,true)).toBe(false);
+ expect(await stream(ann,false)).toBe(true);
+ expect(await stream(stranger,false)).toBe(false);
+ await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '4 seconds' where id='${id}'`);
+ await expect(play(ann,'hit',code,bob)).rejects.toThrow(/opponent/);
+ await expect(play(ann,'lob',code,moderator)).rejects.toThrow(/opponent/);
+ await expect(as('authenticated',bob,`select public.snow_split('${code}',0,array['${ann}']::uuid[],false)`)).rejects.toThrow(/unavailable/);
+ await expect(as('authenticated',bob,`select public.snow_room_core('hit','${code}','${ann}')`)).rejects.toThrow(/permission/);
+ expect((await play(ann,'hit_perfect',code,moderator)).blocked).toBe(true);
+ await play(ann,'leave',code);
+ expect((await play(bob,'state',code)).players[0].life).toBe(0);
+ await play(moderator,'leave',code);
+ await expect(play(bob,'hit',code,moderator)).rejects.toThrow(/opponent/);
+});

@@ -2,6 +2,9 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Gift,Shield,Users,X} from 'lucide-react';
 import {followRoom,matchTime,snowRoom,previousRoom,rememberRoom,availableMirror,newerSnapshot,splitShot} from '../lib/snowRoom.js';
 
+import SnowBattle from './SnowBattle.jsx';
+import {readyTeams,sides,teamResult} from '../lib/snowBattle.js';
+
 function Lobby({children,close}){
  const ref=useRef(null);
  useLayoutEffect(()=>{
@@ -55,7 +58,7 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
  },[id,invite,finished,confirmed,owner]);
  useEffect(()=>{
   if(!room?.starts||finished)return;
-  const timer=setInterval(()=>setNow(Date.now()),200);
+  const timer=setInterval(()=>setNow(()=>Date.now()),200);
   return()=>clearInterval(timer);
  },[room?.starts,finished]);
  async function act(action,joinCode=code){
@@ -64,11 +67,11 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
   try{
    const next=await snowRoom(action,invite||joinCode);
    if(!active.current){
-    if(action==='create')void snowRoom('leave',next.code).catch(()=>{});
+    if(action==='create'||action==='battle'||action==='join')void snowRoom('leave',next.code).catch(()=>{});
     return;
    }
    rememberRoom(owner,next.code);
-   setResume(null);setNow(Date.now());setRoom(old=>action==='start'?newerSnapshot(old,next):next);
+   setResume(null);setNow(()=>Date.now());setRoom(old=>old?.id===next.id?newerSnapshot(old,next):next);
   }catch(e){
    if(action==='state'&&e.message.includes('Room closed')){
     rememberRoom(owner,null);setResume(null);
@@ -96,30 +99,42 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
  const rivals=room?.players.filter(p=>p.userId!==room.me);
  const combat=Number.isInteger(me?.life);
  const survivors=room?.players.filter(p=>p.life>0);
- const knockout=combat&&!!room.starts&&survivors.length===1;
- if(phase==='live'&&rivals.length&&me.life!==0&&!knockout)return <Arena key={room.id} people={rivals} photos={photos} onClose={()=>leave(onClose)}
+ const teams=room?.battle;
+ const ready=teams?readyTeams(room.players):!!rivals?.length;
+ const result=teams&&room.starts&&teamResult(room.players,confirmed);
+ const knockout=teams?!!result:combat&&!!room.starts&&survivors.length===1;
+ if(teams&&phase==='live'&&!knockout&&me.life>0)return <SnowBattle room={room} me={me} seconds={seconds} photos={photos} contact={contact} onClose={()=>leave(onClose)} error={error}/>;
+ if(!teams&&phase==='live'&&rivals.length&&me.life!==0&&!knockout)return <Arena key={room.id} people={rivals} photos={photos} onClose={()=>leave(onClose)}
   online={{seconds,me,contact,error,wave:availableMirror(seconds,me),giftReady:!me.giftAt||now+room.offset-Date.parse(me.giftAt)>=8000}}/>;
  const ranked=room&&[...room.players].sort((a,b)=>Number(a.life===0)-Number(b.life===0)||b.points-a.points);
  const winners=ranked?.filter(p=>(p.life===0)===(ranked[0].life===0)&&p.points===ranked[0].points);
  return <Lobby close={()=>leave(onClose)}>
   {!room?<><div className="snow-emblem"><Gift/></div><h2>Snowball showdown</h2>
    <p>2–4 players · 60 seconds</p>
-   <p>Hit a rival for 10 points. Shoot the winged gift for 50 points and a shield. Another gift repairs it.</p>
+   <p>Choose sides, dodge with tilt or touch and fire from your bubble. Play 1v1, 2v2, 2v1 or 3v1.</p>
+   <button className="snow-action" disabled={busy} onClick={()=>act('battle')}>Create team battle</button>
    {resume&&<button className="snow-back" disabled={busy} onClick={()=>act('state',resume)}>Rejoin {resume}</button>}
-   <button className="snow-action" disabled={busy} onClick={()=>act('create')}>Create room</button>
+   <button className="snow-back" disabled={busy} onClick={()=>act('create')}>Create classic room</button>
    <form onSubmit={e=>{e.preventDefault();if(code.length===6)void act('join');}}>
     <input aria-label="Room code" autoComplete="off" autoCapitalize="characters" spellCheck="false" placeholder="Room code" value={code} onChange={e=>setCode(e.target.value.toUpperCase().replace(/[^A-F0-9]/g,'').slice(0,6))}/>
     <button className="snow-action" disabled={busy||code.length!==6}>Join</button>
    </form></>:<>
-   {phase==='lobby'&&<><p>Room code</p><strong className="snow-code">{invite}</strong><p>Share this code with the host’s friends or household. Everyone in the room sees player names and scores.</p>{combat&&<p>Break the ice or drop a shot onto a rival from above. Snow hits for 1, ice for 2, gold for 3. Last player standing wins. At time, the highest score among survivors wins.</p>}</>}
+   {phase==='lobby'&&<><p>Room code</p><strong className="snow-code">{invite}</strong><p>Share this code with the host’s friends or household. Everyone in the room sees player names and scores.</p>{teams&&<>
+    <h2>Choose your side</h2>
+    <div className="battle-sides">{sides.map(side=>{
+     const n=room.players.filter(p=>p.side===side).length;
+     return <button key={side} className={side} disabled={busy||n===3} aria-pressed={side===me.side} onClick={()=>act(side)}>{side} · {n}/3</button>;
+    })}</div>
+    <p>Last team standing wins. At time, total points decide. Pull down on your bubble to shoot.</p>
+   </>}{!teams&&combat&&<p>Break the ice or drop a shot onto a rival from above. Snow hits for 1, ice for 2, gold for 3. Last player standing wins. At time, the highest score among survivors wins.</p>}</>}
    {phase==='countdown'&&<><p>Get ready</p><strong className="snow-code">{seconds}</strong></>}
-   {phase==='live'&&<h2>{knockout?survivors[0].name+' wins!':me.life===0?'You’re out · Watching':'No opponents left'}</h2>}
+   {phase==='live'&&<h2>{teams?result||'You’re out · Watching':knockout?survivors[0].name+' wins!':me.life===0?'You’re out · Watching':'No opponents left'}</h2>}
    {finished&&!confirmed&&<p>Updating final scores…</p>}
-   {confirmed&&<><h2>{winners.length>1?'It’s a tie!':winners[0].userId===room.me?'You won!':winners[0].name+' wins!'}</h2><p>Final scores</p></>}
-   <ol>{ranked.map(p=><li key={p.userId}><span>{p.name}{p.userId===room.me?' (you)':''}</span>{p.shield&&<Shield size={16}/>}<b>{finished||phase==='live'?(p.life===0?'OUT · ':combat?'♥ '+p.life+' · ':'')+p.points+' pts':p.userId===room.host?'Host':'Joined'}</b></li>)}</ol>
-   {phase==='lobby'&&(host?<button className="snow-action" disabled={busy||!rivals.length} onClick={()=>act('start')}>{rivals.length?'Start match':'Waiting for friends…'}</button>:<p>Waiting for the host to start…</p>)}
+   {confirmed&&<><h2>{teams?result:winners.length>1?'It’s a tie!':winners[0].userId===room.me?'You won!':winners[0].name+' wins!'}</h2><p>Final scores</p></>}
+   <ol>{ranked.map(p=><li key={p.userId}><span>{teams&&<b className={p.side}>{p.side||'Picking'} · </b>}{p.name}{p.userId===room.me?' (you)':''}</span>{p.shield&&<Shield size={16}/>}<b>{finished||phase==='live'?(p.life===0?'OUT · ':combat?'♥ '+p.life+' · ':'')+p.points+' pts':p.userId===room.host?'Host':'Joined'}</b></li>)}</ol>
+   {phase==='lobby'&&(host?<button className="snow-action" disabled={busy||!ready} onClick={()=>act('start')}>{ready?'Start match':'Waiting for friends…'}</button>:<p>Waiting for the host to start…</p>)}
   </>}
   {error&&<p role="alert">{error}</p>}
-  <button className="snow-back" onClick={()=>leave(onBack)}>{finished||!room||knockout||me?.life===0?'Back to solo':host?'End room':'Leave room'}</button>
+  <button className="snow-back" onClick={()=>leave(onBack)}>{finished||!room||knockout||me?.life===0?'Back to solo':teams&&room.starts?'Forfeit':host?'End room':'Leave room'}</button>
  </Lobby>;
 }

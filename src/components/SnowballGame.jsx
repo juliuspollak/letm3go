@@ -2,7 +2,7 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight,Gift,ShieldCheck,Snowflake,X} from 'lucide-react';
 import IceShield from './IceShield.jsx';
 import PersonAvatar from './PersonAvatar.jsx';
-import {maxChargeMs,chargedPull,snowPath,snowPower,targetPosition,mirrorFor,snowVolley,soloVolley,challenges,shieldHealth,maxLife,shieldStrength,ballScale} from '../lib/snowball.js';
+import {maxChargeMs,chargedPull,snowPath,snowPower,playerRoute,targetPosition,mirrorFor,snowVolley,soloVolley,challenges,shieldHealth,maxLife,shieldStrength,ballScale} from '../lib/snowball.js';
 import {sendSnowball} from '../lib/notifications.js';
 import SnowOnline from './SnowOnline.jsx';
 import './snowball.css';
@@ -52,13 +52,11 @@ function SnowArena({people,photos,onClose,onOnline,online}){
  const cleared=!online&&players.every(p=>life[p.userId]===0);
  const wave=online?(online.wave!==usedWave?online.wave:null):(throws%3===2?Math.floor(throws/3):null);
  const mirror=mirrorFor(size,wave);
- const lane=width/group.length;
+ const [turn,setTurn]=useState(0);
  const moving=group.map((person,i)=>{
   const hp=online?shieldHealth(person):shields[person.userId]??0;
-  return {...person,hp,life:online?person.life:life[person.userId]??maxLife,radius:width<380||height<340?23:29,
-  x:lane*(i+.5),y:Math.max(75,Math.min(210,height*(i%2?.20:.24))),
-  drift:still?0:Math.max(0,Math.min(75,lane/2-36)),bob:Math.min(18,height*.035),
-  phase:i*2,rate:1.05+i*.16};
+  return {...person,hp,life:online?person.life:life[person.userId]??maxLife,
+   ...playerRoute(size,i,group.length,still,turn)};
  });
  // Resolve overlapping contacts against the foreground players first.
  if(online?online.giftReady:giftReady){
@@ -167,6 +165,7 @@ function SnowArena({people,photos,onClose,onOnline,online}){
    }
    setFlight(null);setPower(null);
    function thaw(){
+    if(still||height<400)setTurn(value=>value+1);
     if(frozenAt!==null)setPausedMs(previous=>previous+now-frozenAt);
     setFrozenAt(null);
    }
@@ -242,7 +241,7 @@ function SnowArena({people,photos,onClose,onOnline,online}){
     <IceShield hp={target.life===0?0:target.hp} capacity={capacity}/>
     {hit?.ids.includes(target.userId)&&<><b className="snow-splat" data-kind={hit.kind} aria-hidden="true">❄</b><b className="snow-reward">+{hit.points}</b></>}
    </div>)}
-   {cleared&&<button className="snow-reset" onClick={()=>{setLife({});setShields(freshShields(players));setScore(0);setChallenge(0);setThrows(0);setStreak(0);setHit(null);setMessage('');setFrozenAt(null);setGiftReady(true);setPage(0);shot.current++;}}>All out · Play again</button>}
+   {cleared&&<button className="snow-reset" onClick={()=>{setLife({});setShields(freshShields(players));setScore(0);setChallenge(0);setThrows(0);setTurn(0);setStreak(0);setHit(null);setMessage('');setFrozenAt(null);setGiftReady(true);setPage(0);shot.current++;}}>All out · Play again</button>}
    {shownMirror&&<div className={'split-mirror'+(flight?.split?' shattered':'')} style={{left:shownMirror.x,top:shownMirror.y}} aria-label="Mirror. Hit to split into three snowballs.">
     <svg viewBox="0 0 90 66" aria-hidden="true">
      <defs><linearGradient id="prism-ice" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#fff"/><stop offset=".32" stopColor="#6eeaff"/><stop offset=".58" stopColor="#9f8bff"/><stop offset="1" stopColor="#fbbfff"/></linearGradient></defs>

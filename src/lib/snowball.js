@@ -28,8 +28,29 @@ export function snowReward(power,streak){
  return {multiplier,points:power.points*multiplier,freeze:power.kind==='perfect'};
 }
 
+// Five circuits per one-minute match. Equal spacing on the same loop gives
+// every rival the same exposure to the centre and separates crossing paths.
+export const circuitMs=12000;
+export function playerRoute({width,height},index,count,still=false,turn=0){
+ const radius=width<380||height<340?23:29;
+ if(still||height<400){
+  const slots=Math.max(3,count);
+  const slot=(index*(count===2?2:1)+(count===1?1:0)+turn)%slots;
+  return {radius,x:width*(slot+.5)/slots,y:Math.max(75,Math.min(210,height*(slot===1?.20:.24)))};
+ }
+ const top=Math.min(Math.max(92,height*.06+72),height*.24);
+ const bottom=Math.min(height*.46,top+174,height-174);
+ const rise=Math.max(0,(bottom-top)/2);
+ return {radius,x:width/2,y:top+rise,orbit:true,drift:Math.max(0,width/2-Math.max(46,width*.125+5)),
+  bob:rise,phase:2*Math.PI*index/count};
+}
+
 export function targetPosition(target,ms){
  if(!target.drift)return target;
+ if(target.orbit){
+  const angle=ms*2*Math.PI/circuitMs+target.phase;
+  return {x:target.x+target.drift*Math.sin(angle),y:target.y-target.bob*Math.cos(angle)};
+ }
  const t=ms/1000*target.rate+target.phase;
  return {x:target.x+target.drift*Math.sin(t),y:target.y+target.bob*Math.sin(t*1.4)};
 }

@@ -118,3 +118,28 @@
 .snow-game .snow-reset{position:absolute;z-index:6;top:45%;left:50%;transform:translate(-50%,-50%);width:max-content;border-radius:24px;background:#152454;padding:0 22px;font-weight:700}
 
 @media(max-width:379px){.snow-target .person-avatar{width:46px;height:46px}}
+
+.battle-sides{display:flex;gap:10px}
+.battle-sides button{flex:1;border-radius:14px;text-transform:capitalize;font-weight:800}
+.battle-sides .blue,.pilot.blue{background:#125fbc}
+.battle-sides .red,.pilot.red{background:#c43d61}
+.battle-sides button[aria-pressed=true],.battle button[aria-pressed=true]{outline:3px solid white}
+.snow-lobby li .red{color:#ff98ac}
+.snow-lobby li .blue{color:#8ceaff}
+.snow-game.battle{background:linear-gradient(#111938,#45316d 47%,#214675 54%,#122446)}
+.battle header button[aria-pressed]{width:70px;display:flex;justify-content:center;gap:4px;border-radius:18px}
+.battle-field{position:relative;flex:1;touch-action:none;-webkit-touch-callout:none;overflow:hidden;background:radial-gradient(#ffffff55 1px,transparent 1.6px) 0 0/47px 61px,url('./snow-valley.svg') bottom/100% 29% no-repeat}
+.battle-field *{pointer-events:none}
+.battle-line{position:absolute;width:100%;top:50%;border-top:2px dashed #ffffff60;text-align:center}
+.battle-line span,.pilot>span:last-of-type{display:inline-block;background:#101937ee;padding:5px 10px;border-radius:20px;font-size:12px;font-weight:750;transform:translateY(-50%)}
+.pilot,.battle-shot{position:absolute;transform:translate(-50%,-50%);border-radius:50%;width:48px;height:48px;display:grid;place-items:center;box-shadow:0 0 16px #aaeaff55}
+.pilot.local{outline:2px solid white;outline-offset:2px;z-index:1}
+.pilot .person-avatar{width:40px;height:40px}
+.pilot>span:last-of-type{position:absolute;top:calc(100% + 15px);white-space:nowrap;max-width:24vw;overflow:hidden;text-overflow:ellipsis;padding:3px 6px}
+.pilot.enemy>span:last-of-type{top:-15px}
+.pilot svg{position:absolute;width:100px;height:100px;overflow:visible}
+.pilot.enemy svg{transform:scaleY(-1)}
+.battle-shot{width:18px;height:18px;box-shadow:0 0 12px white;z-index:2}
+.battle>p{text-align:center;font-size:12px;margin:8px}
+@media(max-height:530px){.pilot{scale:.72;transform-origin:0 0}.battle>p{display:none}}
+.battle-guide{position:absolute;inset:0;width:100%;height:100%}
