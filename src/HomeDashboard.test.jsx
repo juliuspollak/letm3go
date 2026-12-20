@@ -59,7 +59,8 @@ it('updates a friend with a fresh shared position and preserves another friend�
  fireEvent.touchStart(heading,{touches:[{clientX:30,clientY:120}]});
  fireEvent.touchEnd(heading,{touches:[],changedTouches:[{clientX:33,clientY:210}]});
  expect(requestLocations).toHaveBeenCalledWith(['ann','kim']);
- expect(tile('Ann')).toHaveTextContent('Refreshing…');
+ expect(tile('Ann')).toHaveTextContent('New location');
+ expect(tile('Kim')).toHaveTextContent('Refreshing…');
  await waitFor(()=>expect(screen.queryByText('Refreshing locations…')).toBeNull());
  rerender(<App/>);
  expect(tile('Ann').querySelector('.person-freshness')).toBeNull();
@@ -309,4 +310,19 @@ it('keeps targets stable during a round and exits when the Watch starts recordin
   HTMLDialogElement.prototype.close=close;
   vi.unstubAllGlobals();
  }
+});
+
+it('reads cached positions and releases the spinner if a wake-up request stalls',async()=>{
+ vi.useFakeTimers();
+ try{
+  requestLocations.mockImplementationOnce(()=>new Promise(()=>{}));
+  setup([]);
+  const heading=screen.getByRole('heading',{name:'Your day'});
+  fireEvent.touchStart(heading,{touches:[{clientX:30,clientY:120}]});
+  fireEvent.touchEnd(heading,{touches:[],changedTouches:[{clientX:33,clientY:210}]});
+  expect(friends.refresh).toHaveBeenCalledOnce();
+  await act(()=>vi.advanceTimersByTimeAsync(5001));
+  expect(screen.queryByText('Refreshing locations…')).toBeNull();
+  expect(screen.getByText('Could not send location requests.')).toBeInTheDocument();
+ }finally{vi.useRealTimers();}
 });

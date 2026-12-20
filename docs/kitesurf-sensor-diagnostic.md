@@ -5,8 +5,8 @@ Starting a **Kitesurfing** activity on Apple Watch automatically records a raw s
 ## Export a ride
 
 1. On the Watch, choose **Kitesurfing → Start** and finish the workout normally.
-2. Open Letm3go on the paired iPhone with the same account that was active on the Watch when the ride began. When the diagnostic transfer arrives, the share sheet offers the ZIP for **Save to Files** or AirDrop.
-3. On the Watch, **Settings → Kite Diagnostic** shows sample counts, capture events and the status of saved packages. Use **Send** to retry a transfer and **Delete** to reclaim Watch storage after saving a copy.
+2. Open Letm3go on the paired iPhone with the same account that was active on the Watch when the ride began. Automatic transfers are saved silently.
+3. On the Watch, **Settings → Kite Diagnostic** shows sample counts, capture events and the status of saved packages. Tap **Send** to open the iPhone share sheet for **Save to Files** or AirDrop. Use **Delete** to reclaim Watch storage after saving a copy.
 
 On the iPhone, **Recording diagnostics → Send diagnostic report** includes matching Watch readings automatically. The app checks the current account and the ride ID in each local ZIP. The text report includes relative altitude, pressure and gravity-projected vertical acceleration with elapsed timestamps. The full ZIP, GPS data and other raw motion channels stay on device. The general Feedback page does not select a ride.
 

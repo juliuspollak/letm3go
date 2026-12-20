@@ -255,7 +255,7 @@ struct ActivityEquipmentSheet: View {
         problem = ""
         Task {
             if await model.perform(.assignEquipment(ids)) { if close { dismiss() } }
-            else { problem = "Equipment could not be saved. Please retry." }
+            else { problem = model.errorMessage.isEmpty ? "Equipment could not be saved. Please retry." : model.errorMessage }
         }
     }
 }

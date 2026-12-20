@@ -56,7 +56,7 @@ extension LocationRecorder {
     // Explicit assignment from the equipment sheet. Archived items are accepted
     // only while they remain assigned, so a trip never loses its history.
     func assignEquipment(id: String, ids: [String]) throws {
-        guard let index = trips.firstIndex(where: { $0.id == id }), let storage = storage else { throw failure("Activity not found.") }
+        guard let index = trips.firstIndex(where: { ActivityIdentity.matches($0.id, id) }), let storage = storage else { throw failure("Activity not found.") }
         var trip = trips[index]
         guard trip.recordingMode != "tesla" else { throw failure("Tesla journeys keep the vehicle recorded by the car itself.") }
         guard ids.count <= 8 else { throw failure("Choose up to eight items of equipment.") }
@@ -732,7 +732,7 @@ extension ManualRecorderPlugin: PHPickerViewControllerDelegate {
             let r=LocationRecorder.shared
             let before=RecorderHistoryFingerprint.token(r.trips,owner:r.ownerID!)
             try r.assignEquipment(id:id,ids:ids)
-            guard let trip=r.trips.first(where:{$0.id==id}) else {throw r.failure("Activity not found.")}
+            guard let trip=r.trips.first(where:{ActivityIdentity.matches($0.id,id)}) else {throw r.failure("Activity not found.")}
             let refs=(trip.equipment ?? []).map {["id":$0.id,"name":$0.name]}
             call.resolve(["ownerID":r.ownerID!,"baseHistoryToken":before,
                 "historyToken":RecorderHistoryFingerprint.token(r.trips,owner:r.ownerID!),

@@ -393,6 +393,11 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
     // MARK: - WCSessionDelegate
 
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
+        #if DEBUG
+        if session.activationState == .activated {
+            print("Watch connectivity: paired=\(session.isPaired) installed=\(session.isWatchAppInstalled)")
+        }
+        #endif
         let context = session.receivedApplicationContext["recording"]
         DispatchQueue.main.async {
             self.loadInbox()
@@ -412,6 +417,11 @@ final class WatchSessionManager: NSObject, WCSessionDelegate {
 
     // A reinstalled Watch app starts with nothing until it hears from this iPhone.
     func sessionWatchStateDidChange(_ session: WCSession) {
+        #if DEBUG
+        if session.activationState == .activated {
+            print("Watch connectivity: paired=\(session.isPaired) installed=\(session.isWatchAppInstalled)")
+        }
+        #endif
         DispatchQueue.main.async { self.sendOwnerContext() }
     }
     #endif

@@ -11,6 +11,12 @@ build_args=(-project ios/App/App.xcodeproj -scheme App -configuration Debug
   -sdk iphoneos -destination 'generic/platform=iOS'
   -derivedDataPath .build/device -clonedSourcePackagesDirPath .build/SourcePackages
   "LETM3GO_COMMIT=$(sh scripts/source-commit.sh)")
+# A paired Watch can need its own development profile. Keep device IDs and
+# signing overrides local to this Mac and scoped to the selected phone.
+if [[ "$device_identifier" =~ ^[A-Fa-f0-9-]+$ ]]; then
+  signing_config=".build/device-signing/$device_identifier.xcconfig"
+  if [[ -f "$signing_config" ]]; then build_args+=(-xcconfig "$signing_config"); fi
+fi
 if [ "${ALLOW_PROVISIONING_UPDATES:-0}" = '1' ]; then build_args+=(-allowProvisioningUpdates); fi
 xcodebuild "${build_args[@]}" build
 xcrun devicectl device install app --device "$device_identifier" .build/device/Build/Products/Debug-iphoneos/App.app

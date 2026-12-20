@@ -9,7 +9,7 @@ final class KiteDiagnosticInbox {
     static let shared = KiteDiagnosticInbox()
     static let maxPackageBytes = KiteDiagnostic.maxSessionBytes
     private var presenting = false
-    private var offered = Set<URL>()
+    private var exports = KiteExportRequests()
     private var activePackage: URL?
     private let storageQueue = DispatchQueue(label: "letm3go.kite-inbox")
     private let deletedOwnersKey = "letm3go.kite-inbox.deleted-owners"
@@ -74,7 +74,8 @@ final class KiteDiagnosticInbox {
         // Acknowledge only after the copy is durable.
         WCSession.default.transferUserInfo(["kiteDiagnosticAck": id])
         DispatchQueue.main.async {
-            if requestedExport, self.activePackage != target { self.offered.remove(target) }
+            guard self.activePackage != target else { return }
+            self.exports.receive(target, requested: requestedExport)
             self.presentWhenActive()
         }
     }
@@ -99,16 +100,13 @@ final class KiteDiagnosticInbox {
         guard !presenting, UIApplication.shared.applicationState == .active,
               recorder.uiUnlocked, recorder.storeOpened, !recorder.accountDeleting,
               let ownerID = recorder.ownerID, let owner = UUID(uuidString: ownerID) else { return }
-        let files = ((try? FileManager.default.contentsOfDirectory(at: directory(for: owner), includingPropertiesForKeys: nil)) ?? [])
-            .filter { $0.pathExtension == "zip" && !offered.contains($0) }
-            .sorted { $0.lastPathComponent < $1.lastPathComponent }
-        guard let package = files.first,
-              var top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first else { return }
+        guard var top = UIApplication.shared.connectedScenes.compactMap({ ($0 as? UIWindowScene)?.keyWindow?.rootViewController }).first else { return }
         while let next = top.presentedViewController { top = next }
         guard !top.isBeingDismissed, !top.isBeingPresented, top.viewIfLoaded?.window != nil else { return }
+        guard let package = exports.take(in: directory(for: owner)),
+              FileManager.default.fileExists(atPath: package.path) else { return }
         presenting = true
         activePackage = package
-        offered.insert(package)
         let sheet = UIActivityViewController(activityItems: [package], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = top.view
         sheet.completionWithItemsHandler = { [weak self, weak top] _, completed, _, _ in

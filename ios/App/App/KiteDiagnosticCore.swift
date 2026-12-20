@@ -829,6 +829,21 @@ struct KiteJumpDetector {
 }
 
 #if !os(watchOS)
+// Only an explicit Send on the Watch requests a share sheet. Stored files
+// remain available for feedback without becoming launch-time UI requests.
+struct KiteExportRequests {
+    private var pending: [URL] = []
+
+    mutating func receive(_ url: URL, requested: Bool) {
+        if requested && !pending.contains(url) { pending.append(url) }
+    }
+
+    mutating func take(in directory: URL) -> URL? {
+        guard let index = pending.firstIndex(where: { $0.deletingLastPathComponent().path == directory.path }) else { return nil }
+        return pending.remove(at: index)
+    }
+}
+
 import zlib
 
 // Read only packages written by KitePackage. Stream the large motion file in

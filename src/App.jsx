@@ -80,7 +80,7 @@ import HouseholdRequests from './components/HouseholdRequests.jsx';
 import PeopleGrid,{PeopleSkeleton} from './components/PeopleGrid.jsx';
 import HomeDailySummary from './components/HomeDailySummary.jsx';
 import HomeLocationRefresh from './components/HomeLocationRefresh.jsx';
-import {requestSharedLocations,refreshLabel} from './lib/locationRefresh.js';
+import {requestSharedLocations,refreshLabel,withinRefreshWindow} from './lib/locationRefresh.js';
 import {homeJourneysForDay} from './lib/homeDailyStats.js';
 import {homePeople,friendsStillLoading} from './lib/homePeople.js';
 import ActivityEditor from './components/ActivityEditor.jsx';
@@ -667,23 +667,20 @@ function PrivateApp(){
    setLocationRefresh({baseline,pending:true});
    const sequence=++refreshSequence.current;
    clearTimeout(refreshTimer.current);
-   let requestFailed=false;
-   try{
-    if(auth.status!=='authenticated')throw new Error('Location refresh requires a connection.');
-    const requested=await requestSharedLocations([...baseline.keys()]);
-    // Read cached positions immediately and check again after remote GPS acquisition.
-    if(sequence!==refreshSequence.current)return;
-    if(requested>0)refreshTimer.current=setTimeout(async()=>{
-     const results=await Promise.allSettled([presence.refreshLive({reportFailure:true}),friendsLocation.refresh({reportFailure:true})]);
-     setLocationRefresh(current=>current?.baseline===baseline?{baseline,readFailed:{household:results[0].status==='rejected',friend:results[1].status==='rejected'}}:current);
-    },25000);
-
-   }catch{
-    requestFailed=true;
-   }
+   // Read existing positions immediately, even when a remote wake-up is slow.
    const options={reportFailure:true};
-   const [household,,friend]=await Promise.allSettled([presence.refreshLive(options),presence.refresh(options),friendsLocation.refresh(options)]);
+   const request=auth.status==='authenticated'?requestSharedLocations([...baseline.keys()]):Promise.reject(new Error('Offline'));
+   void Promise.resolve(presence.refresh(options)).catch(()=>{});
+   const [sent,household,friend]=await Promise.allSettled([
+    request,presence.refreshLive(options),friendsLocation.refresh(options)
+   ].map(task=>withinRefreshWindow(task)));
    if(sequence!==refreshSequence.current)return;
+   const requestFailed=sent.status==='rejected';
+   if(sent.value>0)refreshTimer.current=setTimeout(async()=>{
+    const results=await Promise.allSettled([presence.refreshLive(options),friendsLocation.refresh(options)]);
+    if(sequence!==refreshSequence.current)return;
+    setLocationRefresh(current=>current?.baseline===baseline?{baseline,readFailed:{household:results[0].status==='rejected',friend:results[1].status==='rejected'}}:current);
+   },25000);
    setLocationRefresh({baseline,requestFailed,readFailed:{household:household.status==='rejected',friend:friend.status==='rejected'}});
    if(household.status==='rejected'||friend.status==='rejected')throw new Error('Could not read all locations.');
    if(requestFailed)throw new Error('Could not send location requests.');
