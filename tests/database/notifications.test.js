@@ -273,3 +273,89 @@ it('snowball hits only notify a connected player once per cooldown',async()=>{
   expect.objectContaining({actor_id:ann,body:expect.stringContaining('Ann hit you'),route:{screen:'home'}})
  ]);
 });
+
+it('runs a private timed match with server scores, gift cooldowns and three-hit shields',async()=>{
+ const room=async(user,action,code='',target=null)=>(await as('authenticated',user,
+  `select public.snow_room('${action}','${code}',${target?"'"+target+"'":'null'}) as game`)).rows[0].game;
+ const {code,id}=await room(ann,'create');
+ await expect(room(stranger,'join',code)).rejects.toThrow(/invalid/);
+ await expect(room(bob,'state',code)).rejects.toThrow();
+ await expect(room(ann,'start',code)).rejects.toThrow(/Waiting/);
+ expect((await room(bob,'join',code)).players).toHaveLength(2);
+ expect((await room(bob,'join',code)).players).toHaveLength(2);
+ await expect(room(bob,'start',code)).rejects.toThrow();
+ await expect(as('authenticated',ann,'update public.snow_players set points=200')).rejects.toThrow();
+ await room(ann,'start',code);
+ await expect(room(bob,'hit',code,ann)).rejects.toThrow(/live/);
+ await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '1 second' where id='${id}'`);
+ await expect(room(ann,'hit',code,stranger)).rejects.toThrow();
+ const gift=await room(bob,'gift',code);
+ expect(gift.players.find(p=>p.userId===bob)).toMatchObject({points:50,shield:true,shieldHP:3});
+ for(const hp of [2,1,0]){
+  const impact=await room(ann,'hit',code,bob);
+  expect(impact).toMatchObject({award:0,blocked:true});
+  expect(impact.players.find(p=>p.userId===bob)).toMatchObject({shieldHP:hp,shield:hp>0});
+  await db.exec(`reset role;update public.snow_players set last_shot=null where room='${id}'`);
+ }
+ await expect(room(bob,'gift',code)).rejects.toThrow(/gift/);
+ expect(await room(ann,'hit',code,bob)).toMatchObject({award:10,blocked:false});
+ await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '65 seconds' where id='${id}'`);
+ await expect(room(ann,'hit',code,bob)).rejects.toThrow(/live/);
+ await room(ann,'leave',code);
+ expect((await room(bob,'state',code)).players).toHaveLength(2);
+ const lobby=await room(ann,'create');
+ await room(bob,'join',lobby.code);
+ await room(ann,'leave',lobby.code);
+ await expect(room(bob,'state',lobby.code)).rejects.toThrow();
+});
+
+it('limits a room to four unique players and checks private signal membership',async()=>{
+ for(const player of [admin,moderator,stranger])await befriend(ann,player);
+ const {code,id}=(await as('authenticated',ann,"select public.snow_room('create') as game")).rows[0].game;
+ const join=async player=>(await as('authenticated',player,`select public.snow_room('join','${code}') as game`)).rows[0].game;
+ const signal=async player=>(await as('authenticated',player,`select public.can_read_snow_topic('snow:${id}') as allowed`)).rows[0].allowed;
+ expect(await signal(admin)).toBe(false);
+ await join(admin);await join(bob);
+ expect((await join(moderator)).players).toHaveLength(4);
+ expect((await join(admin)).players).toHaveLength(4);
+ expect(await signal(admin)).toBe(true);
+ await expect(join(stranger)).rejects.toThrow(/full/);
+ expect(await signal(stranger)).toBe(false);
+ await as('authenticated',admin,`select public.snow_room('leave','${code}')`);
+ expect(await signal(admin)).toBe(false);
+ expect((await join(stranger)).players).toHaveLength(4);
+ await as('authenticated',ann,`select public.snow_room('leave','${code}')`);
+});
+
+it('scores a mirror volley atomically and limits the shooter to one split per window',async()=>{
+ const {code,id}=(await as('authenticated',ann,"select public.snow_room('create') as game")).rows[0].game;
+ for(const user of [bob,admin,moderator]){
+  const linked=(await as('authenticated',ann,`select user_id from public.my_friends() where user_id='${user}'`)).rows.length;
+  if(!linked)await befriend(ann,user);
+  await as('authenticated',user,`select public.snow_room('join','${code}')`);
+ }
+ const split=async(ids,gift=false,wave=0,user=ann)=>(await as('authenticated',user,
+  `select public.snow_split('${code}',${wave},'{${ids.join(',')}}'::uuid[],${gift}) as game`)).rows[0].game;
+ await expect(split([bob,admin])).rejects.toThrow(/expired/);
+ await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '1 second' where id='${id}'`);
+ await expect(split([bob,admin],false,0,stranger)).rejects.toThrow(/invalid/);
+ await expect(split([bob,bob])).rejects.toThrow(/targets/);
+ await expect(split([bob,stranger])).rejects.toThrow(/targets/);
+ await expect(split([ann,bob])).rejects.toThrow(/Invalid/);
+ await expect(split([bob,admin,moderator],true)).rejects.toThrow(/Invalid/);
+ await expect(split([bob],false,1)).rejects.toThrow(/expired/);
+ await as('authenticated',bob,`select public.snow_room('gift','${code}')`);
+ const result=await split([bob,admin,moderator]);
+ expect(result).toMatchObject({award:45,bonus:25,blocked:1});
+ expect(result.scored.sort()).toEqual([admin,moderator].sort());
+ expect(result.players.find(p=>p.userId===bob)).toMatchObject({shield:true,shieldHP:2});
+ await expect(split([bob])).rejects.toThrow(/expired/);
+ await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '13 seconds' where id='${id}';update public.snow_players set last_shot=null where room='${id}'`);
+ const triple=await split([admin,moderator],true,1);
+ expect(triple).toMatchObject({award:130,bonus:60,blocked:0});
+ expect(triple.players.find(p=>p.userId===ann)).toMatchObject({points:175,shield:true,shieldHP:3});
+ await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '25 seconds' where id='${id}';update public.snow_players set last_shot=null,gift_at=null where room='${id}'`);
+ const refresh=await split([admin],true,2,bob);
+ expect(refresh.players.find(p=>p.userId===bob)).toMatchObject({shieldHP:3});
+ await as('authenticated',ann,`select public.snow_room('leave','${code}')`);
+});

@@ -1,0 +1,112 @@
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {Gift,Shield,Users,X} from 'lucide-react';
+import {followRoom,matchTime,snowRoom,previousRoom,rememberRoom,availableMirror,newerSnapshot,splitShot} from '../lib/snowRoom.js';
+
+function Lobby({children,close}){
+ const ref=useRef(null);
+ useLayoutEffect(()=>{
+  const dialog=ref.current;
+  dialog.showModal();
+  return()=>dialog.close();
+ },[]);
+ return <dialog ref={ref} className="snow-game snow-lobby" aria-label="Online snowball fight" onCancel={close}>
+  <header><Users/><strong>Online match</strong><button onClick={close} aria-label="Close game"><X/></button></header>
+  <div className="snow-lobby-body">{children}</div>
+ </dialog>;
+}
+
+export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
+ const [resume,setResume]=useState(()=>previousRoom(owner));
+ const [room,setRoom]=useState(null),[code,setCode]=useState('');
+ const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ const [now,setNow]=useState(Date.now);
+ const active=useRef(true);
+ const {phase,seconds}=matchTime(room,now);
+ const id=room?.id,invite=room?.code;
+ const finished=phase==='finished';
+ // Keep syncing until the server confirms the end, including last-second scores.
+ const confirmed=finished&&Date.parse(room.now)>=Date.parse(room.starts)+60000;
+ useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
+ useEffect(()=>{
+  if(!id||confirmed)return;
+  let closed=false,reading=false;
+  async function refresh(){
+   if(reading)return;
+   reading=true;
+   try{
+    const next=await snowRoom('state',invite);
+    if(!closed&&next.id===id){
+     setRoom(old=>newerSnapshot(old,next));
+     setError('');
+    }
+   }catch(e){
+    if(!closed){
+     setError(e.message);
+     if(e.message.includes('Room closed'))setRoom(null);
+    }
+   }finally{reading=false;}
+  }
+  const stop=followRoom(id,refresh);
+  if(finished)void refresh();
+  return()=>{closed=true;stop();};
+ },[id,invite,finished,confirmed]);
+ useEffect(()=>{
+  if(!room?.starts||finished)return;
+  const timer=setInterval(()=>setNow(Date.now()),200);
+  return()=>clearInterval(timer);
+ },[room?.starts,finished]);
+ async function act(action,joinCode=code){
+  if(busy)return;
+  setBusy(true);setError('');
+  try{
+   const next=await snowRoom(action,invite||joinCode);
+   if(!active.current){
+    if(action==='create')void snowRoom('leave',next.code).catch(()=>{});
+    return;
+   }
+   rememberRoom(owner,next.code);
+   setResume(null);setNow(Date.now());setRoom(old=>action==='start'?newerSnapshot(old,next):next);
+  }catch(e){setError(e.message);}
+  finally{setBusy(false);}
+ }
+ function leave(exit){
+  active.current=false;
+  if(invite)rememberRoom(owner,null);
+  if(invite&&!finished)void snowRoom('leave',invite).catch(()=>{});
+  exit();
+ }
+ async function contact(hits,wave){
+  const target=hits[0];
+  const next=wave!==null?await splitShot(invite,hits,wave):await snowRoom(target.gift?'gift':'hit',invite,target.userId);
+  if(active.current)setRoom(old=>newerSnapshot(old,next));
+  return next;
+ }
+ const host=room&&room.me===room.host;
+ const me=room?.players.find(p=>p.userId===room.me);
+ const rivals=room?.players.filter(p=>p.userId!==room.me);
+ if(phase==='live'&&rivals.length)return <Arena key={room.id} people={rivals} photos={photos} onClose={()=>leave(onClose)}
+  online={{seconds,me,contact,error,wave:availableMirror(seconds,me),giftReady:!me.giftAt||now+room.offset-Date.parse(me.giftAt)>=8000}}/>;
+ const ranked=room&&[...room.players].sort((a,b)=>b.points-a.points);
+ const winners=ranked?.filter(p=>p.points===ranked[0].points);
+ return <Lobby close={()=>leave(onClose)}>
+  {!room?<><div className="snow-emblem"><Gift/></div><h2>Snowball showdown</h2>
+   <p>2–4 players · 60 seconds</p>
+   <p>Hit a rival for 10 points. Shoot the winged gift for 50 points and a shield. Another gift repairs it.</p>
+   {resume&&<button className="snow-back" disabled={busy} onClick={()=>act('state',resume)}>Rejoin {resume}</button>}
+   <button className="snow-action" disabled={busy} onClick={()=>act('create')}>Create room</button>
+   <form onSubmit={e=>{e.preventDefault();if(code.length===6)void act('join');}}>
+    <input aria-label="Room code" autoComplete="off" autoCapitalize="characters" spellCheck="false" placeholder="Room code" value={code} onChange={e=>setCode(e.target.value.toUpperCase().replace(/[^A-F0-9]/g,'').slice(0,6))}/>
+    <button className="snow-action" disabled={busy||code.length!==6}>Join</button>
+   </form></>:<>
+   {phase==='lobby'&&<><p>Room code</p><strong className="snow-code">{invite}</strong><p>Share this code with the host’s friends or household. Everyone in the room sees player names and scores.</p></>}
+   {phase==='countdown'&&<><p>Get ready</p><strong className="snow-code">{seconds}</strong></>}
+   {phase==='live'&&<h2>No opponents left</h2>}
+   {finished&&!confirmed&&<p>Updating final scores…</p>}
+   {confirmed&&<><h2>{winners.length>1?'It’s a tie!':winners[0].userId===room.me?'You won!':winners[0].name+' wins!'}</h2><p>Final scores</p></>}
+   <ol>{ranked.map(p=><li key={p.userId}><span>{p.name}{p.userId===room.me?' (you)':''}</span>{p.shield&&<Shield size={16}/>}<b>{finished?p.points+' pts':p.userId===room.host?'Host':'Joined'}</b></li>)}</ol>
+   {phase==='lobby'&&(host?<button className="snow-action" disabled={busy||!rivals.length} onClick={()=>act('start')}>{rivals.length?'Start match':'Waiting for friends…'}</button>:<p>Waiting for the host to start…</p>)}
+  </>}
+  {error&&<p role="alert">{error}</p>}
+  <button className="snow-back" onClick={()=>leave(onBack)}>{finished||!room?'Back to solo':host?'End room':'Leave room'}</button>
+ </Lobby>;
+}

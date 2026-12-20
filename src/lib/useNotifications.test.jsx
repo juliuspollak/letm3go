@@ -67,3 +67,16 @@ it('marks all displayed messages in one call and leaves pokes alone',async()=>{
  expect(result.current.items.map(item=>item.id)).toEqual([2]);
  expect(rpc).toHaveBeenCalledWith('mark_notifications_read_ids',{p_ids:[1,3]});
 });
+
+it('pages through older profile items without touching pokes or new arrivals',async()=>{
+ rows.current=Array.from({length:100},(_,i)=>({id:120-i,kind:'snowball'}));
+ const {result}=renderHook(()=>useNotifications('owner'));
+ await waitFor(()=>expect(result.current.count).toBe(100));
+ const all=[{id:121,kind:'snowball'},...rows.current,{id:20,kind:'poke'},{id:19,kind:'snowball'}];
+ query.eq=()=>query;
+ query.neq=(field,value)=>({...query,lt:(key,cursor)=>({
+  order:()=>({limit:async n=>({data:all.filter(r=>r[field]!==value&&r[key]<cursor).slice(0,n)})})
+ })});
+ await act(()=>result.current.markProfileRead(rows.current.map(r=>r.id)));
+ expect(rpc.mock.calls.flatMap(([,args])=>args.p_ids)).toEqual([...rows.current.map(r=>r.id),19]);
+});

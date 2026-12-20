@@ -84,3 +84,27 @@ it('reserves long press for idle Home and leaves normal taps alone',()=>{
   expect(onPlay).toHaveBeenCalledOnce();
  }finally{vi.useRealTimers();}
 });
+
+it('captures a finger on Record, tolerates drift and cancels a swipe without recording',()=>{
+ vi.useFakeTimers();
+ try{
+  const onPlay=vi.fn(),onSelect=vi.fn();
+  render(<MobileNav tab="Home" onPlay={onPlay} onSelect={onSelect}/>);
+  const button=screen.getByRole('button',{name:'Record'});
+  button.setPointerCapture=vi.fn();
+  const down=()=>fireEvent.pointerDown(button,{pointerId:4,button:0,clientX:10,clientY:10,pointerType:'touch'});
+  down();
+  expect(button.setPointerCapture).toHaveBeenCalledWith(4);
+  fireEvent.pointerMove(button,{pointerId:4,clientX:24,clientY:10});
+  vi.advanceTimersByTime(560);
+  expect(onPlay).toHaveBeenCalledOnce();
+  fireEvent.pointerUp(button);
+  down();
+  fireEvent.pointerMove(button,{pointerId:4,clientX:55,clientY:10});
+  vi.advanceTimersByTime(560);
+  fireEvent.pointerUp(button);fireEvent.click(button,{detail:1});
+  expect(onPlay).toHaveBeenCalledOnce();expect(onSelect).not.toHaveBeenCalled();
+  down();fireEvent.pointerCancel(button);vi.advanceTimersByTime(560);
+  expect(onPlay).toHaveBeenCalledOnce();
+ }finally{vi.useRealTimers();}
+});

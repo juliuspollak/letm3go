@@ -92,7 +92,25 @@ export function useNotifications(owner,{onOpen=()=>{}}={}){
   // supabase-js reports a failed call in `error` rather than throwing.
   try{const {error}=await supabase.rpc('mark_notifications_read_ids',{p_ids:ids});if(error)refresh();}catch{refresh();}
  },[refresh]);
- return {items,count:items.length,refresh,markRead,markOneRead};
+ const markProfileRead=useCallback(async ids=>{
+  if(items.length<100)return markOneRead(ids);
+  // Bound every page to this account and the inbox as it was at tap time.
+  let cursor=Math.max(...items.map(item=>item.id))+1;
+  try{
+   while(true){
+    const {data,error}=await supabase.from('notifications').select('id')
+     .eq('recipient_id',owner).is('read_at',null).neq('kind','poke')
+     .lt('id',cursor).order('id',{ascending:false}).limit(100);
+    if(error||!data.length)break;
+    const batch=data.map(row=>row.id);
+    const result=await supabase.rpc('mark_notifications_read_ids',{p_ids:batch});
+    if(result.error||batch.length<100)break;
+    cursor=batch.at(-1);
+   }
+  }catch{/* Reload the remaining unread rows after a partial update. */}
+  finally{refresh();}
+ },[items,markOneRead,owner,refresh]);
+ return {items,count:items.length,refresh,markRead,markOneRead,markProfileRead};
 }
 
 export async function sendSnowball(userID,client=supabase){
