@@ -24,41 +24,50 @@ export function unpack(data,enemy){
  const {x,y}=steer(data.x,data.y);
  return {x,y:enemy?600-y:y,dx:clamp(data.dx,-1.6,1.6),held:clamp(data.held,0,3600)};
 }
-export function advance(ball,ms,targets){
- const dy=(ball.down?1:-1)*ms*(.51+ball.held*.000045);
- const x=ball.x+ball.dx*Math.abs(dy),y=ball.y+dy;
- // Sweep the segment so low frame rates cannot skip a bubble.
- let hit=null,first=Infinity;
- for(const p of targets){
-  const t=clamp(((p.x-ball.x)*(x-ball.x)+(p.y-ball.y)*dy)/((x-ball.x)**2+dy**2||1),0,1);
-  if(t<first&&Math.hypot(p.x-ball.x-(x-ball.x)*t,p.y-ball.y-dy*t)<=33){
-   first=t;hit=p;
-  }
- }
- return {hit,ball:hit||x<0||x>360||y<0||y>600?null:{...ball,x,y}};
+
+// Same field speed for full tilt and a touch destination, including diagonals.
+export function approach(p,goal,dt,allies=[]){
+ const dx=goal.x-p.x,dy=goal.y-p.y;
+ const k=Math.min(1,.24*dt/(Math.hypot(dx,dy)||1));
+ const next=steer(p.x+dx*k,p.y+dy*k);
+ if(allies.some(q=>Math.hypot(q.x-next.x,q.y-next.y)<60))return {x:p.x,y:p.y};
+ return next;
+}
+export function tiltVector(gamma,beta,rotation){
+ const rad=rotation*Math.PI/180;
+ const axis=v=>Math.abs(v)<2?0:clamp(v,-22,22)/22;
+ return {x:axis(gamma*Math.cos(rad)+beta*Math.sin(rad)),y:axis(beta*Math.cos(rad)-gamma*Math.sin(rad))};
+}
+export function flightPosition(f,side,elapsed){
+ const distance=Math.max(0,f.age+elapsed-300)*(.37+f.held*.00003);
+ const y=f.y-distance;
+ return {...f,x:f.x+distance*f.dx,y:f.side===side?y:600-y};
 }
 
-export function pilotStreams(id,ids,me,receive,status,client=supabase){
- let closed=false;
- const channels=new Map(),ready=new Set();
- void client.realtime.setAuth().then(()=>{
-  if(closed)return;
-  for(const uid of ids){
-   const ch=client.channel('pilot:'+id+':'+uid,{config:{private:true}});
-   channels.set(uid,ch);
-   ch.on('broadcast',{event:'move'},({payload})=>{
-    if(!closed&&uid!==me)receive(uid,payload);
-   }).subscribe(state=>{
+// One request in flight. A response token binds the next input to the
+// snapshot delivered to this phone. Never replay a fire after a timeout.
+export function syncBattle(id,read,receive,offline,client=supabase){
+ let closed=false,timer,request,receipt=null;
+ async function step(){
+  const start=performance.now();
+  if(!document.hidden){
+   request=new AbortController();
+   const timeout=setTimeout(()=>request.abort(),1200);
+   try{
+    const {x,y,dx,input}=read();
+    const {data,error}=await client.rpc('snow_frame',{p_room:id,p_x:x,p_y:y,p_dx:dx,
+     p_input:input,p_receipt:receipt}).abortSignal(request.signal);
+    if(error||!data)throw Error();
     if(closed)return;
-    if(state==='SUBSCRIBED')ready.add(uid);else ready.delete(uid);
-    status(ready.size===ids.length);
-   });
-  }
- }).catch(()=>{if(!closed)status(false);});
- return {
-  send(payload){
-   if(!closed&&ready.has(me))void channels.get(me).send({type:'broadcast',event:'move',payload}).catch(()=>{});
-  },
-  close(){closed=true;for(const ch of channels.values())void client.removeChannel(ch);}
- };
+    receive(data,Math.min(150,(performance.now()-start)/2));
+    receipt=data.receipt;
+   }catch{
+    receipt=null;
+    if(!closed)offline();
+   }finally{clearTimeout(timeout);}
+  }else{receipt=null;offline();}
+  if(!closed)timer=setTimeout(step,Math.max(50,135-(performance.now()-start)));
+ }
+ void step();
+ return ()=>{closed=true;clearTimeout(timer);request?.abort();};
 }

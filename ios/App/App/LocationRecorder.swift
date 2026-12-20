@@ -2046,6 +2046,20 @@ public class ManualRecorderPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 }
 
+@objc(BattleFeedbackPlugin)
+public class BattleFeedbackPlugin: CAPPlugin, CAPBridgedPlugin {
+    public let identifier = "BattleFeedbackPlugin"
+    public let jsName = "BattleFeedback"
+    public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "impact", returnType: CAPPluginReturnPromise)]
+
+    @objc func impact(_ call: CAPPluginCall) {
+        DispatchQueue.main.async {
+            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            call.resolve()
+        }
+    }
+}
+
 @objc(JourneyViewController)
 class JourneyViewController: CAPBridgeViewController {
     override func capacitorDidLoad() {
@@ -2058,6 +2072,7 @@ class JourneyViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(ManualRecorderPlugin())
         bridge?.registerPluginInstance(AppleMapsPlugin())
         bridge?.registerPluginInstance(ActivityDetailsPlugin())
+        bridge?.registerPluginInstance(BattleFeedbackPlugin())
         _ = LocationRecorder.shared
     }
     #if DEBUG

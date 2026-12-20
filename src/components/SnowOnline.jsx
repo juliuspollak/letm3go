@@ -19,6 +19,7 @@ function Lobby({children,close}){
 }
 
 export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
+ const [boost,setBoost]=useState(false);
  const [resume,setResume]=useState(()=>previousRoom(owner));
  const [room,setRoom]=useState(null),[code,setCode]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -65,7 +66,8 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
   if(busy)return;
   setBusy(true);setError('');
   try{
-   const next=await snowRoom(action,invite||joinCode);
+   const versioned=action==='join'||action==='battle'?action+'_v2':action;
+   const next=await snowRoom(versioned,invite||joinCode);
    if(!active.current){
     if(action==='create'||action==='battle'||action==='join')void snowRoom('leave',next.code).catch(()=>{});
     return;
@@ -103,7 +105,8 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
  const ready=teams?readyTeams(room.players):!!rivals?.length;
  const result=teams&&room.starts&&teamResult(room.players,confirmed);
  const knockout=teams?!!result:combat&&!!room.starts&&survivors.length===1;
- if(teams&&phase==='live'&&!knockout&&me.life>0)return <SnowBattle room={room} me={me} seconds={seconds} photos={photos} contact={contact} onClose={()=>leave(onClose)} error={error}/>;
+ const uneven=teams&&ready&&room.players.length===4&&room.players.filter(p=>p.side==='blue').length!==2;
+ if(teams&&phase==='live'&&!knockout)return <SnowBattle key={room.id} room={room} me={me} seconds={seconds} photos={photos} setRoom={setRoom} onClose={()=>leave(onClose)} error={error}/>;
  if(!teams&&phase==='live'&&rivals.length&&me.life!==0&&!knockout)return <Arena key={room.id} people={rivals} photos={photos} onClose={()=>leave(onClose)}
   online={{seconds,me,contact,error,wave:availableMirror(seconds,me),giftReady:!me.giftAt||now+room.offset-Date.parse(me.giftAt)>=8000}}/>;
  const ranked=room&&[...room.players].sort((a,b)=>Number(a.life===0)-Number(b.life===0)||b.points-a.points);
@@ -125,6 +128,7 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
      const n=room.players.filter(p=>p.side===side).length;
      return <button key={side} className={side} disabled={busy||n===3} aria-pressed={side===me.side} onClick={()=>act(side)}>{side} · {n}/3</button>;
     })}</div>
+    {host&&uneven&&<button className="snow-back" aria-pressed={boost} onClick={()=>setBoost(v=>!v)}>Solo shield refill · {boost?'On':'Off'}</button>}
     <p>Last team standing wins. At time, total points decide. Pull down on your bubble to shoot.</p>
    </>}{!teams&&combat&&<p>Break the ice or drop a shot onto a rival from above. Snow hits for 1, ice for 2, gold for 3. Last player standing wins. At time, the highest score among survivors wins.</p>}</>}
    {phase==='countdown'&&<><p>Get ready</p><strong className="snow-code">{seconds}</strong></>}
@@ -132,7 +136,7 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
    {finished&&!confirmed&&<p>Updating final scores…</p>}
    {confirmed&&<><h2>{teams?result:winners.length>1?'It’s a tie!':winners[0].userId===room.me?'You won!':winners[0].name+' wins!'}</h2><p>Final scores</p></>}
    <ol>{ranked.map(p=><li key={p.userId}><span>{teams&&<b className={p.side}>{p.side||'Picking'} · </b>}{p.name}{p.userId===room.me?' (you)':''}</span>{p.shield&&<Shield size={16}/>}<b>{finished||phase==='live'?(p.life===0?'OUT · ':combat?'♥ '+p.life+' · ':'')+p.points+' pts':p.userId===room.host?'Host':'Joined'}</b></li>)}</ol>
-   {phase==='lobby'&&(host?<button className="snow-action" disabled={busy||!ready} onClick={()=>act('start')}>{ready?'Start match':'Waiting for friends…'}</button>:<p>Waiting for the host to start…</p>)}
+   {phase==='lobby'&&(host?<button className="snow-action" disabled={busy||!ready} onClick={()=>act(uneven&&boost?'start_boost':'start')}>{ready?'Start match':'Waiting for friends…'}</button>:<p>Waiting for the host to start…</p>)}
   </>}
   {error&&<p role="alert">{error}</p>}
   <button className="snow-back" onClick={()=>leave(onBack)}>{finished||!room||knockout||me?.life===0?'Back to solo':teams&&room.starts?'Forfeit':host?'End room':'Leave room'}</button>

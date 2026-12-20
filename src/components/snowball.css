@@ -135,7 +135,7 @@
 .pilot,.battle-shot{position:absolute;transform:translate(-50%,-50%);border-radius:50%;width:48px;height:48px;display:grid;place-items:center;box-shadow:0 0 16px #aaeaff55}
 .pilot.local{outline:2px solid white;outline-offset:2px;z-index:1}
 .pilot .person-avatar{width:40px;height:40px}
-.pilot>span:last-of-type{position:absolute;top:calc(100% + 15px);white-space:nowrap;max-width:24vw;overflow:hidden;text-overflow:ellipsis;padding:3px 6px}
+.pilot>span:last-of-type{display:flex;align-items:center;gap:4px;position:absolute;top:calc(100% + 15px);white-space:nowrap;max-width:24vw;overflow:hidden;text-overflow:ellipsis;padding:3px 6px}
 .pilot.enemy>span:last-of-type{top:-15px}
 .pilot svg{position:absolute;width:100px;height:100px;overflow:visible}
 .pilot.enemy svg{transform:scaleY(-1)}
@@ -143,3 +143,13 @@
 .battle>p{text-align:center;font-size:12px;margin:8px}
 @media(max-height:530px){.pilot{scale:.72;transform-origin:0 0}.battle>p{display:none}}
 .battle-guide{position:absolute;inset:0;width:100%;height:100%}
+.battle header strong{display:flex;gap:8px;flex-wrap:wrap;text-transform:capitalize}
+.battle header .blue{color:#91eeff}
+.battle header .red{color:#ffa2b8}
+.battle header button{flex-shrink:0}
+.battle .pilot[data-away=true]{opacity:.45}
+.battle .pilot[data-hit=true]{box-shadow:0 0 0 6px #ff856d,0 0 26px 12px #ffb786}
+.battle .pilot[data-hit=true]:after{content:'❄';position:absolute;font-size:42px;color:white;text-shadow:0 0 8px #ff664d}
+.snow-lobby button[aria-pressed=true].snow-back{background:#195779}
+@media(max-width:370px){.battle header{gap:4px;padding:0 6px}.battle header strong{gap:3px 7px}}
+.pilot>span:last-of-type b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}

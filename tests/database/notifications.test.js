@@ -391,32 +391,86 @@ it('resolves charged frontal hits, rear hits, and elimination in a shared room',
  await expect(fire('gift')).rejects.toThrow(/over/);
 });
 
-it('locks uneven teams, authenticates pilot streams and prevents friendly fire and post-win shots',async()=>{
+it('locks uneven teams, requires current clients and prevents friendly fire and post-win shots',async()=>{
  const play=async(user,action,code='',target=null)=>(await as('authenticated',user,
   `select public.snow_room('${action}','${code}',${target?"'"+target+"'":'null'}) as game`)).rows[0].game;
- const {code,id,battle}=await play(ann,'battle');
+ const {code,id,battle}=await play(ann,'battle_v2');
  expect(battle).toBe(true);
- for(const user of [bob,admin,moderator])await play(user,'join',code);
+ await expect(play(bob,'join',code)).rejects.toThrow(/Update/);
+ for(const user of [bob,admin,moderator])await play(user,'join_v2',code);
  await play(bob,'blue',code);await play(admin,'blue',code);
  await expect(play(moderator,'blue',code)).rejects.toThrow(/full/);
  await expect(play(ann,'start',code)).rejects.toThrow(/choose/);
  await play(moderator,'red',code);
- const match=await play(ann,'start',code);
+ const match=await play(ann,'start_boost',code);
  expect(match.players.map(p=>p.side)).toEqual(['blue','blue','blue','red']);
  await expect(play(bob,'red',code)).rejects.toThrow(/locked/);
- const stream=async(user,send)=>(await as('authenticated',user,`select public.snow_stream_allowed('pilot:${id}:${bob}',${send}) as ok`)).rows[0].ok;
- expect(await stream(bob,true)).toBe(true);
- expect(await stream(ann,true)).toBe(false);
- expect(await stream(ann,false)).toBe(true);
- expect(await stream(stranger,false)).toBe(false);
  await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '4 seconds' where id='${id}'`);
- await expect(play(ann,'hit',code,bob)).rejects.toThrow(/opponent/);
- await expect(play(ann,'lob',code,moderator)).rejects.toThrow(/opponent/);
+ await expect(play(ann,'hit',code,bob)).rejects.toThrow(/server/);
+ await expect(play(ann,'lob',code,moderator)).rejects.toThrow(/server/);
  await expect(as('authenticated',bob,`select public.snow_split('${code}',0,array['${ann}']::uuid[],false)`)).rejects.toThrow(/unavailable/);
  await expect(as('authenticated',bob,`select public.snow_room_core('hit','${code}','${ann}')`)).rejects.toThrow(/permission/);
- expect((await play(ann,'hit_perfect',code,moderator)).blocked).toBe(true);
+ await expect(play(ann,'hit_perfect',code,moderator)).rejects.toThrow(/server/);
+ const first=await frame(moderator,id);
+ expect(first.players.find(p=>p.userId===moderator).spare).toBe(true);
+ expect(first.players.filter(p=>p.userId!==moderator).map(p=>p.x).sort((a,b)=>a-b)).toEqual([90,180,270]);
  await play(ann,'leave',code);
  expect((await play(bob,'state',code)).players[0].life).toBe(0);
  await play(moderator,'leave',code);
- await expect(play(bob,'hit',code,moderator)).rejects.toThrow(/opponent/);
+ await expect(play(bob,'hit',code,moderator)).rejects.toThrow(/server/);
+});
+
+async function frame(user,id,token=null,input='move',x=180){
+ return (await as('authenticated',user,`select public.snow_frame('${id}',${x},460,0,'${input}',${token?"'"+token+"'":'null'}) as f`)).rows[0].f;
+}
+it('resolves only acknowledged flights against moving defenders, charges by launch and expires stale pilots',async()=>{
+ const play=async(user,action,code='')=>(await as('authenticated',user,
+  `select public.snow_room('${action}','${code}') as game`)).rows[0].game;
+ const {id,code}=await play(bob,'battle_v2');
+ await play(ann,'join_v2',code);await play(ann,'red',code);await play(bob,'start',code);
+ const sql=async statement=>db.exec('reset role;'+statement);
+ const age=async(ms)=>sql(`update public.snow_players set frame_at=now()-interval '${ms} milliseconds' where room='${id}'`);
+ await sql(`update public.snow_rooms set starts=now()-interval '4 seconds' where id='${id}'`);
+ await expect(frame(stranger,id)).rejects.toThrow(/live/);
+ let shooter=await frame(bob,id),defender=await frame(ann,id);
+ const hp=f=>f.players.find(p=>p.userId===ann).shieldHP;
+ await age(110);
+ shooter=await frame(bob,id,shooter.receipt,'hold');
+ await sql(`update public.snow_players set charging=now()-interval '2.5 seconds' where player='${bob}' and room='${id}'`);
+ await age(110);
+ shooter=await frame(bob,id,shooter.receipt,'fire');
+ expect(shooter.balls[0].held).toBeGreaterThanOrEqual(2400);
+ defender=await frame(ann,id,defender.receipt);
+ expect(defender.balls).toHaveLength(1);
+ const approaching=()=>sql(`update public.snow_flights set launched=now()-interval '1060 milliseconds' where room='${id}'`);
+ await approaching();await age(180);
+ defender=await frame(ann,id,defender.receipt);
+ expect(hp(defender)).toBe(0);
+ expect(defender.balls).toHaveLength(0);
+ await age(120);
+ shooter=await frame(bob,id,shooter.receipt,'fire');
+ expect(shooter.balls).toHaveLength(0);
+ await sql(`update public.snow_players set last_shot=null where room='${id}'`);
+ await age(110);
+ shooter=await frame(bob,id,shooter.receipt,'fire');
+ expect(shooter.balls[0].held).toBe(0);
+ await age(250);
+ defender=await frame(ann,id,defender.receipt,'move',322);
+ const moved=defender.players.find(p=>p.userId===ann).x;
+ expect(moved).toBeGreaterThan(230);expect(moved).toBeLessThan(270);
+ await sql(`update public.snow_flights set launched=now()-interval '1230 milliseconds' where room='${id}'`);
+ await age(220);
+ defender=await frame(ann,id,defender.receipt,'move',322);
+ expect(defender.players.find(p=>p.userId===ann).life).toBe(6);
+ await age(120);
+ const lost=await frame(ann,id,null,'fire');
+ expect(lost.accepted).toBe(false);expect(lost.balls).toHaveLength(1);
+ await age(110);
+ const recover=await frame(ann,id,lost.receipt,'fire');
+ expect(recover.recovering).toBe(true);expect(recover.balls).toHaveLength(1);
+ await expect(as('authenticated',bob,`select public.snow_room_v1('hit','${code}','${ann}')`)).rejects.toThrow(/permission/);
+ await expect(as('authenticated',bob,'select * from public.snow_flights')).rejects.toThrow(/permission/);
+ await sql(`update public.snow_players set confirmed_at=now()-interval '9 seconds' where room='${id}' and player='${ann}'`);
+ await age(110);
+ expect((await frame(bob,id,shooter.receipt)).players.find(p=>p.userId===ann).life).toBe(0);
 });
