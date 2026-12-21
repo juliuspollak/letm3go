@@ -1,3 +1,4 @@
+import {newUUID} from '../lib/uuid.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import {Gift,Snowflake,Users,X} from 'lucide-react';
@@ -355,7 +356,7 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
  function splat(ball){
   splatSeq.current+=1;
   const splat=makeSplat({
-   id:`splat-${ball.kind}-${globalThis.crypto?.randomUUID?.()??Date.now().toString(36)}-${splatSeq.current.toString(36)}`,
+   id:`splat-${ball.kind}-${newUUID()}-${splatSeq.current.toString(36)}`,
    point:ball.aim,normal:ball.normal,radius:Math.max(splatRadius,(ball.radius||0)*1.3),
   });
   void snowballAR.addSplat(splat);
