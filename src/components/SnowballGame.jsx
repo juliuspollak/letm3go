@@ -352,6 +352,39 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
   }
   setFlight({balls:[origin],split:false,mirror});animation.current=requestAnimationFrame(step);
  }
+ // WebKit can end a system gesture without delivering pointerup to the
+ // captured button. Never leave a charge loop running after interruption.
+ const pullActions=useRef(null);
+ useLayoutEffect(()=>{pullActions.current={fire,cancelPull};});
+ useEffect(()=>{
+  function interrupt(){
+   if(drag.current||chargeStart.current!==null)pullActions.current.cancelPull();
+  }
+  function visibility(){if(document.hidden)interrupt();}
+  function end(event){
+   if(!drag.current||drag.current.id!==event.pointerId)return;
+   if(event.type==='pointerup')pullActions.current.fire(performance.now());
+   else interrupt();
+  }
+  function touchEnd(event){
+   const current=drag.current;
+   if(current?.type!=='touch'||event.touches.length)return;
+   // Allow the normal pointerup to fire first.
+   requestAnimationFrame(()=>{if(drag.current===current)interrupt();});
+  }
+  window.addEventListener('blur',interrupt);
+  window.addEventListener('pagehide',interrupt);
+  document.addEventListener('visibilitychange',visibility);
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])window.addEventListener(type,end);
+  for(const type of ['touchend','touchcancel'])window.addEventListener(type,touchEnd,true);
+  return ()=>{
+   window.removeEventListener('blur',interrupt);
+   window.removeEventListener('pagehide',interrupt);
+   document.removeEventListener('visibilitychange',visibility);
+   for(const type of ['pointerup','pointercancel','lostpointercapture'])window.removeEventListener(type,end);
+   for(const type of ['touchend','touchcancel'])window.removeEventListener(type,touchEnd,true);
+  };
+ },[]);
  function changePage(delta){
   cancelPull();setFrozenAt(null);setPage((current+delta+pages)%pages);setMessage('');setHit(null);shot.current++;
  }
@@ -451,15 +484,19 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
    {!online&&<Explorer x={aimed.x} y={pull.y} firing={!!flight} still={still}/>}
    <button disabled={cleared||lost} className="snow-ball" style={{left:lost?origin.x:ball.x,top:lost?origin.y:ball.y,opacity:lost||flight?.split?0:1,transform:flight?`translate(-50%,-50%) scale(${ball.scale??ballScale(ball.y,height)})`:undefined}} aria-label={'Snowball. Pull down to aim or use arrow keys and Enter. '+(online?'':'Short pull into the forest, longer pull for the sky. ')+'Aim through a gap to drop onto players. Hold Space to charge'} aria-disabled={!!flight||syncing}
     onPointerDown={event=>{
-     if(syncing||flight||drag.current||event.button!==0)return;
-     event.currentTarget.setPointerCapture(event.pointerId);beginCharge();
-     drag.current={id:event.pointerId,x:event.clientX,y:event.clientY};aim(0,0);
+     if(syncing||flight||event.button!==0||event.isPrimary===false)return;
+     if(drag.current||chargeStart.current!==null)cancelPull();
+     event.preventDefault();
+     try{event.currentTarget.setPointerCapture(event.pointerId);}catch{return;}
+     beginCharge();
+     drag.current={id:event.pointerId,type:event.pointerType,x:event.clientX,y:event.clientY};aim(0,0);
     }}
     onPointerMove={event=>{const d=drag.current;if(d?.id===event.pointerId)aim(event.clientX-d.x,event.clientY-d.y);}}
     onPointerUp={event=>{if(drag.current?.id===event.pointerId)fire(performance.now());}}
     onLostPointerCapture={event=>{if(drag.current?.id===event.pointerId)cancelPull();}}
     onPointerCancel={event=>{if(drag.current?.id===event.pointerId)cancelPull();}}
-    onBlur={()=>{if(!flight&&!drag.current)cancelPull();}}
+    onContextMenu={event=>event.preventDefault()}
+    onBlur={()=>{if(!flight)cancelPull();}}
     onKeyUp={e=>{if(e.key===' '&&!flight&&!drag.current&&chargeStart.current!==null){e.preventDefault();fire(performance.now());}}}
     onKeyDown={e=>{
      if(syncing||flight||drag.current)return;
