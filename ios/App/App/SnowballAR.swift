@@ -472,7 +472,7 @@ public class SnowballARPlugin: CAPPlugin, CAPBridgedPlugin {
                   let local = wire.local, local.count == 3 else { return }
             let patch = SnowballSharedPatch(id: id, targetID: targetID,
                                             local: SIMD3<Float>(local[0], local[1], local[2]),
-                                            radius: wire.radius ?? 0.11, from: peer.userID)
+                                            radius: wire.radius ?? 0.065, from: peer.userID)
             self.snowQueue.async { self.receivedPatches[id] = patch }
         }
         link.onHit = { [weak self] peer, wire in
@@ -561,7 +561,7 @@ public class SnowballARPlugin: CAPPlugin, CAPBridgedPlugin {
             var targetPatches: [SnowballRenderPatch] = []
             for case let p as [String: Any] in row["patches"] as? [Any] ?? [] {
                 guard let pid = p["id"] as? String, let local = SnowballARPlugin.vector(p["local"]) else { continue }
-                let patch = SnowballRenderPatch(id: pid, local: local, radius: SnowballARPlugin.number(p["radius"]) ?? 0.11)
+                let patch = SnowballRenderPatch(id: pid, local: local, radius: SnowballARPlugin.number(p["radius"]) ?? 0.065)
                 targetPatches.append(patch)
                 patches.append((id, patch))
             }
@@ -575,7 +575,7 @@ public class SnowballARPlugin: CAPPlugin, CAPBridgedPlugin {
             guard let id = row["id"] as? String, let position = SnowballARPlugin.vector(row["position"]) else { continue }
             let velocity = SnowballARPlugin.vector(row["velocity"]) ?? SIMD3<Float>(0, 0, 0)
             balls.append(SnowballRenderBall(id: id, position: position, velocity: velocity,
-                                            radius: SnowballARPlugin.number(row["radius"]) ?? 0.05,
+                                            radius: SnowballARPlugin.number(row["radius"]) ?? 0.015,
                                             kind: (row["kind"] as? String) ?? "snow"))
         }
         snowQueue.async {
@@ -613,7 +613,7 @@ public class SnowballARPlugin: CAPPlugin, CAPBridgedPlugin {
     // whole session and is shared with the other phone in the room.
     @objc func addSplat(_ call: CAPPluginCall) {
         let id = call.getString("id") ?? UUID().uuidString
-        let radius = Float(call.getDouble("radius") ?? 0.11)
+        let radius = Float(call.getDouble("radius") ?? 0.065)
         guard let point = SnowballARPlugin.vector(call.getArray("position")) else { call.resolve(); return }
         let normal = SnowballARPlugin.vector(call.getArray("normal")) ?? SIMD3<Float>(0, 1, 0)
         let splat = SnowballSplat(id: id, position: point, normal: normal, radius: radius, from: nil, createdAt: CACurrentMediaTime())
@@ -1019,7 +1019,7 @@ extension SnowballARPlugin {
                 splats.move(entry.id, position: position, normal: normal)
             } else {
                 splatAnchors[entry.id] = entry.anchor
-                install(SnowballSplat(id: entry.id, position: position, normal: normal, radius: 0.11, from: nil, createdAt: now), anchor: false)
+                install(SnowballSplat(id: entry.id, position: position, normal: normal, radius: 0.065, from: nil, createdAt: now), anchor: false)
             }
         }
     }
@@ -1104,7 +1104,11 @@ extension SnowballARPlugin: ARSCNViewDelegate {
             } else {
                 node = SCNNode()
                 node.name = "splat:" + splat.id
-                let blob = makeSnowNode(radius: splat.radius, name: "blob")
+                // The anchor name carries the tier to other phones as well.
+                let gold = splat.id.hasPrefix("splat-perfect-")
+                let blob = gold || splat.id.hasPrefix("splat-ice-")
+                    ? crystal(radius: splat.radius, gold: gold)
+                    : makeSnowNode(radius: splat.radius, name: "blob")
                 blob.simdScale = SIMD3<Float>(1, 0.45, 1)
                 blob.simdPosition = SIMD3<Float>(0, splat.radius * 0.2, 0)
                 node.addChildNode(blob)
@@ -1245,26 +1249,46 @@ extension SnowballARPlugin: ARSCNViewDelegate {
         return node
     }
 
-    private func makeBallNode(_ ball: SnowballRenderBall) -> SCNNode {
-        let node = SCNNode()
-        node.name = "ball:" + ball.id
-        let geometry = SCNSphere(radius: CGFloat(max(ball.radius, 0.03)))
-        geometry.segmentCount = 16
-        // A charged throw is ice: pale blue when charged, gold at the top tier,
-        // plain white snow for a quick tap.
-        let material: SCNMaterial
-        switch ball.kind {
-        case "perfect":
-            material = snowMaterial(opacity: 1, tint: UIColor(red: 1.0, green: 0.92, blue: 0.66, alpha: 1),
-                                    glow: UIColor(red: 0.86, green: 0.68, blue: 0.20, alpha: 1))
-        case "ice":
-            material = snowMaterial(opacity: 1, tint: UIColor(red: 0.74, green: 0.94, blue: 1.0, alpha: 1),
-                                    glow: UIColor(red: 0.34, green: 0.72, blue: 0.95, alpha: 1))
-        default:
-            material = snowMaterial(opacity: 1)
+    // Alternating facets stay legible against the camera image even without
+    // scene lighting. Additive emission would clip saturated highlights to white.
+    private func crystal(radius: Float, gold: Bool) -> SCNNode {
+        let colors: [UInt32] = gold
+            ? [0xC34A00, 0xFF9700, 0xFFE444, 0xFFF7B8]
+            : [0x0039AD, 0x0079F5, 0x00DDFF, 0xB8FAFF]
+        var vertices = [SCNVector3(0, radius, 0), SCNVector3(0, -radius, 0)]
+        var faces = Array(repeating: [Int32](), count: colors.count)
+        for i in 0..<8 {
+            let angle = Float(i) * .pi / 4
+            vertices.append(SCNVector3(radius * cos(angle), 0, radius * sin(angle)))
+            let a = Int32(i + 2), b = Int32((i + 1) % 8 + 2)
+            faces[[1,3,2,0,1,2,3,0][i]] += [0,b,a]
+            faces[[0,2,1,3,0,1,2,1][i]] += [1,a,b]
         }
-        geometry.materials = [material]
-        node.geometry = geometry
+        let geometry = SCNGeometry(sources: [SCNGeometrySource(vertices: vertices)],
+                                   elements: faces.map { SCNGeometryElement(indices: $0, primitiveType: .triangles) })
+        geometry.materials = colors.map { rgb in
+            let tint = UIColor(red: CGFloat(rgb >> 16) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                               blue: CGFloat(rgb & 255) / 255, alpha: 1)
+            return snowMaterial(opacity: 1, tint: tint, glow: .black)
+        }
+        return SCNNode(geometry: geometry)
+    }
+
+    private func makeBallNode(_ ball: SnowballRenderBall) -> SCNNode {
+        let node: SCNNode
+        if ball.kind == "ice" || ball.kind == "perfect" {
+            node = crystal(radius: ball.radius, gold: ball.kind == "perfect")
+            node.eulerAngles.x = 0.32
+            if !UIAccessibility.isReduceMotionEnabled {
+                node.runAction(.repeatForever(.rotateBy(x: 1.8, y: 3.2, z: 0.6, duration: 0.55)))
+            }
+        } else {
+            let geometry = SCNSphere(radius: CGFloat(ball.radius))
+            geometry.segmentCount = 16
+            geometry.materials = [snowMaterial(opacity: 1, tint: .white, glow: .black)]
+            node = SCNNode(geometry: geometry)
+        }
+        node.name = "ball:" + ball.id
         return node
     }
 }

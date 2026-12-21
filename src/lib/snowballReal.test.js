@@ -238,8 +238,8 @@ describe('throws travel exactly to the aim point with a predictable arc',()=>{
   expect(soft.radius).toBe(ballRadius);
   expect(cold.radius).toBeCloseTo(ballRadius*iceBallScale,6);
   expect(gold.radius).toBeCloseTo(ballRadius*iceBallScale,6);
-  expect(soft.radius).toBeLessThan(.07);
-  expect(cold.radius).toBeLessThan(.08);
+  expect(soft.radius).toBeCloseTo(.015,6);
+  expect(cold.radius).toBeCloseTo(.018,6);
   // The ball leaves the camera a little ahead of the lens, not against it.
   expect(distance(soft.origin,cameraBasis(camera).position)).toBeCloseTo(.4,6);
   // The renderer is told the kind, so the ice ball in flight is tinted ice.

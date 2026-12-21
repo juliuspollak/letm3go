@@ -23,13 +23,13 @@ export const minAimDistance=.6;
 export const maxAimDistance=24;
 export const fallbackAimDistance=3;
 export const maxSnowPatches=36;
-export const patchRadius=.11;
-export const splatRadius=.11;
+export const patchRadius=.065;
+export const splatRadius=.065;
 // Radius of the ball in flight (m). Kept small so it reads as a snowball and
 // does not fill the view as it leaves the camera; a charged ice ball is a little
 // bigger than a soft snowball but well under a hand's width.
-export const ballRadius=.05;
-export const iceBallScale=1.3;
+export const ballRadius=.015;
+export const iceBallScale=1.2;
 export const maxSplats=64;
 export const associateDistance=1.1;
 // A detected person only counts as a player when they are clearly closer to

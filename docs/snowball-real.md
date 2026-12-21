@@ -12,7 +12,7 @@ same room see the same snow and the same players. Classic Snowball is unchanged.
 3. **Hold** to charge (Classic `snowPower` tiers: snow → ice → gold) and
    **release** to throw. Holding past 1 s turns the throw into an **ice ball**
    (badge under the crosshair: HOLD → ICE → GOLD ICE; the ball in flight turns
-   pale blue, gold at the top tier) and past 2.4 s into gold ice. The ball flies
+   faceted blue, gold at the top tier) and past 2.4 s into gold ice. The ball flies
    a ballistic arc that ends exactly on the point under the crosshair.
 4. A person in the way is snowed (and scores, and is told they were hit); anything
    else leaves a snow splat pinned to that physical surface, where it stays for
@@ -55,7 +55,7 @@ not be aimed. The causes were in the aiming path, not in the AR plumbing:
 |---|---|---|
 | Aim | drag vector → fixed lift + steer | crosshair = screen centre = camera optical axis; native raycasts it (ARKit planes + LiDAR depth) and sends the surface point in every frame |
 | Trajectory | forward + lift + steer, gravity | exact ballistic solve `v = (aim − origin)/flight − ½·g·flight`, so the ball is at the aim point at `flight`; preview and ball use the same closed-form curve |
-| Charge | strength + steering | strength, speed (flatter arc) and Classic kind only; the landing point never moves. Past 1 s the throw is an ice ball, shown as a HOLD → ICE → GOLD ICE badge under the crosshair, a cyan/gold crosshair and a pale-blue/gold ball in flight |
+| Charge | strength + steering | strength, speed (flatter arc) and Classic kind only; the landing point never moves. Past 1 s the throw is an ice ball, shown as a HOLD → ICE → GOLD ICE badge under the crosshair, a cyan/gold crosshair and a faceted blue/gold ball in flight |
 | Surfaces | Vision saliency or **＋Target** | every throw lands on whatever the crosshair is on; snow becomes a splat pinned with an ARKit world anchor (`snowball.splat.<id>`), shared through ARKit collaboration |
 | Vision | people + objectness saliency | people only (moving targets + multiplayer player identification) |
 | UI | no crosshair, nameplates for people and objects, off-screen chips with metres, **＋Target**, detection mission text | crosshair, charge ring + HOLD/ICE/GOLD ICE badge, hit flash at the crosshair, player nameplate (name + ♥), simple mission text |
@@ -152,12 +152,12 @@ Matrices are 16-element column-major arrays (same layout as `simd_float4x4` and
 - **Landing.** The runtime steps the curve; a person capsule touched on the way
   is hit (`collide`), otherwise at `t = flight` the ball is placed exactly on the
   aim point and a splat is created there with the surface normal.
-- **Ball size and kind.** The ball in flight has radius `ballRadius` (0.05 m,
-  i.e. a 10 cm snowball) and leaves the camera 0.4 m ahead, so it does not fill
-  the view at release; a charged (ice) ball is `ballRadius · 1.3` (0.065 m).
+- **Ball size and kind.** The ball in flight has radius `ballRadius` (0.015 m,
+  i.e. a 3 cm snowball) and leaves the camera 0.4 m ahead, so it does not fill
+  the view at release; a charged (ice) ball is `ballRadius · 1.2` (0.018 m).
   `ballRow` carries `kind`, which the renderer uses to tint the ball (white
-  snow, pale blue ice, gold ice). The splat left on a surface is `splatRadius`
-  (0.11 m) whatever the charge.
+  snow, faceted blue ice, gold ice). The splat left on a surface is `splatRadius`
+  (0.065 m) whatever the charge.
 - **Tests that hold this down** (`src/lib/snowballReal.test.js`,
   `tests/native-snowball/main.swift`):
   - the centre-screen ray equals the camera forward vector for upright, yawed and

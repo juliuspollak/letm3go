@@ -201,8 +201,7 @@ describe('SnowballReal',()=>{
    const thrown=snowballAR.sync.mock.calls.flatMap(call=>call[0].balls||[]);
    expect(thrown.length).toBeGreaterThan(0);
    expect(thrown[0].kind).toBe('ice');
-   expect(thrown[0].radius).toBeLessThan(.08);
-   expect(thrown[0].radius).toBeGreaterThan(.03);
+   expect(thrown[0].radius).toBeCloseTo(.018,6);
   });
   expect(document.querySelector('.snow-real-kind')).toBeNull();
  });

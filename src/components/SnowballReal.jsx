@@ -293,6 +293,7 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
   function tick(now){
    if(chargeStart.current===null)return;
    const elapsed=Math.max(0,now-chargeStart.current);
+   if(snowPower(elapsed).kind!==snowPower(heldRef.current).kind)buzz();
    heldRef.current=elapsed;
    setHeldMs(elapsed);
    chargeFrame.current=requestAnimationFrame(tick);
@@ -354,7 +355,7 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
  function splat(ball){
   splatSeq.current+=1;
   const splat=makeSplat({
-   id:`splat-${globalThis.crypto?.randomUUID?.()??Date.now().toString(36)}-${splatSeq.current.toString(36)}`,
+   id:`splat-${ball.kind}-${globalThis.crypto?.randomUUID?.()??Date.now().toString(36)}-${splatSeq.current.toString(36)}`,
    point:ball.aim,normal:ball.normal,radius:Math.max(splatRadius,(ball.radius||0)*1.3),
   });
   void snowballAR.addSplat(splat);
