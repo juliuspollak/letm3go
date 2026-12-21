@@ -26,7 +26,7 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
  const [room,setRoom]=useState(null),[code,setCode]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const [now,setNow]=useState(Date.now);
- const active=useRef(true);
+ const active=useRef(true),refreshRoom=useRef(null);
  const {phase,seconds}=matchTime(room,now);
  const id=room?.id,invite=room?.code;
  const finished=phase==='finished';
@@ -35,9 +35,9 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
  useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
  useEffect(()=>{
   if(!id||confirmed)return;
-  let closed=false,reading=false;
+  let closed=false,reading=false,queued=false;
   async function refresh(){
-   if(reading)return;
+   if(reading){queued=true;return;}
    reading=true;
    try{
     const next=await snowRoom('state',invite);
@@ -53,11 +53,15 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
       setResume(null);setRoom(null);
      }
     }
-   }finally{reading=false;}
+   }finally{
+    reading=false;
+    if(queued&&!closed){queued=false;void refresh();}
+   }
   }
+  refreshRoom.current=refresh;
   const stop=followRoom(id,refresh);
   if(finished)void refresh();
-  return()=>{closed=true;stop();};
+  return()=>{closed=true;refreshRoom.current=null;stop();};
  },[id,invite,finished,confirmed,owner]);
  useEffect(()=>{
   if(!room?.starts||finished)return;
@@ -94,9 +98,14 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
   const target=hits[0];
   const power=Number.isInteger(me.life)?kind:null;
   const action=(fromAbove?'lob':'hit')+(power&&power!=='snow'?'_'+power:'');
-  const next=wave!==null?await splitShot(invite,hits,wave,undefined,power):await snowRoom(target.gift?'gift':action,invite,target.userId);
-  if(active.current)setRoom(old=>newerSnapshot(old,next));
-  return next;
+  try{
+   const next=wave!==null?await splitShot(invite,hits,wave,undefined,power):await snowRoom(target.gift?'gift':action,invite,target.userId);
+   if(active.current)setRoom(old=>newerSnapshot(old,next));
+   return next;
+  }catch(error){
+   if(error.timedOut&&active.current)void refreshRoom.current?.();
+   throw error;
+  }
  }
  const host=room&&room.me===room.host;
  const me=room?.players.find(p=>p.userId===room.me);

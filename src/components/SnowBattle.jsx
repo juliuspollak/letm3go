@@ -15,6 +15,20 @@ function resetInput(world,self,drag){
  self.held=0;
  self.dx=0;
 }
+function applyVitals(p,row,self,now){
+ const refill=p.spare&&row.spare===false;
+ const damaged=p.shieldHP>row.shieldHP||refill;
+ if(p.life>row.life||damaged){
+  p.hitUntil=now+380;
+  if(p===self){
+   if(damaged)shieldImpact(row.shieldHP===0||!!refill);
+   else buzz(35);
+  }
+ }
+ p.life=row.life;
+ p.shieldHP=row.shieldHP;
+ if(row.spare!==undefined)p.spare=row.spare;
+}
 function aim(drag,now){
  if(!drag)return {held:0,dx:0};
  const held=clamp(now-drag.start,1,3600);
@@ -40,6 +54,18 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
   simulation.current=structuredClone(initial);
   // The arena is mounted once per match. The simulation publishes immutable frames.
  },[initial]);
+ // A room poll can arrive before the frame that caused the damage.
+ useLayoutEffect(()=>{
+  const world=simulation.current;
+  if(room.revision==null||room.revision<=world.revision)return;
+  const self=world.pilots[me.userId];
+  world.revision=room.revision;
+  for(const row of room.players){
+   const p=world.pilots[row.userId];
+   if(p)applyVitals(p,row,self,performance.now());
+  }
+  if(!self.life)resetInput(world,self,drag);
+ },[room.revision,room.players,me.userId]);
  useLayoutEffect(()=>{
   const node=dialog.current;
   node.showModal();
@@ -71,14 +97,8 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
     const p=world.pilots[row.userId];
     if(!p)continue;
     const pos=unpack(row,p.side!==me.side);
-    if(p.life>row.life||p.shieldHP>row.shieldHP||p.spare&&!row.spare){
-     p.hitUntil=now+380;
-     if(p===self){
-      if(p.shieldHP>row.shieldHP||p.spare&&!row.spare)shieldImpact(row.shieldHP===0||!!(p.spare&&!row.spare));
-      else buzz(35);
-     }
-    }
-    Object.assign(p,{life:row.life,shieldHP:row.shieldHP,online:row.online,spare:row.spare});
+    applyVitals(p,row,self,now);
+    p.online=row.online;
     if(p!==self)p.goal=pos;
     else {
      if(!row.life||data.recovering)resetInput(world,self,drag);
@@ -92,7 +112,7 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
     const players=old.players.map(p=>{
      const row=data.players.find(q=>q.userId===p.userId);
      if(!row)return p;
-     return {...p,points:row.points,life:row.life,shieldHP:row.shieldHP,shield:row.shieldHP>0};
+     return {...p,points:row.points,life:row.life,shieldHP:row.shieldHP,shield:row.shieldHP>0,spare:row.spare};
     });
     return {...old,players,revision:data.revision};
    });

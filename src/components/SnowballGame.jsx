@@ -14,7 +14,7 @@ import {snowClock} from '../lib/snowClock.js';
 import {packSize,aimPoint,incomingDamage,attackDelay,advanceAttack,supplyBox,repairBox,baseCamp,resolveDefense,forestPack,bonusPower,groundContacts,groundShot,sling} from '../lib/snowDefense.js';
 import IceShield from './IceShield.jsx';
 import PersonAvatar from './PersonAvatar.jsx';
-import {maxChargeMs,chargedPull,snowPath,snowPower,playerRoute,skyRoute,compactSky,targetPosition,mirrorFor,createVolley,soloVolley,challenges,shieldHealth,maxLife,shieldStrength,ballScale} from '../lib/snowball.js';
+import {maxChargeMs,chargedPull,snowPath,snowPower,playerRoute,skyRoute,compactSky,targetPosition,mirrorFor,shotHistory,validContacts,createVolley,soloVolley,challenges,shieldHealth,maxLife,shieldStrength,ballScale} from '../lib/snowball.js';
 import {sendSnowball} from '../lib/notifications.js';
 import SnowOnline from './SnowOnline.jsx';
 import SnowballReal from './SnowballReal.jsx';
@@ -83,10 +83,11 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  const [power,setPower]=useState(null),[streak,setStreak]=useState(0);
  const [camp,renderCamp]=useState(baseCamp);
  // React may batch a landing and a player hit into one render.
- const latestCamp=useRef(baseCamp);
+ const latestCamp=useRef(baseCamp),recordScene=useRef(null);
  const setCamp=useCallback(update=>{
   const next=typeof update==='function'?update(latestCamp.current):update;
   if(next.impact?.broken&&next.impact!==latestCamp.current.impact)shieldImpact(next.cover===0);
+  if(next!==latestCamp.current)recordScene.current?.(next);
   latestCamp.current=next;
   renderCamp(next);
  },[]);
@@ -145,6 +146,7 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  },[active,camp.steps,camp.phase,camp.wave,clock,setCamp]);
  useLayoutEffect(()=>{
   if(!lost)return;
+  recordScene.current=null;
   shot.current++;
   cancelAnimationFrame(animation.current);
   cancelAnimationFrame(chargeFrame.current);
@@ -225,8 +227,9 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  },[]);
  // Keep a single movement loop through pull and projectile updates.
  const routes=useRef(targets);
+ const collisionKey=JSON.stringify(targets.map(t=>[t.userId,t.life,t.hp,t.x,t.y,t.drift,t.bob,t.phase,t.rate,t.radius]));
  useLayoutEffect(()=>{routes.current=targets;});
- const routeKey=JSON.stringify(targets.map(t=>[t.userId,t.x,t.y,t.drift,t.bob,t.phase]));
+ useLayoutEffect(()=>{recordScene.current?.(latestCamp.current);},[collisionKey]);
  useLayoutEffect(()=>{
   const nodes=field.current.querySelectorAll('.snow-target');
   let token;
@@ -244,7 +247,7 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
   document.addEventListener('visibilitychange',resume);
   resume();
   return()=>{document.removeEventListener('visibilitychange',resume);cancelAnimationFrame(token);};
- },[routeKey,still,frozenAt,pausedMs,clock,lost,cleared]);
+ },[collisionKey,still,frozenAt,pausedMs,clock,lost,cleared]);
  useEffect(()=>()=>{cancelAnimationFrame(animation.current);cancelAnimationFrame(chargeFrame.current);shot.current++;},[]);
  function beginCharge(){
   if(chargeStart.current!==null)return;
@@ -288,31 +291,34 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
   setPower(launch.kind);
   const id=++shot.current;
   const advance=forward?null:createVolley(size,aimed,start-pausedMs,launch,mirror,!online);
-  let terrainCamp,terrain=[];
+  function scene(state){
+   if(online)return routes.current;
+   const terrain=[...forestPack(size,state,still),supplyBox(size,state),repairBox(size,state)]
+    .filter(Boolean).map(t=>({...t,clockOffset:pausedMs}));
+   return [...terrain,...routes.current];
+  }
+  const history=shotHistory(scene(latestCamp.current));
+  recordScene.current=state=>history.record(clock.time(),scene(state));
   if(!online)setThrows(n=>n+1);
   async function step(stamp){
    if(id!==shot.current||!latestCamp.current.hearts)return;
    if(clock.paused){animation.current=requestAnimationFrame(step);return;}
    const now=clock.time(stamp);
    if(field.current?.clientWidth!==width||field.current?.clientHeight!==height){
-    setFlight(null);setPower(null);setMessage('Screen changed. Take another shot.');return;
+    recordScene.current=null;setFlight(null);setPower(null);setMessage('Screen changed. Take another shot.');return;
    }
    const index=Math.max(0,Math.floor((now-start)/launch.frameMs));
    const current=latestCamp.current;
-   if(!online&&current!==terrainCamp){
-    terrainCamp=current;
-    terrain=[...forestPack(size,current,still),supplyBox(size,current),repairBox(size,current)]
-     .filter(Boolean).map(t=>({...t,clockOffset:pausedMs}));
-   }
-   const volley=low??advance(index,online?routes.current:[...terrain,...routes.current]);
+   const volley=low??advance(index,time=>history.at(time+pausedMs));
    const {frames,splitAt,fromAbove}=volley;
    const split=splitAt>=0;
-   if(index<frames.length){
+   if(forward?index<frames.length-1:!volley.finished){
     const divided=split&&index>=splitAt;
     const trail=(divided||forward)&&!still?frames.slice(Math.max(0,splitAt,index-7),index):[];
     setFlight({balls:frames[Math.max(0,index)],split:divided,mirror,trail});
     animation.current=requestAnimationFrame(step);return;
    }
+   recordScene.current=null;
    setFlight(null);setPower(null);
    function thaw(){
     if(still||(online?height<400:compactSky(height)))setTurn(value=>value+1);
@@ -320,11 +326,13 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
     setFrozenAt(null);
    }
    if(online&&split)setUsedWave(wave);
-   const contacts=forward?groundContacts(frames,terrain,start,launch):volley.hits;
+   const landed=start+(frames.length-1)*launch.frameMs;
+   const contacts=forward?groundContacts(frames,history.at(landed).filter(t=>t.forest||t.crate),start,launch):
+    validContacts(volley.hits,routes.current);
    const hits=contacts.filter(t=>!t.forest&&!t.crate);
-   const points=forward?[{...frames.at(-1)[0],at:start+(frames.length-1)*launch.frameMs}]:volley.impacts;
+   const points=forward?[{...frames.at(-1)[0],at:landed}]:volley.impacts;
    const interrupted=!online&&hits.some(t=>!t.gift&&t.userId===chargingId.current);
-   const defense=online?null:resolveDefense(current,camp.wave,size,still,points,contacts,launch,now);
+   const defense=online?null:resolveDefense(current,camp.wave,size,still,points,contacts,launch,landed,history.at);
    if(defense?.stale){thaw();setMessage(defense.report);return;}
    if(defense){
     // An incoming projectile may have landed while our shot was in flight.

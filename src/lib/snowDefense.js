@@ -108,34 +108,37 @@ export function forestPack(size,camp,still){
 }
 // Measure from the creature's body edge. Multiple mirror impacts in a
 // single volley only apply the strongest shock to each surviving crawler.
-export function shockwave(points,pack,hits,power,now){
+export function shockwave(points,pack,hits,power,now,targetsAt){
  const inner=power.blast||0;
  const radius=inner+(power.kind==='perfect'?92:power.kind==='ice'?78:65);
- const damage={};
+ const damage={},times={};
  for(const t of pack){
   if(hits.some(h=>h.forest&&h.id===t.id))continue;
-  const gap=Math.min(...points.map(q=>{
+  let gap=Infinity;
+  for(const q of points){
    const at=q.at??now;
-   if(t.steps===3&&at<t.since)return Infinity;
-   const p=forestPose(t,at);
-   return Math.hypot(q.x-p.x,q.y-p.y)-p.radius;
-  }));
+   const enemy=targetsAt?targetsAt(at).find(e=>e.forest&&e.id===t.id):t;
+   if(!enemy||enemy.steps===3&&at<enemy.since)continue;
+   const p=forestPose(enemy,at);
+   const distance=Math.hypot(q.x-p.x,q.y-p.y)-p.radius;
+   if(distance<gap){gap=distance;times[t.id]=at;}
+  }
   if(gap>=radius)continue;
   const strength=1-Math.max(0,gap-inner)/(radius-inner);
   damage[t.id]=Math.round(6+strength*(power.blast?35:27));
  }
- return {radius,damage};
+ return {radius,damage,times};
 }
 // Resolve contact, splash damage and rewards from the same impact-time snapshot.
 // Crawler IDs are local to a wave, so an old projectile cannot hit replacements.
-export function resolveDefense(camp,wave,size,still,points,hits,launch,now){
+export function resolveDefense(camp,wave,size,still,points,hits,launch,now,targetsAt){
  if(camp.wave!==wave)return {next:camp,bonus:0,report:'Wave cleared',radius:0,stale:true};
  const contacts=hits.filter(t=>!t.forest||!camp.down.includes(t.id));
  const pack=forestPack(size,camp,still);
- const shock=shockwave(points,pack,contacts,launch,now);
- return {...defend(camp,contacts,now,shock.damage),radius:shock.radius,contact:contacts.length>0};
+ const shock=shockwave(points,pack,contacts,launch,now,targetsAt);
+ return {...defend(camp,contacts,now,shock.damage,shock.times),radius:shock.radius,contact:contacts.length>0};
 }
-export function defend(camp,hits,now,damage={}){
+export function defend(camp,hits,now,damage={},times={}){
  const aliveIds=livingRaiders(camp);
  const killed=[...new Set(hits.filter(t=>t.forest).map(t=>t.id??0).filter(id=>aliveIds.includes(id)))];
  const blocks=wallBlocks(camp);
@@ -152,7 +155,7 @@ export function defend(camp,hits,now,damage={}){
   const health=Math.max(0,(camp.wounds[id]?.health??100)-amount);
   if(!health)killed.push(id);
   else{
-   next.wounds[id]={health,amount,at:now};
+   next.wounds[id]={health,amount,at:times[id]??now};
    chipped+=amount;
   }
  }

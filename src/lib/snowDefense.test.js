@@ -231,3 +231,13 @@ it('uses the upgraded landing time for moving contacts and shock damage',()=>{
  expect(groundContacts(frames,[near],0,power)).toEqual([]);
  expect(groundContacts(frames,[near],0,bonusPower(power,{blast:true}))).toEqual([near]);
 });
+
+it('measures each shard blast against its own phase and timestamps only the strongest wound',()=>{
+ const size={width:390,height:650},camp={...baseCamp,steps:1,since:900};
+ const pack=forestPack(size,camp,true);
+ const earlier={...pack[0],x:290,y:135,radius:12};
+ const result=resolveDefense(camp,0,size,true,[{x:305,y:135,at:500},{x:10,y:10,at:1050}],[],
+  snowPower(0),1250,at=>at<900?[earlier]:pack);
+ expect(result.next.wounds[0]).toMatchObject({at:500});
+ expect(result.next.wounds[1]).toBeUndefined();
+});

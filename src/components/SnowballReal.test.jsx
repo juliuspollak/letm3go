@@ -309,7 +309,7 @@ it('keeps the streak unchanged through rejected and failed Real hits',async()=>{
  const rpc=vi.spyOn(api,'realRoom').mockResolvedValue(room);
  const follow=vi.spyOn(roomApi,'followRoom').mockReturnValue(()=>{});
  const submit=vi.fn().mockResolvedValueOnce({...room,blocked:true,award:0})
-  .mockRejectedValueOnce(Error('Offline')).mockResolvedValueOnce({...room,revision:3,blocked:false,award:10,
+  .mockRejectedValueOnce(Object.assign(Error('Offline'),{timedOut:true})).mockResolvedValueOnce({...room,revision:3,blocked:false,award:10,
    players:[room.players[0],{...room.players[1],life:5}]});
  const register=vi.spyOn(api,'registerThrow').mockReturnValue(submit);
  try{
@@ -326,6 +326,10 @@ it('keeps the streak unchanged through rejected and failed Real hits',async()=>{
    await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent(label));
    expect(document.querySelector('.snow-score b')).toBeNull();
    expect(snowballAR.notifyHit).toHaveBeenCalledTimes(i===2?1:0);
+   if(i===1){
+    expect(rpc).toHaveBeenLastCalledWith('state',room.code);
+    expect(submit).toHaveBeenCalledTimes(2);
+   }
   }
  }finally{cleanup();register.mockRestore();rpc.mockRestore();follow.mockRestore();}
 });

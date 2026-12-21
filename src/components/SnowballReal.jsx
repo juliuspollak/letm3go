@@ -40,7 +40,7 @@ export default function SnowballReal({owner,photos,onBack,onClose}){
  const [resume,setResume]=useState(()=>previousRoom(owner&&'real:'+owner));
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
  const [now,setNow]=useState(()=>Date.now());
- const active=useRef(true);
+ const active=useRef(true),refreshRoom=useRef(null);
  const id=room?.id,invite=room?.code;
  const {phase,seconds}=matchTime(room,now);
  const finished=phase==='finished';
@@ -49,9 +49,9 @@ export default function SnowballReal({owner,photos,onBack,onClose}){
  useEffect(()=>{active.current=true;return()=>{active.current=false;};},[]);
  useEffect(()=>{
   if(!id||confirmed)return;
-  let closed=false,reading=false;
+  let closed=false,reading=false,queued=false;
   async function refresh(){
-   if(reading)return;
+   if(reading){queued=true;return;}
    reading=true;
    try{
     const next=await realRoom('state',invite);
@@ -67,11 +67,15 @@ export default function SnowballReal({owner,photos,onBack,onClose}){
       setResume(null);setRoom(null);
      }
     }
-   }finally{reading=false;}
+   }finally{
+    reading=false;
+    if(queued&&!closed){queued=false;void refresh();}
+   }
   }
+  refreshRoom.current=refresh;
   const stop=followRoom(id,refresh);
   if(finished)void refresh();
-  return()=>{closed=true;stop();};
+  return()=>{closed=true;refreshRoom.current=null;stop();};
  },[id,invite,finished,confirmed,owner]);
  useEffect(()=>{
   if(!room?.starts||finished)return;
@@ -103,7 +107,9 @@ export default function SnowballReal({owner,photos,onBack,onClose}){
   exit();
  }
  function scored(next){
-  if(active.current)setRoom(old=>newerSnapshot(old,next));
+  if(!active.current)return;
+  if(!next){void refreshRoom.current?.();return;}
+  setRoom(old=>newerSnapshot(old,next));
  }
  const supported=snowballAR.available();
  const local=room?.players.find(p=>p.userId===room.me);
@@ -362,6 +368,7 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
    }
    setMessage(outcome.message);
   }catch(e){
+   if(alive.current&&e?.timedOut)onContact(null);
    if(alive.current)setMessage(e?.message||'Hit not confirmed. Check your connection.');
   }finally{pending.current=false;}
  }

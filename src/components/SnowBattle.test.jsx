@@ -42,3 +42,27 @@ it('clears charge on capture loss, system interruption and background without fi
   expect(read().input).toBe('move');
  }
 });
+
+it('applies polled knockout before older simulation responses and clears pending fire',()=>{
+ HTMLDialogElement.prototype.showModal=vi.fn();
+ HTMLDialogElement.prototype.close=vi.fn();
+ vi.stubGlobal('matchMedia',()=>({matches:false}));
+ vi.stubGlobal('requestAnimationFrame',()=>1);
+ vi.stubGlobal('cancelAnimationFrame',()=>{});
+ const vibrate=vi.fn();
+ vi.stubGlobal('navigator',{vibrate});
+ const players=['blue','red'].map(side=>({userId:side,name:side,side,life:6,points:0,shieldHP:3,x:180,y:460,dx:0,held:0}));
+ const setRoom=vi.fn();
+ const arena=room=><SnowBattle room={room} me={room.players[0]} setRoom={setRoom} photos={{}}/>;
+ const {rerender,container}=render(arena({id:'r',revision:1,players}));
+ const [,read,receive]=syncBattle.mock.calls.at(-1);
+ act(()=>receive({accepted:true,players,balls:[],revision:1},0));
+ const out=[{...players[0],life:0,shieldHP:0},players[1]];
+ rerender(arena({id:'r',revision:3,players:out}));
+ act(()=>receive({accepted:true,players,balls:[],revision:2},0));
+ expect(setRoom).toHaveBeenCalledOnce();
+ expect(container.querySelector('.pilot.local')).toBeNull();
+ expect(read().input).toBe('move');
+ act(()=>receive({accepted:true,players:out,balls:[],revision:3},0));
+ expect(vibrate.mock.calls).toEqual([[55]]);
+});

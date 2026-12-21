@@ -75,3 +75,17 @@ it('aborts a stalled scoring request without replaying the shot',async()=>{
   expect(client.rpc).toHaveBeenCalledOnce();
  }finally{vi.useRealTimers();}
 });
+
+it('bounds a request still awaiting authentication and ignores late success',async()=>{
+ vi.useFakeTimers();
+ try{
+  let finish;
+  const client={rpc:vi.fn(()=>({abortSignal:()=>new Promise(resolve=>{finish=resolve;})}))};
+  const pending=expect(snowRoom('hit','ABCDEF','target',client)).rejects.toMatchObject({timedOut:true});
+  await vi.advanceTimersByTimeAsync(8000);
+  await pending;
+  finish({data:{now:new Date().toISOString(),award:10}});
+  expect(client.rpc).toHaveBeenCalledOnce();
+  expect(vi.getTimerCount()).toBe(0);
+ }finally{vi.useRealTimers();}
+});

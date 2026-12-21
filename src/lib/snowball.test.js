@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {skyRoute,playerRoute,targetPosition,circuitMs,ballScale,chargedPull,snowPath,snowPower,snowReward,mirrorFor,createVolley,snowVolley,soloVolley} from './snowball.js';
+import {skyRoute,playerRoute,targetPosition,circuitMs,ballScale,chargedPull,snowPath,snowPower,snowReward,mirrorFor,shotHistory,validContacts,createVolley,snowVolley,soloVolley} from './snowball.js';
 import {sendSnowball} from './notifications.js';
 it.each([[320,430],[390,650],[430,780]])('can reach each target on a %i wide field',(width,height)=>{
  const targets=[1/6,1/2,5/6].map((part,i)=>({x:width*part,y:height*(i%2?.31:.19),radius:29}));
@@ -210,4 +210,33 @@ it('checks live contacts across skipped frames and ignores targets that left the
  const outgoing=createVolley(size,pull,100,power);
  outgoing(25,[target]);
  expect(outgoing(Infinity,[{...target,x:10}]).hits).toEqual([]);
+});
+
+it('samples the scene at each skipped physics step across movement transitions',()=>{
+ const size={width:390,height:650},pull={x:0,y:75},power=snowPower(0);
+ const point=snowPath(size,pull,[]).points[30];
+ const enemy={...point,forest:true,id:1,radius:3},away={...enemy,x:10};
+ const history=shotHistory([away]);
+ history.record(26*power.frameMs,[enemy]);
+ history.record(35*power.frameMs,[away]);
+ const delayed=createVolley(size,pull,0,power)(50,history.at);
+ expect(delayed.hits).toEqual([enemy]);
+ expect(delayed.impacts[0].at).toBeLessThan(35*power.frameMs);
+ const entering=shotHistory([away]);
+ entering.record(35*power.frameMs,[enemy]);
+ expect(createVolley(size,pull,0,power)(50,entering.at).hits).toEqual([]);
+});
+
+it('keeps mirror contacts by identity through movement and drops departed or eliminated opponents',()=>{
+ const size={width:390,height:650},power=snowPower(0),mirror=mirrorFor(size,0);
+ const players=['a','b','c'].map((userId,i)=>({userId,x:65+i*130,y:130,radius:29,life:3}));
+ const step=createVolley(size,{x:0,y:67},0,power,mirror);
+ const first=step(35,players);
+ expect(first.splitAt).toBeGreaterThan(0);
+ const moved=players.map(p=>({...p,x:p.x+2}));
+ const volley=step(Infinity,moved);
+ expect(volley.hits.map(p=>p.userId).sort()).toEqual(['a','b','c']);
+ const remaining=validContacts(volley.hits,[{...moved[0],x:90},{...moved[1],life:0}]);
+ expect(remaining.map(p=>p.userId)).toEqual(['a']);
+ expect(soloVolley(remaining,power,0,{},0).award).toBe(10);
 });

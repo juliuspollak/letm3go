@@ -2057,18 +2057,49 @@ public class BattleFeedbackPlugin: CAPPlugin, CAPBridgedPlugin {
     private var engine: CHHapticEngine?
     private var player: CHHapticPatternPlayer?
 
+    public override func load() {
+        NotificationCenter.default.addObserver(self, selector: #selector(suspendFeedback),
+            name: UIApplication.willResignActiveNotification, object: nil)
+    }
+
+    @objc private func suspendFeedback() {
+        queue.async { [weak self] in self?.releaseEngine() }
+    }
+
+    private func releaseEngine() {
+        try? player?.stop(atTime: CHHapticTimeImmediate)
+        player = nil
+        engine?.stop(completionHandler: nil)
+        engine = nil
+    }
+
+    private func feedbackEngine() throws -> CHHapticEngine {
+        if let engine { return engine }
+        let created = try CHHapticEngine()
+        created.playsHapticsOnly = true
+        created.isAutoShutdownEnabled = true
+        // An interruption can finish after a new engine has replaced this one.
+        let invalidate = { [weak self, weak created] in
+            self?.queue.async { [weak self, weak created] in
+                guard let self, let created, self.engine === created else { return }
+                self.player = nil
+                self.engine = nil
+            }
+        }
+        created.stoppedHandler = { _ in invalidate() }
+        created.resetHandler = { invalidate() }
+        engine = created
+        return created
+    }
+
     @objc func impact(_ call: CAPPluginCall) {
         let heavy = call.getBool("heavy") == true
-        queue.async { [self] in
-            if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
-                do {
-                    if engine == nil {
-                        let created = try CHHapticEngine()
-                        created.playsHapticsOnly = true
-                        created.isAutoShutdownEnabled = true
-                        engine = created
-                    }
-                    if let engine {
+        DispatchQueue.main.async { [self] in
+            guard UIApplication.shared.applicationState == .active else { call.resolve(); return }
+            queue.async { [self] in
+                if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+                    do {
+                        let engine = try feedbackEngine()
                         try engine.start()
                         let event = CHHapticEvent(eventType: heavy ? .hapticContinuous : .hapticTransient,
                             parameters: [
@@ -2076,22 +2107,22 @@ public class BattleFeedbackPlugin: CAPPlugin, CAPBridgedPlugin {
                                 CHHapticEventParameter(parameterID: .hapticSharpness, value: heavy ? 0.35 : 0.85)
                             ], relativeTime: 0, duration: heavy ? 0.13 : 0)
                         let pattern = try CHHapticPattern(events: [event], parameters: [])
-                        player = try engine.makePlayer(with: pattern)
-                        try player?.start(atTime: CHHapticTimeImmediate)
-                        #if DEBUG
-                        print("BattleFeedback started heavy=\(heavy)")
-                        #endif
+                        let next = try engine.makePlayer(with: pattern)
+                        try? player?.stop(atTime: CHHapticTimeImmediate)
+                        try next.start(atTime: CHHapticTimeImmediate)
+                        player = next
                         call.resolve()
                         return
+                    } catch {
+                        releaseEngine()
                     }
-                } catch {
-                    player = nil
-                    engine = nil
                 }
-            }
-            DispatchQueue.main.async {
-                UIImpactFeedbackGenerator(style: heavy ? .heavy : .medium).impactOccurred()
-                call.resolve()
+                DispatchQueue.main.async {
+                    if UIApplication.shared.applicationState == .active {
+                        UIImpactFeedbackGenerator(style: heavy ? .heavy : .medium).impactOccurred()
+                    }
+                    call.resolve()
+                }
             }
         }
     }

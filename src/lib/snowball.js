@@ -126,6 +126,24 @@ export function mirrorFor({width,height},wave){
  return {mirror:true,x:width*(.5+side*.105),y:Math.min(height*.56,height-163),radius:24};
 }
 
+// Keep only transitions during one flight. A delayed frame can span several
+// enemy phases, and separate shards can land on either side of a transition.
+export function shotHistory(initial){
+ const changes=[{at:-Infinity,targets:initial}];
+ return {
+  record(at,targets){changes.push({at,targets});},
+  at(time){
+   let i=changes.length-1;
+   while(i>0&&changes[i].at>time)i--;
+   return changes[i].targets;
+  }
+ };
+}
+
+export function validContacts(hits,roster){
+ return hits.filter(t=>t.forest||t.crate||roster.some(p=>t.gift?p.gift:p.userId===t.userId&&p.life!==0));
+}
+
 // Advance through every physics sample, even if the display dropped a frame.
 // Only the launch and mirror are fixed. Each tick supplies the current targets.
 export function createVolley(size,pull,startMs,power,mirror,ground=false){
@@ -144,9 +162,10 @@ export function createVolley(size,pull,startMs,power,mirror,ground=false){
    impacts.push({x:pos.x,y:pos.y,at:time+(target.clockOffset||0)});
   }
  }
- function advance(index,targets){
+ function advance(index,source){
   while(!finished&&frames.length<=index){
    const n=frames.length,time=startMs+n*power.frameMs;
+   const targets=typeof source==='function'?source(time):source;
    if(!branches){
     const point=arc[n],{x,y}=point;
     const falling=n>0&&y>arc[n-1].y;
@@ -183,7 +202,7 @@ export function createVolley(size,pull,startMs,power,mirror,ground=false){
    frames.push(frame);
    finished=i===62||!branches.some(b=>b.alive);
   }
-  return {frames,hits,splitAt,fromAbove,impacts};
+  return {frames,hits,splitAt,fromAbove,impacts,finished};
  }
  return advance;
 }

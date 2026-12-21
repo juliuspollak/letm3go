@@ -4,8 +4,15 @@ import {supabase} from './supabase.js';
 // Never retry a scoring request, as it may already have reached the server.
 export async function roomRequest(request){
  const controller=new AbortController();
- const timer=setTimeout(()=>controller.abort(),8000);
- try{return await request.abortSignal(controller.signal);}
+ // Token refresh happens before fetch observes the abort signal.
+ let timer;
+ const timeout=new Promise((_,reject)=>{
+  timer=setTimeout(()=>{
+   reject(Object.assign(Error('Connection interrupted. Checking room state…'),{timedOut:true}));
+   controller.abort();
+  },8000);
+ });
+ try{return await Promise.race([request.abortSignal(controller.signal),timeout]);}
  finally{clearTimeout(timer);}
 }
 
