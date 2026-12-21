@@ -17,5 +17,7 @@ export function forestImpact(point,size,kind,id,burst=false){
  const x=point.x/size.width,y=point.y/size.height;
  const scale=(burst?1.6:kind==='perfect'?1.42:kind==='ice'?1.18:1)*Math.max(.72,Math.min(1.25,y*1.65));
  const tree=y<.51&&(x<.32||x>.68);
- return {x,y,kind,id,burst,scale,tree};
+ // Keep permanent dents on the snow below the canopy, even for high hits.
+ const depth=Math.max(0,Math.min(1,(y-.435)/.15));
+ return {x,y,kind,id,burst,scale,tree,depth,groundY:Math.max(.46,y+.022*(1-depth))};
 }

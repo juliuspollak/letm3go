@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {playerRoute,targetPosition,circuitMs,ballScale,chargedPull,snowPath,snowPower,snowReward,mirrorFor,snowVolley,soloVolley} from './snowball.js';
+import {skyRoute,playerRoute,targetPosition,circuitMs,ballScale,chargedPull,snowPath,snowPower,snowReward,mirrorFor,snowVolley,soloVolley} from './snowball.js';
 import {sendSnowball} from './notifications.js';
 it.each([[320,430],[390,650],[430,780]])('can reach each target on a %i wide field',(width,height)=>{
  const targets=[1/6,1/2,5/6].map((part,i)=>({x:width*part,y:height*(i%2?.31:.19),radius:29}));
@@ -180,5 +180,20 @@ it('rotates slots between shots when the field is too short for crossing paths',
   const players=[0,1,2].map(i=>playerRoute(size,i,3,false,turn));
   expect(new Set(players.map(t=>t.x)).size).toBe(3);
   expect(players.every(t=>targetPosition(t,3000)===t)).toBe(true);
+ }
+});
+
+it.each([[320,465],[375,564],[390,620],[390,741],[430,829]])('keeps solo bubbles and labels above emerging crawlers at %i × %i',(width,height)=>{
+ for(const still of [true,false]){
+  const routes=[0,1,2].map(i=>skyRoute({width,height},i,3,still,0));
+  for(let ms=0;ms<circuitMs;ms+=100){
+   const positions=routes.map(route=>targetPosition(route,ms));
+   for(const [i,p] of positions.entries()){
+    expect(p.y+72).toBeLessThan(height*.414-20);
+    for(const other of positions.slice(i+1)){
+     expect(Math.hypot(p.x-other.x,p.y-other.y)).toBeGreaterThan(88);
+    }
+   }
+  }
  }
 });

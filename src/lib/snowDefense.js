@@ -1,6 +1,9 @@
-export const baseCamp={cover:6,hearts:3,wait:2,steps:0,wave:0,phase:'waiting',down:[],shooter:0,charges:0,crates:0,crateWait:0};
+export const baseCamp={wounds:{},cover:6,hearts:3,wait:2,steps:0,wave:0,phase:'waiting',down:[],shooter:0,charges:0,crates:0,crateWait:0};
+export function packSize(wave){
+ return Math.min(4,2+wave);
+}
 export function livingRaiders(camp){
- const count=1+camp.wave%3;
+ const count=packSize(camp.wave);
  return Array.from({length:count},(_,id)=>id).filter(id=>!camp.down.includes(id));
 }
 export function bonusPower(power,camp){
@@ -22,7 +25,7 @@ export function attackDelay(steps,phase){
  return 1450+steps*260;
 }
 export function aimPoint(camp,roll){
- const accuracy=[0,.76,.60,.44][camp.steps];
+ const accuracy=camp.lastMiss?1:Math.min(.94,[0,.90,.78,.62][camp.steps]+camp.wave*.03);
  if(roll>=accuracy)return {miss:true,x:(roll>(1+accuracy)/2?1:-1)*126,y:-83};
  const n=camp.cover-1;
  return n<0?{x:0,y:0}:{x:[-52,11,64,-64,-12,52][n],y:n>=3?-76:-52};
@@ -33,12 +36,16 @@ export function advanceAttack(camp,now,roll=.5){
  if(camp.phase==='approach')return {...camp,phase:'draw',drawAt:now,aim:aimPoint(camp,roll)};
  if(camp.phase==='draw')return {...camp,phase:'flight',launched:now};
  const steps=Math.max(1,camp.steps-1);
- const hit=!camp.aim.miss;
+
  const alive=livingRaiders(camp);
  const shooter=alive[(alive.indexOf(camp.shooter)+1)%alive.length];
  return {...camp,steps,shooter,phase:'approach',since:camp.steps===1?camp.since:now,
-  cover:Math.max(0,camp.cover-Number(hit)),hearts:camp.hearts-Number(hit&&!camp.cover),
-  impact:{at:now,...camp.aim,shield:hit&&!!camp.cover,broken:hit&&!!camp.cover}};
+  lastMiss:!!camp.aim.miss,...incomingDamage(camp,camp.aim,now)};
+}
+export function incomingDamage(camp,aim,now){
+ const hit=!aim.miss;
+ return {cover:Math.max(0,camp.cover-Number(hit)),hearts:Math.max(0,camp.hearts-Number(hit&&!camp.cover)),
+  impact:{at:now,...aim,shield:hit&&!!camp.cover,broken:hit&&!!camp.cover}};
 }
 const weapons=[
  {name:'Sling',color:'#e99c50'},
@@ -67,19 +74,54 @@ export function forestTarget({width,height},{steps,wave,since},still=false){
 }
 export function forestPack(size,camp,still){
  if(!camp.steps)return [];
- const count=1+camp.wave%3;
+ const count=packSize(camp.wave);
  return livingRaiders(camp).map(id=>{
-  const target=forestTarget(size,{...camp,wave:camp.wave+id},still);
-  const mini=p=>p&&({...p,radius:p.radius*(count===2?.76:.64),
-   x:id===2?size.width*.5:p.x,y:id===2?p.y-size.height*.045:p.y});
-  if(count===1)return {...target,id};
+  const target={...forestTarget(size,{...camp,wave:camp.wave+id},still),wound:camp.wounds[id]};
+  // Fixed lanes keep survivors in place when a neighbour is eliminated.
+  const mini=p=>{
+   if(!p)return null;
+   const inner=id>=2;
+   const distance=Math.abs(p.x/size.width-.5);
+   const spread=count===4?Math.min(.36,distance+.09)/(inner?3:1):inner?0:distance;
+   return {...p,radius:p.radius*(count===2?.76:count===3?.64:.56),
+    x:size.width*(.5+target.side*spread),
+    y:p.y+(inner?Math.min(size.height*.035,18):0)};
+  };
   return {...target,...mini(target),from:mini(target.from),id};
  });
 }
-export function defend(camp,hits,now){
+// Measure from the creature's body edge. Multiple mirror impacts in a
+// single volley only apply the strongest shock to each surviving crawler.
+export function shockwave(points,pack,hits,power,now){
+ const inner=power.blast||0;
+ const radius=inner+(power.kind==='perfect'?92:power.kind==='ice'?78:65);
+ const damage={};
+ for(const t of pack){
+  if(hits.some(h=>h.forest&&h.id===t.id))continue;
+  const p=forestPose(t,now);
+  const gap=Math.min(...points.map(q=>Math.hypot(q.x-p.x,q.y-p.y)))-p.radius;
+  if(gap>=radius)continue;
+  const strength=1-Math.max(0,gap-inner)/(radius-inner);
+  damage[t.id]=Math.round(6+strength*(power.blast?35:27));
+ }
+ return {radius,damage};
+}
+export function defend(camp,hits,now,damage={}){
  const killed=[...new Set(hits.filter(t=>t.forest).map(t=>t.id??0))];
  const cover=Math.min(6,camp.cover+Number(hits.some(t=>t.gift)));
  const next={...camp,cover,charges:Math.max(0,camp.charges-1)};
+ next.wounds={...camp.wounds};
+ let chipped=0;
+ for(const [key,amount] of Object.entries(damage)){
+  const id=Number(key);
+  if(killed.includes(id)||camp.down.includes(id))continue;
+  const health=Math.max(0,(camp.wounds[id]?.health??100)-amount);
+  if(!health)killed.push(id);
+  else{
+   next.wounds[id]={health,amount,at:now};
+   chipped+=amount;
+  }
+ }
  const crate=hits.some(t=>t.crate);
  next.crateWait=crate?3:Math.max(0,camp.crateWait-1);
  if(crate)Object.assign(next,{crates:camp.crates+1,blast:true});
@@ -88,7 +130,7 @@ export function defend(camp,hits,now){
   next.down=[...camp.down,...killed];
   const alive=livingRaiders(next);
   if(!alive.length){
-   Object.assign(next,{steps:0,wave:camp.wave+1,phase:'waiting',wait:1,down:[],shooter:0,
+   Object.assign(next,{steps:0,wave:camp.wave+1,phase:'waiting',wait:1,down:[],shooter:0,wounds:{},
     boost:camp.wave%2?'Turbo':'Blast',charges:camp.wave%2?3:0,blast:true});
   }else if(killed.includes(camp.shooter)){
    next.shooter=alive[0];
@@ -98,7 +140,7 @@ export function defend(camp,hits,now){
   next.wait=Math.max(0,camp.wait-1);
   if(!next.wait)Object.assign(next,{steps:3,phase:'approach',since:now});
  }
- const report=[crate?(camp.crates?'Wider blast unlocked':'Giant snowballs + blast unlocked'):'',
+ const report=[chipped?'Shockwave · −'+chipped+' HP':'',crate?(camp.crates?'Wider blast unlocked':'Giant snowballs + blast unlocked'):'',
   bonus?(next.steps?'Raider down!':next.boost==='Turbo'?'Turbo · 3 shots':'Blast unlocked')+' +'+bonus:'',
   cover>camp.cover?'Wall repaired!':''].filter(Boolean).join(' · ');
  return {next,report,bonus};

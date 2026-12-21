@@ -1,109 +1,116 @@
-import {Scene,Group,Mesh,OrthographicCamera,WebGLRenderer,MeshStandardMaterial,
- SphereGeometry,TubeGeometry,CatmullRomCurve3,Vector3,DirectionalLight,HemisphereLight} from 'three';
+import {BufferGeometry,Float32BufferAttribute,Scene,Group,Mesh,OrthographicCamera,
+ WebGLRenderer,MeshStandardMaterial,MeshBasicMaterial,TextureLoader,SRGBColorSpace,
+ CylinderGeometry,Vector3,DirectionalLight,HemisphereLight,PointLight} from 'three';
+import artwork from '../assets/snowball/explorer.png';
 
-// CSS pixels relative to the pouch. The pilot pulls by a short leather loop
-// so the mittens can stay within reach even at the edges of the aiming area.
+// Each row describes an elliptical cross section of a solid in the 468px
+// costume atlas: vertical station, left and right edges, front-to-back radius.
+// The atlas supplies albedo for the visible side, not the joint animation.
+export function loft(rows,pivot,horizontal=false){
+ const positions=[],uv=[],indices=[],n=32;
+ for(const [i,[v,left,right,depth]] of rows.entries()){
+  for(let j=0;j<n;j++){
+   const a=j*Math.PI*2/n;
+   const u=(left+right)/2+(right-left)*.5*Math.sin(a);
+   const [x,y]=horizontal?[v,u]:[u,v];
+   positions.push(x-pivot[0],pivot[1]-y,depth*Math.cos(a));
+   uv.push(x/468,1-y/468);
+   if(i){
+    const b=i*n+j,c=i*n+(j+1)%n;
+    if(horizontal)indices.push(b-n,c,b,c,b-n,c-n);
+    else indices.push(b-n,b,c,c,c-n,b-n);
+   }
+  }
+ }
+ const geo=new BufferGeometry();
+ geo.setAttribute('position',new Float32BufferAttribute(positions,3));
+ geo.setAttribute('uv',new Float32BufferAttribute(uv,2));
+ geo.setIndex(indices);geo.computeVertexNormals();
+ return geo;
+}
+
 export function createPilot(canvas){
  const renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});
- renderer.setSize(800,400,false);
- const camera=new OrthographicCamera(-160,160,52,-108,1,500);
- camera.position.z=220;
- const scene=new Scene(),body=new Group(),head=new Group();
- scene.add(body);body.add(head);
- const sun=new DirectionalLight(0xffebcd,2.15),rim=new DirectionalLight(0xb3faff,3);
- sun.position.set(-4,7,6);rim.position.set(2,4,-4);
- scene.add(sun,rim,new HemisphereLight(0xfffaff,0xc1b8ec,1.75));
- const sphere=new SphereGeometry(1,28,20),resources=new Set([sphere]);
- function paint(color,roughness=.78){
-  const material=new MeshStandardMaterial({color,roughness});resources.add(material);return material;
+ renderer.setSize(480,288,false);
+ const camera=new OrthographicCamera(-155,85,36,-108,1,500);camera.position.z=220;
+ const scene=new Scene(),root=new Group(),body=new Group();
+ scene.add(root);root.add(body);
+ root.scale.setScalar(.275);root.position.set(-143,22,0);
+ const sun=new DirectionalLight(0xffe8d7,1.24),rim=new DirectionalLight(0x94dfff,2.1);
+ sun.position.set(3,6,7);rim.position.set(-4,5,-4);
+ scene.add(sun,rim,new HemisphereLight(0xffffff,0xb6ceff,2.03));
+ let disposed=false;
+ const atlas=new TextureLoader().load(artwork,()=>{
+  if(!disposed)renderer.render(scene,camera);
+ });
+ atlas.colorSpace=SRGBColorSpace;
+ const cloth=new MeshStandardMaterial({map:atlas,alphaTest:.45,roughness:.82});
+ const resources=[atlas,cloth];
+ function piece(parent,rows,pivot,z,horizontal=false){
+  const geo=loft(rows,pivot,horizontal);resources.push(geo);
+  const m=new Mesh(geo,cloth);parent.add(m);m.position.set(pivot[0],-pivot[1],z);return m;
  }
- const teal=paint(0x087b88),light=paint(0x16a8ad),navy=paint(0x142343),red=paint(0xe23724),
-  gold=paint(0xffad31),cream=paint(0xffefcf),skin=paint(0xffb27d),hair=paint(0x42202a),
-  eye=paint(0x211325,.18),white=paint(0xffffff),rose=paint(0xff7263),leather=paint(0x713631);
- function shape(parent,mat,x,y,z,w,h,d,angle=0){
-  const m=new Mesh(sphere,mat);parent.add(m);m.position.set(x,y,z);m.scale.set(w,h,d);m.rotation.z=angle;return m;
- }
- function curve(parent,mat,r,points){
-  const path=new CatmullRomCurve3(points.map(p=>new Vector3(...p)));
-  const geo=new TubeGeometry(path,18,r,8,false);resources.add(geo);parent.add(new Mesh(geo,mat));
- }
- for(const s of [-1,1]){
-  shape(body,navy,s*9,-15,0,8,13,8);
-  shape(body,leather,s*11,-24,2,11,7,11);
-  shape(body,navy,s*11,-28,3,11,3.4,12);
-  shape(body,cream,s*10,-20,2,9,3,10);
- }
- shape(body,teal,0,0,0,20,20,14);
- shape(body,light,0,0,5,18,17,12);
- shape(body,cream,0,-11,3,19,4,13);
- for(const y of [-5,2])shape(body,gold,2,y,17,2,2,1);
- const tail=shape(body,red,-22,7,0,17,5,4,.36);
- shape(body,red,0,12,6,22,7,16);
- shape(body,gold,0,9,7,20,2,15);
- head.position.set(0,40,1);
- // Two-tone lined hood with a scalloped ring of fleece.
- for(const s of [-1,1]){
-  shape(head,teal,s*21,21,-2,10,11,8);
-  shape(head,cream,s*21,21,3,6,7,5);
- }
- shape(head,teal,0,1,0,32,31,24);
- shape(head,light,0,2,6,30,29,21);
- shape(head,cream,0,0,12,28,26,17);
- for(let i=0;i<24;i++){
-  const a=i*Math.PI/12;
-  shape(head,cream,24*Math.cos(a),21.5*Math.sin(a),17,4.9,5,5);
- }
- shape(head,hair,0,1,18,22.5,21,13);
- shape(head,skin,0,-2,21,21,18.7,13);
- for(const s of [-1,1]){
-  shape(head,rose,s*13,-7,31,4,2.3,1.2);
-  shape(head,eye,s*8.5,-2,33,3.1,4.8,2.4);
-  shape(head,white,s*8.5-1,-.5,35.2,1.12,1.3,.5);
-  shape(head,hair,s*9,5,32.5,4,.9,1,s*.14);
- }
- shape(head,hair,-11,12,28,11,5,5,.5);
- shape(head,hair,3,14,28,10,5,5,-.35);
- shape(head,hair,15,10,26,6,4,5,-.82);
- shape(head,skin,0,-6,34,2,1.65,1.8);
- curve(head,hair,.96,[[-4,-9,32.8],[0,-11,32.6],[4,-9,32.8]]);
- const grip=shape(scene,navy,-20,-45,26,8,8,7);
- const gripThumb=shape(scene,gold,-23,-40,31,3.6,4,3);
- const sleeve=shape(scene,teal,0,0,0,1,1,1);
- const mitt=shape(scene,navy,0,0,0,8,8,8),thumb=shape(scene,gold,0,0,0,4,4,4);
- const fore=shape(scene,light,0,0,0,1,1,1),upper=shape(scene,teal,0,0,0,1,1,1);
- const loop=shape(scene,leather,0,0,0,1,1,1);
- const axis=new Vector3(0,1,0);
- function link(mesh,a,b,r){
+ // Independent trouser legs and boots keep both soles planted as the hips dip.
+ const rear=piece(root,[[239,176,178,0],[265,129,221,28],[303,103,205,42],[337,74,174,38],[362,59,148,31],[381,51,128,23],[400,49,119,12],[407,89,91,0]],[85,383],-16);
+ const front=piece(root,[[223,219,221,0],[247,163,269,30],[280,195,307,46],[313,240,330,41],[338,255,350,37],[365,270,362,35],[386,280,366,26],[403,289,363,20],[414,322,324,0]],[320,389],1);
+ piece(root,[[359,93,94,0],[370,65,121,19],[390,50,117,29],[412,40,105,29],[430,35,118,31],[442,35,116,17],[450,43,108,2]],[77,399],8);
+ piece(root,[[371,319,322,0],[389,280,360,22],[407,294,369,35],[430,297,404,35],[451,282,408,26],[460,295,396,2]],[326,410],13);
+ const parka=piece(body,[[78,157,158,0],[94,96,208,22],[123,77,228,51],[165,98,244,63],[207,116,246,64],[249,112,266,53],[277,112,231,31],[294,124,181,6],[297,147,148,0]],[179,230],12);
+ const head=piece(body,[[4,126,147,4],[11,106,204,22],[23,98,222,41],[43,95,237,55],[55,101,248,58],[65,125,245,55],[77,148,231,47],[91,158,235,38],[110,177,228,22],[119,202,212,1]],[173,102],40);
+ piece(body,[[61,111,133,5],[70,93,164,18],[87,69,196,28],[103,67,219,32],[123,75,204,28],[145,123,160,4]],[119,122],68);
+ const pack=piece(body,[[139,113,131,4],[150,82,152,23],[177,66,168,40],[215,51,182,51],[244,48,185,45],[274,47,178,37],[292,55,145,20],[300,74,110,1]],[121,165],90);
+ const lamp=piece(body,[[172,142,146,0],[182,128,161,10],[199,125,172,14],[220,134,177,14],[228,144,164,2]],[146,178],139);
+ const light=new PointLight(0xff9123,38,18);lamp.add(light);light.position.set(6,-33,24);
+ const sleeve=[[189,148,151,0],[207,125,180,21],[228,120,184,30],[250,127,182,28],[280,125,181,27],[303,116,178,25],[329,108,169,24],[352,99,161,19],[360,116,145,5]];
+ const glove=[[331,135,136,0],[341,111,158,18],[363,103,151,25],[389,97,142,24],[412,97,132,17],[421,105,121,4]];
+ const arms=[-1,1].map(side=>({
+  side,upper:piece(root,sleeve,[202,152],0,true),lower:piece(root,sleeve,[202,152],0,true),
+  glove:piece(root,glove,[348,132],0,true)
+ }));
+ const loop=new Mesh(new CylinderGeometry(1,1,1,10),new MeshBasicMaterial({color:0x653629}));
+ resources.push(loop.geometry,loop.material);root.add(loop);
+ const axis=new Vector3(1,0,0),up=new Vector3(0,1,0);
+ function pose(m,a,b){
   const delta=b.clone().sub(a);
-  mesh.position.lerpVectors(a,b,.5);mesh.scale.set(r,delta.length()/2+r*.55,r);
-  mesh.quaternion.setFromUnitVectors(axis,delta.normalize());
+  m.position.copy(a);m.scale.set(delta.length()/145,1,1);
+  m.quaternion.setFromUnitVectors(axis,delta.normalize());
  }
- return {draw(x,y,kick,firing){
-  const pull=y/78;
-  // Lean out of the pouch's path on shallow leftward pulls.
-  const dodge=Math.min(1,Math.max(0,-x/57))*Math.min(1,Math.max(0,(76-y)/36));
-  body.position.set(-63+Math.max(-7,Math.min(15,x*.22))-dodge*19,-65-pull*6+kick*4+dodge*18,0);
-  head.position.x=-dodge*17;
-  body.rotation.z=.025+pull*.1-kick*.1+dodge*.22;
-  head.rotation.y=.23+x*.0015;head.rotation.x=-.06+pull*.19;head.rotation.z=-.08-pull*.12;
-  tail.rotation.z=.36+pull*.22-kick*.32;
-  body.updateMatrixWorld();
-  const anchor=new Vector3(14,4,8).applyMatrix4(body.matrixWorld);
-  grip.position.set(-19-dodge*24,-45+dodge*12,26);
-  gripThumb.position.copy(grip.position).add(new Vector3(-3,5,5));
-  link(sleeve,anchor,grip.position,7);
-  const shoulder=new Vector3(9,0,20).applyMatrix4(body.matrixWorld);
-  const pouch=firing?new Vector3(-14,-30+kick*26,30):new Vector3(x,-y,30);
-  const delta=pouch.clone().sub(shoulder);
-  const reach=Math.min(39,Math.max(0,delta.length()-19));
-  const hand=shoulder.clone().addScaledVector(delta.normalize(),reach);
-  hand.y+=kick*7;
-  const elbow=shoulder.clone().lerp(hand,.5);
-  elbow.y-=Math.sqrt(Math.max(0,400-reach*reach/4))*.74;
-  link(upper,shoulder,elbow,7);link(fore,elbow,hand,7);
-  mitt.position.copy(hand);thumb.position.copy(hand).add(new Vector3(-3,4,4));
-  loop.visible=!firing&&hand.distanceTo(pouch)>22;
-  if(loop.visible)link(loop,hand,pouch,2.5);
+ return {draw(time,x,y,firing,kick){
+  const t=time/1000,pull=Math.min(1,y/75),breath=Math.sin(t*2.7);
+  const bend=.055*pull-.07*kick;
+  body.rotation.z=bend;
+  body.position.set(180-180*Math.cos(bend)-240*Math.sin(bend)+kick*10,
+   -240-180*Math.sin(bend)+240*Math.cos(bend)-pull*12+breath*4,0);
+  head.rotation.y=.13*Math.sin(t*1.65)+x*.002;
+  head.rotation.z=-.21*pull+.12*kick+.026*breath;
+  parka.rotation.y=.08*pull;pack.rotation.z=.05*breath+pull*.09;
+  lamp.rotation.z=.1*Math.sin(t*3.1)+kick*.52;
+  front.rotation.z=pull*.06;rear.rotation.z=-pull*.075;
+  body.updateMatrix();
+  for(const arm of arms){
+   const grip=arm.side>0;
+   const shoulder=new Vector3(217,-146,grip?77:-19).applyMatrix4(body.matrix);
+   const pouch=new Vector3((143+x)/.275,(-22-y)/.275,20);
+   const hand=new Vector3(398,-164,85);
+   if(!grip){
+    const dir=pouch.clone().sub(shoulder);
+    hand.copy(shoulder).addScaledVector(dir.clone().normalize(),Math.min(174,Math.max(20,dir.length()-78)));
+    if(firing)hand.set(282+kick*53,-118+kick*49,-9);
+    loop.visible=!firing&&pouch.distanceTo(hand)>68;
+    if(loop.visible){
+     loop.position.lerpVectors(hand,pouch,.5);
+     loop.scale.set(5,hand.distanceTo(pouch),5);
+     loop.quaternion.setFromUnitVectors(up,dir.copy(pouch).sub(hand).normalize());
+    }
+   }
+   const elbow=shoulder.clone().lerp(hand,.5);
+   elbow.y-=Math.sqrt(Math.max(0,100**2-shoulder.distanceToSquared(hand)/4))*(grip?.57:.85);
+   elbow.z+=grip?17:-24;
+   const wrist=hand.clone().lerp(elbow,.31);
+   pose(arm.upper,shoulder,elbow);pose(arm.lower,elbow,wrist);
+   arm.glove.position.copy(wrist);arm.glove.quaternion.copy(arm.lower.quaternion);
+   arm.glove.scale.set(.88,1,1);
+  }
   renderer.render(scene,camera);
- },dispose(){for(const item of resources)item.dispose();renderer.dispose();renderer.forceContextLoss();}};
+ },dispose(){disposed=true;resources.forEach(r=>r.dispose());renderer.dispose();renderer.forceContextLoss();}};
 }

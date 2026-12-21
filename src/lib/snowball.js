@@ -32,6 +32,23 @@ export function snowReward(power,streak){
 // Five circuits per one-minute match. Equal spacing on the same loop gives
 // every rival the same exposure to the centre and separates crossing paths.
 export const circuitMs=12000;
+// Reserve the nameplate, ice shield and crawler silhouette below the loop.
+export function compactSky(height){
+ return height*.414-112<194;
+}
+export function skyRoute(size,index,count,still,turn){
+ const {height,width}=size;
+ if(still||compactSky(height)){
+  const slot=playerRoute(size,index,count,true,turn);
+  const y=Math.max(48,Math.min(slot.y,height*.414-100));
+  if(still||height<400)return {...slot,y};
+  return {...slot,y,drift:Math.min(16,Math.max(0,width/6-46)),bob:5,rate:.85,phase:index*2*Math.PI/count};
+ }
+ const route=playerRoute(size,index,count);
+ const top=Math.max(86,height*.06+46);
+ const bottom=Math.min(height*.414-112,top+152);
+ return {...route,y:(top+bottom)/2,bob:(bottom-top)/2};
+}
 export function playerRoute({width,height},index,count,still=false,turn=0){
  const radius=width<380||height<340?23:29;
  if(still||height<400){

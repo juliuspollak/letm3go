@@ -1,7 +1,7 @@
-import {useEffect,useLayoutEffect,useRef} from 'react';
+import {memo,useEffect,useLayoutEffect,useRef} from 'react';
 import {forestPose} from '../lib/snowDefense.js';
 
-export default function ForestCrawler({target,still,phase,drawAt,launched}){
+export default memo(function ForestCrawler({target,still,phase,drawAt,launched}){
  const node=useRef(null),view=useRef(null),model=useRef(null),refresh=useRef(null);
  useEffect(()=>{
   if(!window.WebGL2RenderingContext)return;
@@ -31,18 +31,23 @@ export default function ForestCrawler({target,still,phase,drawAt,launched}){
   }
   refresh.current=render;
   function draw(now){
-   if(now-last>=30)render(now);
+   const moving=phase==='draw'||now-since<950||now-launched<320;
+   if(!document.hidden&&now-last>=(moving?30:63))render(now);
    if(!still)token=requestAnimationFrame(draw);
   }
   draw(performance.now());
   return ()=>{refresh.current=null;cancelAnimationFrame(token);};
  },[x,y,radius,steps,side,since,fx,fy,fr,still,phase,drawAt,launched]);
- return <div className="crawler" hidden={!target} role="img" aria-label="Forest raider" ref={node}>
+ return <div className="crawler" hidden={!target} role="img" aria-label={!target?undefined:target.wound?`Forest raider · ${target.wound.health} HP`:'Forest raider'} ref={node}>
+  {target?.wound&&<>
+   <span className="crawler-health"><i style={{width:target.wound.health+'%'}}/></span>
+   {!still&&<b key={target.wound.at} className="crawler-damage">−{target.wound.amount}</b>}
+  </>}
   <canvas ref={view} aria-hidden="true"/>
   <svg viewBox="0 0 100 80" aria-hidden="true">
    <path d="M4 38 19 16 48 45 81 16 96 38M6 65 19 34 50 50 81 34 94 65M21 76 30 46H70L79 76" fill="none" stroke="#14274f" strokeWidth="8"/>
-   <path d="M20 20 37 27 50 2 63 27 80 20 71 53 50 66 29 53Z" fill="#243a69" stroke="#77eeff" strokeWidth="4"/>
-   <path d="M31 35 45 41M69 35 55 41" stroke="#ff743d" strokeWidth="7"/>
+   <path d="M20 20 37 27 50 2 63 27 80 20 71 53 50 66 29 53Z" fill="#77a8e4" stroke="#77eeff" strokeWidth="4"/>
+   <path d="M31 35 45 41M69 35 55 41" stroke="#37efff" strokeWidth="7"/>
   </svg>
  </div>;
-}
+});

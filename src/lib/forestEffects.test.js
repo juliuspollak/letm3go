@@ -20,3 +20,12 @@ it('distinguishes tree line impacts from snow and scales up charged strikes',()=
  expect(forestImpact({x:71,y:430},size,'snow',1).tree).toBe(false);
  expect(forestImpact(point,size,'perfect',2).scale).toBeGreaterThan(snow.scale);
 });
+
+it('grounds distant marks below the trees and preserves foreground detail',()=>{
+ const far=forestImpact({x:65,y:260},size,'ice',1,true);
+ expect(far.groundY).toBe(.46);
+ expect(far.depth).toBe(0);
+ const near=forestImpact({x:65,y:455},size,'ice',2,true);
+ expect(near.groundY).toBe(near.y);
+ expect(near.depth).toBe(1);
+});

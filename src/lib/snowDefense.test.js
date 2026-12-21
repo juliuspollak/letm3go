@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {advanceAttack,supplyBox,baseCamp,bonusPower,forestPack,defend,forestPose,forestTarget,groundShot,sling} from './snowDefense.js';
+import {advanceAttack,shockwave,supplyBox,baseCamp,bonusPower,forestPack,defend,forestPose,forestTarget,groundShot,sling} from './snowDefense.js';
 import {snowPower,snowVolley,soloVolley,mirrorFor} from './snowball.js';
 
 it('upgrades damage independently of charge, including against shields',()=>{
@@ -25,7 +25,7 @@ it('automatically shoots from far, middle and near, cracking each panel before h
  expect(advanceAttack(state,50000)).toBe(state);
 });
 it('repairs cover and cancels a last-turn attack even with other contacts',()=>{
- const result=defend({...baseCamp,cover:1,steps:1,wait:0,phase:'flight'},[{forest:true},{gift:true},{userId:'a'}]);
+ const result=defend({...baseCamp,cover:1,steps:1,down:[1],wait:0,phase:'flight'},[{forest:true},{gift:true},{userId:'a'}]);
  expect(result).toMatchObject({bonus:30,next:{phase:'waiting',cover:2,hearts:3,steps:0,wave:1}});
  expect(defend(baseCamp,[{gift:true}]).next.cover).toBe(6);
 });
@@ -78,27 +78,30 @@ it('predicts contact at the moving creature, with a stationary reduced motion po
 
 it('spawns smaller packs and interrupts only the crawler that was hit',()=>{
  const size={width:390,height:650};
- const solo=advanceAttack(baseCamp,1);
- const one=forestPack(size,solo,true);
- const cleared=defend(solo,one,2).next;
- expect(cleared).toMatchObject({wave:1,boost:'Blast',charges:0,blast:true});
- const pair=advanceAttack(cleared,3);
+ const pair=advanceAttack(baseCamp,1);
  const two=forestPack(size,pair,true);
  expect(two).toHaveLength(2);
- expect(two[0].radius).toBeLessThan(one[0].radius);
  const aiming=advanceAttack(pair,4);
  const interrupted=defend(aiming,[two[0]],5).next;
  expect(interrupted).toMatchObject({shooter:1,phase:'approach',charges:0});
  expect(forestPack(size,interrupted,true)).toEqual([two[1]]);
  expect(defend(aiming,[two[1]],5).next.phase).toBe('draw');
- const turbo=defend(interrupted,[two[1]],6).next;
- expect(turbo).toMatchObject({wave:2,boost:'Turbo',charges:3});
- const three=forestPack(size,advanceAttack(turbo,7),true);
+ const cleared=defend(interrupted,[two[1]],6).next;
+ expect(cleared).toMatchObject({wave:1,boost:'Blast',charges:0,blast:true});
+ const trio=advanceAttack(cleared,7);
+ const three=forestPack(size,trio,true);
  expect(three).toHaveLength(3);
- expect(new Set(three.map(t=>t.x)).size).toBe(3);
+ expect(three[0].radius).toBeLessThan(two[0].radius);
+ const turbo=defend(trio,three,8).next;
+ expect(turbo).toMatchObject({wave:2,boost:'Turbo',charges:3});
+ for(const wave of [2,3,6,12]){
+  const four=forestPack(size,advanceAttack({...turbo,wave},9),true);
+  expect(four).toHaveLength(4);
+  expect(new Set(four.map(t=>t.x)).size).toBe(4);
+ }
 });
 it('rotates fire, awards multi-kills and limits bonus weapons to three shots',()=>{
- let state=advanceAttack({...baseCamp,wave:2,charges:3,boost:'Blast'},0);
+ let state=advanceAttack({...baseCamp,wave:1,charges:3,boost:'Blast'},0);
  for(let i=0;i<6;i++)state=advanceAttack(state,i+1);
  expect(state.shooter).toBe(2);
  const size={width:390,height:650};
@@ -141,4 +144,38 @@ it('can shoot each box with a low pull and keep the upgrades through misses',()=
  }
  expect(supplyBox(size,state)).toBeNull();
  expect(bonusPower(snowPower(0),state).upgrade).toBe(1);
+});
+
+it('deals diminishing shock damage to nearby crawlers only once per shot',()=>{
+ const pack=[25,62,100].map((x,id)=>({id,forest:true,x,y:0,radius:10}));
+ const points=[{x:0,y:0},{x:-2,y:0}];
+ const {damage}=shockwave(points,pack,[],snowPower(0),0);
+ expect(damage[0]).toBeGreaterThan(damage[1]);
+ expect(damage[0]).toBeLessThan(34);
+ expect(damage[2]).toBeUndefined();
+ expect(shockwave(points,pack,[pack[0]],snowPower(0),0).damage[0]).toBeUndefined();
+ expect(shockwave(points,pack,[],snowPower(2900),0).damage[2]).toBeGreaterThan(0);
+ expect(shockwave([],pack,[],snowPower(0),0).damage).toEqual({});
+});
+it('keeps partial damage through an attack and awards a kill only when health runs out',()=>{
+ let state=advanceAttack({...baseCamp,down:[1]},0);
+ for(let i=0;i<3;i++){
+  const result=defend(state,[],100+i,{0:25});
+  expect(result.bonus).toBe(0);
+  state=advanceAttack(result.next,200+i,.1);
+  expect(state.wounds[0].health).toBe(75-i*25);
+ }
+ const result=defend(state,[],400,{0:25});
+ expect(result.bonus).toBe(30);
+ expect(result.next).toMatchObject({wave:1,steps:0,wounds:{}});
+});
+
+it('improves long range aim by wave and corrects after a miss',()=>{
+ const far={...baseCamp,phase:'approach',steps:3};
+ expect(advanceAttack(far,0,.6).aim.miss).toBeFalsy();
+ expect(advanceAttack({...far,wave:4},0,.72).aim.miss).toBeFalsy();
+ const draw=advanceAttack(far,0,.98);
+ const after=advanceAttack(advanceAttack(draw,1),2);
+ expect(after.impact.miss).toBe(true);
+ expect(advanceAttack(after,3,.99).aim.miss).toBeFalsy();
 });
