@@ -205,3 +205,94 @@ html:has(.snow-real[open]) .snow-real,html:has(.snow-real[open]) .snow-real *{vi
 .snow-real-peers li span{max-width:45vw;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .snow-real:has(.ice-meter) .snow-real-peers{display:none}
 .snow-real .snow-real-hit .snow-splat{filter:drop-shadow(0 0 10px #8eeaff)}
+
+/* Solo camp equipment sits outside the central pull gesture. */
+.camp-gear,.camp-health{pointer-events:none;position:absolute;bottom:9px;z-index:4;display:grid;gap:4px;justify-items:center;align-content:center;min-width:72px;height:44px;background:#101936ed;border:1px solid #ffffff55;border-radius:14px;box-shadow:0 3px 8px #13193833;font:700 12px/1.1 system-ui}
+.camp-gear{left:8px;color:var(--metal)}
+.camp-health{right:8px}
+.camp-health b{color:#ff8898;font-size:15px;letter-spacing:2px}
+.camp-health span,.camp-gear span{display:flex;align-items:center;gap:3px;color:#9deaff}
+.camp-gear i{height:6px;width:8px;transform:skew(-15deg);background:#ffffff36}
+.camp-gear i[data-on=true]{background:var(--metal);box-shadow:0 0 5px var(--metal)}
+.camp-strike{pointer-events:none;position:absolute;z-index:6;margin:-16px;width:32px;height:32px;border-radius:50%;background:radial-gradient(circle at 38% 32%,#fffde1 12%,#ffc14d 30%,#f34721 62%,#8b1c32 80%);box-shadow:0 0 0 2px #fff2a9,0 0 18px 6px #ff662c;animation:camp-shot var(--flight) linear both}
+.camp-wall{filter:drop-shadow(0 3px 3px #12347577)}
+.camp-impact{position:absolute;z-index:6;pointer-events:none}
+.camp-impact i{position:absolute;background:#c8fcff;width:7px;height:16px;clip-path:polygon(0 33%,100% 0,59% 100%);animation:ice-shatter .54s ease-out both}
+.camp-impact i:nth-child(odd){background:#379ff8}
+.camp-impact[data-shield=false] i{background:#f45132}
+.camp-impact:before{content:"";position:absolute;width:70px;height:70px;left:-35px;top:-35px;border-radius:50%;background:radial-gradient(white,#ffbc58aa,transparent 70%);animation:ice-flash .38s ease-out both}
+@keyframes camp-shot{
+ 0%{transform:translate(var(--dx),var(--dy)) scale(.32)}
+ 50%{transform:translate(calc(var(--dx)*.63),calc(var(--dy)*.63 - 38px)) scale(.57)}
+ 100%{transform:translate(0,0) scale(1.12)}
+}
+@keyframes ice-shatter{from{transform:rotate(var(--angle))}to{opacity:0;transform:rotate(var(--angle)) translateY(var(--reach)) rotate(180deg)}}
+@keyframes ice-flash{from{transform:scale(.35)}to{opacity:0;transform:scale(1.75)}}
+@media(prefers-reduced-motion:reduce){
+ .camp-strike{animation:none;transform:scale(.75)}
+ .camp-impact i,.camp-impact:before{display:none}
+}
+@media(max-height:520px){
+ .snow-field:has(.camp-gear) .ice-meter{bottom:62px;left:5px;transform:none;width:90px}
+}
+.snow-field[data-forest=true]{background:url("./snow-forest.svg") center/100% 100% no-repeat,url("./snow-valley.svg") center top/100% 72% no-repeat}
+.crawler{position:absolute;left:0;top:0;width:0;height:0;z-index:2;pointer-events:none;will-change:transform}
+.crawler:before{content:"";position:absolute;left:-62px;top:8px;width:124px;height:38px;border-radius:100%;background:radial-gradient(ellipse,#172353ac,transparent 70%)}
+.crawler canvas,.crawler svg{position:absolute;left:-85px;top:-85px;width:170px;height:170px}
+.crawler svg{width:120px;height:96px;left:-60px;top:-48px}
+.crawler[data-loaded=true] svg{display:none}
+.snow-field[data-forest=true] .ice-meter{bottom:62px;left:6px;transform:none;width:84px;padding:4px 6px}
+.snow-field[data-forest=true] .snow-ball{z-index:5}
+.snow-field[data-forest=true] .snow-sling{z-index:4}
+.snow-field[data-forest=true] .snow-pages{z-index:3}
+.snow-field[data-forest=true] .crawler{z-index:2}
+.forest-effects{pointer-events:none;position:absolute;inset:0}
+.camp-pine{position:absolute;transform:translateX(-50%)}
+.camp-pine svg{display:block;overflow:visible;transform-origin:bottom}
+.camp-pine svg>path{transform-origin:40px 148px}
+.camp-pine[data-edge=true]{z-index:2}
+.pine-snow{position:absolute;inset:0}
+.pine-snow i,.camp-powder i{position:absolute;opacity:0;width:6px;height:6px;border-radius:50%;background:white;box-shadow:0 1px 4px #bbe6ff}
+.camp-powder{position:absolute;pointer-events:none;z-index:3;--shard:#e1f7ff}
+.camp-powder[data-kind=ice]{--shard:#41dfff}
+.camp-powder[data-kind=perfect]{--shard:#ffcf46}
+.camp-powder i:nth-child(3n){background:var(--shard);width:8px;height:12px;border-radius:1px 80% 1px 80%}
+.snow-shock{position:absolute;border-radius:50%;width:42px;height:16px;left:-21px;top:-8px}
+.snow-shock{opacity:0;border:2px solid white;box-shadow:0 0 10px 5px var(--shard),inset 0 0 8px white}
+@media(prefers-reduced-motion:no-preference){
+ .camp-pine svg{animation:pine-wind 5.4s ease-in-out infinite alternate}
+ .camp-pine:nth-child(even) svg{animation-delay:-3.2s;animation-duration:4.6s}
+ .pine-snow i{animation:branch-shed 1.05s ease-in both}
+ .pine-snow i:nth-child(3n){width:11px;height:8px;filter:blur(1px)}
+ .camp-powder i{animation:powder-arc linear both}
+ .snow-shock{animation:snow-ring .52s ease-out}
+ @keyframes pine-wind{from{transform:rotate(-1.5deg)}to{transform:rotate(2deg)}}
+ @keyframes branch-shed{0%{opacity:0}13%{opacity:1}75%{opacity:.85}100%{opacity:0;transform:translate(var(--drift),82px) scale(.4)}}
+ @keyframes powder-arc{
+  0%{opacity:0;transform:scale(.3);animation-timing-function:ease-out}
+  9%{opacity:1}
+  46%{opacity:1;transform:translate(calc(var(--x) * .54),var(--y)) rotate(115deg);animation-timing-function:ease-in}
+  88%{opacity:.95;transform:translate(var(--x),var(--fall)) rotate(260deg) scale(.64)}
+  100%{opacity:0;transform:translate(var(--x),calc(var(--fall) - 4px)) rotate(295deg) scale(.25)}
+ }
+ @keyframes snow-ring{from{opacity:1;transform:scale(.2)}to{opacity:0;transform:scale(2.65)}}
+}
+.sling-pilot{position:absolute;bottom:0;left:50%;transform:translateX(-50%);width:320px;height:160px;z-index:5;pointer-events:none}
+.camp-boost{position:absolute;z-index:5;bottom:60px;right:8px;padding:5px 7px;background:#47213a;color:#ffdb80;font:800 11px/1.2 system-ui;border:1px solid currentColor;border-radius:10px;white-space:nowrap;pointer-events:none}
+.camp-boost[data-type=Turbo]{background:#292454;color:#bdfaff}
+.snow-game[data-boost=Blast] .snow-ball{outline:3px solid #ff9b35;outline-offset:2px}
+.snow-game[data-boost=Turbo] .snow-ball{outline:3px solid #b66cff;outline-offset:2px}
+.snow-game[data-boost] .camp-boost{max-width:80px;text-align:center;white-space:normal}
+.snow-game:has(.sling-pilot) header strong{font-size:clamp(12px,3.7vw,17px)}
+.sling-pilot{filter:drop-shadow(0 2px 1px #18224166)}
+.snow-field[data-forest=true] .ice-meter{bottom:162px}
+.camp-surface{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+.supply-box{position:absolute;z-index:3;width:48px;height:48px;transform:translate(-50%,-50%);pointer-events:none;filter:drop-shadow(0 4px 3px #17447566)}
+.supply-box svg{display:block;width:100%;height:100%}
+.supply-box b{position:absolute;top:97%;left:50%;transform:translateX(-50%);padding:2px 5px;border-radius:6px;background:#64341a;color:#fff3ac;white-space:nowrap;font:900 10px system-ui}
+.crawler-aim{position:absolute;z-index:6;pointer-events:none;width:28px;height:28px;transform:translate(-50%,-50%);border:3px dashed #f44723;border-radius:50%;background:radial-gradient(#fc4622 18%,#ff663122 22%);box-shadow:0 0 0 2px #fff9}
+.snow-game[data-giant=true] .snow-field .snow-ball{width:66px;height:66px;box-shadow:0 0 0 3px #ffd672,0 0 18px #ffb630}
+@media(prefers-reduced-motion:no-preference){
+ .crawler-aim{animation:camp-lock 1.35s ease-out both}
+ @keyframes camp-lock{from{transform:translate(-50%,-50%) rotate(-140deg) scale(1.7)}to{transform:translate(-50%,-50%)}}
+}

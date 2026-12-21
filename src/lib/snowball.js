@@ -1,3 +1,4 @@
+import {forestPose} from './snowDefense.js';
 // Work in CSS pixels. Scale launch velocity and gravity to the available field
 // so the same pull reaches the top on both a small phone and a tall one.
 export const frameMs=11;
@@ -63,9 +64,9 @@ export function ballScale(y,height){
 // down onto the exposed upper half can bypass it.
 function impactAt(target,x,y,ms,radius,falling){
  if(target.life===0)return null;
- const pos=targetPosition(target,ms),dx=Math.abs(x-pos.x),dy=y-pos.y;
- const body=Math.hypot(dx,dy)<=target.radius+radius;
- if(target.gift||target.mirror)return body?'object':null;
+ const pos=target.forest?forestPose(target,ms+(target.clockOffset||0)):targetPosition(target,ms),dx=Math.abs(x-pos.x),dy=y-pos.y;
+ const body=Math.hypot(dx,dy)<=(pos.radius??target.radius)+radius;
+ if(target.crate||target.forest||target.gift||target.mirror)return body?'object':null;
  if(falling&&dy<0&&body)return 'above';
  if(target.hp){
   const edgeX=Math.max(0,dx-target.radius*1.14);
@@ -114,7 +115,7 @@ export function snowVolley(size,pull,targets,startMs,power,mirror){
  const contact=first.points.at(-1);
  const frames=first.points.map(point=>[point]),splitAt=frames.length;
  const offset=(contact.x-mirror.x)/mirror.radius;
- const opponents=targets.filter(t=>!t.gift).length;
+ const opponents=targets.filter(t=>!t.gift&&!t.forest&&!t.crate).length;
  const spread=opponents===1?Math.max(54,width*.145):width*(opponents===2?.26:.34);
  const branches=[-1,0,1].map(side=>({dx:side*spread+offset*width*.09-pull.x*.45,alive:true}));
  const hits=new Set();
@@ -157,7 +158,7 @@ export const shotDamage=kind=>kind==='perfect'?3:kind==='ice'?2:1;
 export function soloVolley(hits,launch,streak,shields,challenge,health={},fromAbove=false){
  const reward=snowReward(launch,streak);
  const gift=hits.some(t=>t.gift);
- const life={...health},next={...shields},damage=shotDamage(launch.kind);
+ const life={...health},next={...shields},damage=shotDamage(launch.kind)+(launch.upgrade??0);
  const players=hits.filter(t=>!t.gift&&health[t.userId]!==0);
  const scored=[];
  let broken=0;

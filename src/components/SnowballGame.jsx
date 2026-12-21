@@ -1,5 +1,11 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight,Gift,ShieldCheck,Snowflake,X} from 'lucide-react';
+import ForestEffects from './ForestEffects.jsx';
+import {forestImpact,snowLanding} from '../lib/forestEffects.js';
+import SlingPilot from './SlingPilot.jsx';
+import CampShield from './CampShield.jsx';
+import ForestCrawler from './ForestCrawler.jsx';
+import {attackDelay,advanceAttack,supplyBox,baseCamp,defend,forestPose,forestPack,bonusPower,groundShot,sling} from '../lib/snowDefense.js';
 import IceShield from './IceShield.jsx';
 import PersonAvatar from './PersonAvatar.jsx';
 import {maxChargeMs,chargedPull,snowPath,snowPower,playerRoute,targetPosition,mirrorFor,snowVolley,soloVolley,challenges,shieldHealth,maxLife,shieldStrength,ballScale} from '../lib/snowball.js';
@@ -44,6 +50,9 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  const chargeStart=useRef(null),chargeFrame=useRef(0);
  const [heldMs,setHeldMs]=useState(0);
  const [power,setPower]=useState(null),[streak,setStreak]=useState(0);
+ const [camp,setCamp]=useState(baseCamp);
+ const [chain,setChain]=useState(0);
+ const weapon=sling(chain);
  const [frozenAt,setFrozenAt]=useState(null);
  const [pausedMs,setPausedMs]=useState(0);
  const players=people.length?people:practice;
@@ -53,6 +62,39 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  const capacity=online&&!Number.isInteger(online.me.shieldHP)?1:3;
  const combat=!online||Number.isInteger(online.me.life);
  const cleared=!online&&players.every(p=>life[p.userId]===0);
+ const lost=!online&&!cleared&&!camp.hearts;
+ const pack=!online&&!cleared&&!lost?forestPack(size,camp,still):[];
+ const raider=pack.find(t=>t.id===camp.shooter);
+ const crate=!online&&!cleared&&!lost?supplyBox(size,camp):null;
+ const terrain=crate?[...pack,crate]:pack;
+ const boost=camp.charges?'Turbo':camp.blast?'Blast':undefined;
+ const shieldScale=Math.min(1,height/570);
+ const shotX=origin.x+(camp.aim?.x||0)*shieldScale;
+ const shotY=origin.y+(camp.aim?.y||0)*shieldScale;
+ const active=!online&&!cleared&&!lost;
+ useEffect(()=>{
+  if(!active)return;
+  let timer;
+  function schedule(){
+   clearTimeout(timer);
+   if(document.hidden)return;
+   timer=setTimeout(()=>{
+    const now=performance.now();
+    const roll=Math.random();
+    setCamp(current=>current.phase===camp.phase&&current.wave===camp.wave?advanceAttack(current,now,roll):current);
+   },attackDelay(camp.steps,camp.phase));
+  }
+  schedule();
+  document.addEventListener('visibilitychange',schedule);
+  return ()=>{clearTimeout(timer);document.removeEventListener('visibilitychange',schedule);};
+ },[active,camp.steps,camp.phase,camp.wave]);
+ useLayoutEffect(()=>{
+  if(!lost)return;
+  shot.current++;
+  cancelAnimationFrame(animation.current);
+  cancelAnimationFrame(chargeFrame.current);
+  chargeStart.current=null;drag.current=null;
+ },[lost]);
  const wave=online?(online.wave!==usedWave?online.wave:null):(throws%3===2?Math.floor(throws/3):null);
  const mirror=mirrorFor(size,wave);
  const [turn,setTurn]=useState(0);
@@ -71,7 +113,10 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  // Keep the guide independent of the moving players. Lead the target to hit it.
 
  const aimed=chargedPull(pull,heldMs,still);
- const path=snowPath(size,aimed,[]);
+ const forward=!online&&pull.y>=12&&pull.y<=43;
+ const low=forward?groundShot(size,aimed,null,0,snowPower(heldMs)):null;
+ const path=low?{points:low.frames.map(frame=>frame[0])}:snowPath(size,aimed,[]);
+ const [impacts,setImpacts]=useState([]);
  const ball=flight?.balls[0]||{x:origin.x+aimed.x,y:origin.y+pull.y};
  const shownMirror=flight?flight.mirror:mirror;
  useLayoutEffect(()=>{
@@ -145,24 +190,33 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  function fire(start){
   drag.current=null;
   // Release the last displayed aim, even between animation frames.
-  const launch=snowPower(heldMs);
+  const launch=online?snowPower(heldMs):bonusPower({...snowPower(heldMs),upgrade:weapon.level},camp);
   stopCharge();
   setPull(rest);
-  if(pull.y<12||flight)return;
+  if(pull.y<12||flight||lost||cleared)return;
   setPower(launch.kind);
   const id=++shot.current;
-  const {frames,hits,splitAt,fromAbove}=snowVolley(size,aimed,targets,start-pausedMs,launch,mirror);
+  const {frames,hits:contacts,splitAt,fromAbove}=forward?
+   groundShot(size,aimed,terrain,start,launch):
+   snowVolley(size,aimed,terrain.length?[...terrain.map(t=>({...t,clockOffset:pausedMs})),...targets]:targets,start-pausedMs,launch,mirror);
+  const hits=contacts.filter(t=>!t.forest&&!t.crate);
   const split=splitAt>=0;
+  const landing=!online&&!forward&&!split&&!contacts.length?snowLanding(frames,size):null;
+  if(landing){
+   frames.length=landing.index+1;
+   frames[landing.index]=[landing];
+  }
   if(!online)setThrows(n=>n+1);
   else if(split)setUsedWave(wave);
   async function step(now){
+   if(id!==shot.current)return;
    if(field.current?.clientWidth!==width||field.current?.clientHeight!==height){
     setFlight(null);setPower(null);setMessage('Screen changed. Take another shot.');return;
    }
    const index=Math.floor((now-start)/launch.frameMs);
    if(index<frames.length){
     const divided=split&&index>=splitAt;
-    const trail=divided&&!still?frames.slice(Math.max(splitAt,index-7),index):[];
+    const trail=(divided||forward)&&!still?frames.slice(Math.max(splitAt,index-7),index):[];
     setFlight({balls:frames[Math.max(0,index)],split:divided,mirror,trail});
     animation.current=requestAnimationFrame(step);return;
    }
@@ -172,9 +226,25 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
     if(frozenAt!==null)setPausedMs(previous=>previous+now-frozenAt);
     setFrozenAt(null);
    }
-   if(!hits.length){
+   const defense=online?null:defend(camp,contacts,now);
+   if(defense){
+    // An incoming projectile may have landed while our shot was in flight.
+    setCamp(current=>({...defend(current,contacts,now).next,shotId:id}));
+    const points=contacts.filter(t=>t.forest||t.crate).map(t=>t.crate?t:forestPose(t,now));
+    if(!points.length&&(forward||landing))points.push(forward?frames.at(-1)[0]:landing);
+    if(points.length){
+     const splashes=points.map((point,i)=>forestImpact(point,size,launch.kind,i?id+'-'+i:id,!!defense.bonus||!!launch.blast));
+     setImpacts(old=>[...old,...splashes].slice(-5));
+    }
+    setChain(contacts.length?Math.min(5,chain+1):0);
+    if(defense.bonus)setScore(n=>n+defense.bonus);
+   }
+   if(!contacts.length){
     thaw();setStreak(0);
-    setMessage(split?'So close! Aim at the other edge.':'Miss! Try a different angle.');return;
+    setMessage(defense?.report||(defense?.next.steps===3&&!camp.steps?'Short pull to aim into the forest':!online&&chain?'Miss! Back to the basic sling.':split?'So close! Aim at the other edge.':'Miss! Try a different angle.'));return;
+   }
+   if(!hits.length){
+    thaw();setMessage(defense.report);return;
    }
    let result;
    if(online){
@@ -205,7 +275,7 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
    const label=knocked.length?knocked.map(t=>t.name).join(' & ')+' out!':fromAbove&&count?'Hit from above!':count===3?'Triple hit!':count===2?'Double hit!':gift?(online?'Shield up!':'Gift collected!'):
     broken?'Shield shattered!':blocked&&!count?'Shield cracked!':split?'Mirror hit!':'Direct hit!';
    const impact=blocked&&count?(broken?'Shield shattered':'Shield cracked'):'';
-   const summary=[label,impact,award?'+'+award:'',completed?'· ★ Complete':''].filter(Boolean).join(' ');
+   const summary=[defense?.report,label,impact,award?'+'+award:'',completed?'· ★ Complete':''].filter(Boolean).join(' ');
    setMessage(summary);
    // One alert per distinct unshielded friend, even where shards overlap.
    const friends=scored.filter(t=>!t.practice);
@@ -223,18 +293,18 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  function changePage(delta){
   cancelPull();setFrozenAt(null);setPage((current+delta+pages)%pages);setMessage('');setHit(null);shot.current++;
  }
- return <dialog className="snow-game" data-power={power} data-frozen={frozenAt!==null} ref={modal} aria-label="Snowball slingshot" onCancel={onClose}>
+ return <dialog className="snow-game" data-boost={boost} data-giant={!!camp.crates} data-power={power} data-frozen={frozenAt!==null} ref={modal} aria-label="Snowball slingshot" onCancel={onClose}>
   <header>{online?<><strong>⏱ {online.seconds}s {combat&&<>♥ {online.me.life}</>}</strong>{online.me.shield&&<span className="shield-status" aria-label={`Your shield has ${shieldHealth(online.me)} hits left`}><ShieldCheck size={18}/>{shieldHealth(online.me)}/{capacity}</span>}</>:
-    <><strong>Snowball fight</strong><button type="button" className="snow-online" disabled={!!power||!!flight} onClick={onReal}>Real</button><button type="button" className="snow-online" disabled={!!power||!!flight} onClick={onOnline}>Online</button></>}
+    <><strong>Snowball fight</strong><button type="button" className="snow-online" disabled={!lost&&(!!power||!!flight)} onClick={onReal}>Real</button><button type="button" className="snow-online" disabled={!lost&&(!!power||!!flight)} onClick={onOnline}>Online</button></>}
    <span className="snow-score">{streak>1&&<b>×{streak} </b>}{online?online.me.points:score} pts</span>
    <button aria-label="Close game" onClick={onClose}><X/></button></header>
   <div className="snow-message" role="status">
-   <strong className="snow-mission">{frozenAt!==null?'❄ Frozen for one shot':online?
+   <strong className="snow-mission">{lost?'Camp overrun':raider?(camp.phase==='flight'?'Incoming fire!':camp.phase==='draw'?'⚠ Raider aiming · Shoot now!':camp.steps===1?'Close range · Stop the raider!':'Raider approaching · Aim low'):frozenAt!==null?'❄ Frozen for one shot':online?
     (capacity===1?'Hit a rival · +10':shownMirror?'Mirror · Split into three':online.seconds<=12?'Final stretch!':'Next mirror in '+(online.seconds%12||12)+'s'):
     '★ '+(challenge+1)+' · '+challenges[challenge%challenges.length].label+' · +40'}</strong>
-   {online?.error||(flight?(flight.split?'Three-way split!':flight.mirror?'Aim for the crystal':'Incoming!'):power==='perfect'?'Gold · Time your release as the aim swings':power==='ice'?'Ice ready · Hold longer for gold':power==='snow'&&combat?'Aim through a gap to hit from above':power==='snow'?'Hold for ice · Gold freezes targets':message||(online?'Rival +10 · Gift +50 and a shield':people.length?'Break the ice. Player hits notify friends.':'Practice · Hit the ice or aim for the gift.'))}
+   {online?.error||(forward?'Forest shot · Pull sideways to aim':flight?.balls[0]?.scale?'Into the forest!':flight?(flight.split?'Three-way split!':flight.mirror?'Aim for the crystal':'Incoming!'):power==='perfect'?'Gold · Time your release as the aim swings':power==='ice'?'Ice ready · Hold longer for gold':power==='snow'&&raider?'Short pull for forest · Long for sky':power==='snow'&&!online?'Short pull for forest · Long for sky':power==='snow'&&combat?'Aim through a gap to hit from above':power==='snow'?'Hold for ice · Gold freezes targets':message||(online?'Rival +10 · Gift +50 and a shield':people.length?'Break the ice. Player hits notify friends.':'Practice · Hit the ice or aim for the gift.'))}
   </div>
-  <div className="snow-field" ref={field}>
+  <div className="snow-field" data-forest={!online} ref={field}>
    {targets.map(target=>target.gift?<div key="gift" className="snow-target snow-gift" aria-label="Flying gift, 50 points" style={{left:target.x,top:target.y}}>
     <Gift size={24} strokeWidth={2.6}/><small>+50</small>
    </div>:<div className="snow-target" data-out={target.life===0} data-player={target.userId} data-fraction={target.x/width} data-row={target.y/height} key={target.userId||'practice'} style={{left:target.x,top:target.y}}>
@@ -244,7 +314,39 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
     <IceShield hp={target.life===0?0:target.hp} capacity={capacity}/>
     {hit?.ids.includes(target.userId)&&<><b className="snow-splat" data-kind={hit.kind} aria-hidden="true">❄</b><b className="snow-reward">+{hit.points}</b></>}
    </div>)}
-   {cleared&&<button className="snow-reset" onClick={()=>{setLife({});setShields(freshShields(players));setScore(0);setChallenge(0);setThrows(0);setTurn(0);setStreak(0);setHit(null);setMessage('');setFrozenAt(null);setGiftReady(true);setPage(0);shot.current++;}}>All out · Play again</button>}
+   {!online&&<>
+    <div className="camp-gear" style={{'--metal':weapon.color}}>
+     <b>{weapon.name} +{weapon.level}</b>
+     <span aria-label={chain+' consecutive hits'}>{[1,2,3,4,5].map(n=><i key={n} data-on={n<=chain}/>)}</span>
+    </div>
+    <div className="camp-health" aria-label={camp.hearts+' hearts, '+camp.cover+' cover remaining'}>
+     <b>{'♥'.repeat(camp.hearts)}{'♡'.repeat(3-camp.hearts)}</b>
+     <span><ShieldCheck size={13}/>{camp.cover}/6</span>
+    </div>
+    <SlingPilot x={aimed.x} y={pull.y} firing={!!flight} still={still}/>
+    {pack.map(t=><ForestCrawler key={t.id} target={t} still={still} phase={t.id===camp.shooter?camp.phase:'approach'} drawAt={camp.drawAt} launched={camp.launched}/>)}
+    {crate&&<div className="supply-box" role="img" aria-label={camp.crates?'Wider blast crate':'Giant snowball crate'} style={{left:crate.x,top:crate.y}}>
+     <svg viewBox="0 0 56 56" aria-hidden="true">
+      <path d="M4 13 14 4H43L52 13V48L45 53H11L4 48Z" fill="#7c3814" stroke="#54270f" strokeWidth="2"/>
+      <path d="M5 14 14 4H43L51 14Z" fill="#fff4b8"/>
+      <rect x="5" y="13" width="46" height="36" rx="4" fill="#ffb32b"/>
+      <path d="M7 23H49M7 36H49M14 13V49M42 13V49" stroke="#ac541e" strokeWidth="3"/>
+      <path d="M4 14Q7 7 16 9L43 8Q51 8 52 15H19L15 19 12 15Z" fill="white"/>
+      <circle cx="28" cy="31" r="15" fill="#67311b" stroke="#ffe689" strokeWidth="2"/>
+      <text x="28" y="39" textAnchor="middle" fill="#fff" fontSize="23" fontWeight="900">?</text>
+     </svg><b>{camp.crates?'BLAST +':'GIANT'}</b>
+    </div>}
+    {boost&&<div className="camp-boost" data-type={boost}>{camp.crates?'Giant · ':''}{camp.crates>=2?'Blast +':'Blast'}{camp.charges>0&&<> · Turbo ×{camp.charges}</>}</div>}
+    {raider&&camp.phase==='draw'&&<i className="crawler-aim" style={{left:shotX,top:shotY}}/>}
+    <ForestEffects shotId={camp.shotId} wave={raider?.steps===3?camp.wave:null} impacts={impacts} still={still}/>
+    {raider&&camp.phase==='flight'&&<i className="camp-strike" style={{left:shotX,top:shotY,
+     '--dx':raider.x-shotX+'px','--dy':raider.y-raider.radius*1.12-shotY+'px','--flight':attackDelay(camp.steps,'flight')+'ms'}}/>}
+    {camp.impact&&<div key={camp.impact.at} className="camp-impact" data-shield={camp.impact.shield||camp.impact.miss}
+     style={{left:origin.x+camp.impact.x*shieldScale,top:origin.y+camp.impact.y*shieldScale}}>
+     {Array.from({length:camp.impact.broken?18:9},(_,i)=><i key={i} style={{'--angle':i*137+'deg','--reach':28+i%5*10+'px'}}/>)}
+    </div>}
+   </>}
+   {(lost||cleared)&&<button className="snow-reset" onClick={()=>{setCamp(baseCamp);setFlight(null);cancelPull();setImpacts([]);setChain(0);setLife({});setShields(freshShields(players));setScore(0);setChallenge(0);setThrows(0);setTurn(0);setStreak(0);setHit(null);setMessage('');setFrozenAt(null);setGiftReady(true);setPage(0);shot.current++;}}>{lost?'Camp overrun':'All out'} · Play again</button>}
    {shownMirror&&<div className={'split-mirror'+(flight?.split?' shattered':'')} style={{left:shownMirror.x,top:shownMirror.y}} aria-label="Mirror. Hit to split into three snowballs.">
     <svg viewBox="0 0 90 66" aria-hidden="true">
      <defs><linearGradient id="prism-ice" x1="0" y1="0" x2="1" y2="1"><stop stopColor="#fff"/><stop offset=".32" stopColor="#6eeaff"/><stop offset=".58" stopColor="#9f8bff"/><stop offset="1" stopColor="#fbbfff"/></linearGradient></defs>
@@ -255,21 +357,39 @@ function SnowArena({people,photos,onClose,onOnline,onReal,online}){
    </div>}
    {pages>1&&<div className="snow-pages"><button disabled={!!flight||!!power} aria-label="Previous friends" onClick={()=>changePage(-1)}><ChevronLeft/></button>
     {current+1} / {pages}<button disabled={!!flight||!!power} aria-label="Next friends" onClick={()=>changePage(1)}><ChevronRight/></button></div>}
-   {power&&!flight&&<div className="ice-meter" aria-hidden="true" style={{'--charge':Math.min(1,heldMs/maxChargeMs)}}>
+   {!lost&&power&&!flight&&<div className="ice-meter" aria-hidden="true" style={{'--charge':Math.min(1,heldMs/maxChargeMs)}}>
     <i/><strong>{power==='perfect'?(combat?'GOLD · −3':'GOLD'):power==='ice'?(combat?'ICE · −2':'ICE BALL'):'HOLD FOR ICE'}</strong>
    </div>}
    <svg className="snow-sling" width="100%" height="100%" aria-hidden="true">
     <g transform={`translate(${origin.x} ${origin.y})`} fill="none" strokeLinecap="round" strokeLinejoin="round">
      <path d="M-62 -8 Q-52 42 0 48 Q52 42 62 -8 M0 48 V125" stroke="#633928" strokeWidth="22"/>
-     <path d="M-62 -8 Q-52 42 0 48 Q52 42 62 -8 M0 48 V125" stroke="#e99c50" strokeWidth="14"/>
+     <path d="M-62 -8 Q-52 42 0 48 Q52 42 62 -8 M0 48 V125" stroke={weapon.color} strokeWidth="14"/>
+     {boost&&[-1,1].map(side=><g key={side} transform={`scale(${side} 1)`} stroke="white" strokeWidth="1.6">
+      {boost==='Blast'?<g fill="#ff732b">
+       <path d="M53 7 58-20 73-13 76 4 64 13Z"/><circle cx="65" cy="-4" r="7" fill="#ffea7d"/>
+      </g>:<path d="M52 10 66-23 64-5 81-11 58 20 63 3Z" fill="#a556ff"/>}
+     </g>)}
+     {weapon.level>0&&[-1,1].map(side=><g key={side} transform={`scale(${side} 1)`}>
+      <path d="M52 7 60 -25 75 1 62 16Z" fill={weapon.color} stroke="white" strokeWidth="2"/>
+      {weapon.level>=2&&<path d="M45 26 83 6 68 32 40 40Z" fill={weapon.color} stroke="#fff" strokeWidth="2"/>}
+      {weapon.level===3&&<path d="M36 30 51 12 43 30 58 24 30 48Z" fill="#fff"/>}
+     </g>)}
+     {!online&&<g transform={`scale(${shieldScale})`}><CampShield cover={camp.cover}/></g>}
      <path d={`M-62 0 L${aimed.x} ${aimed.y} L62 0`} stroke="#563769" strokeWidth="7"/>
      <path d="M-68 -5 h12 M56 -5 h12 M-67 3 h12 M55 3 h12" stroke="#ff6774" strokeWidth="5"/>
     </g>
-    {flight?.trail?.map((balls,i)=>balls.map(({x,y},j)=><circle key={i+'-'+j} cx={x} cy={y} r={2+i} fill="#c6faff" opacity={.15+i*.105}/>))}
-    {pull.y>=12&&path.points.filter((_,i)=>i%6===0).map(({x,y},i)=><circle key={i} cx={x} cy={y} r="3" fill={power==='perfect'?'#ffda62':power==='ice'?'#71faff':'white'} stroke="#245a8844"/>)}
+    {flight?.trail?.map((balls,i)=>balls.map(({x,y},j)=><circle key={i+'-'+j} cx={x} cy={y} r={(2+i)*(balls[j].scale??1)} fill="#c6faff" opacity={.15+i*.105}/>))}
+    {!lost&&low&&<g transform={`translate(${low.end.x} ${low.end.y})`} stroke="#fff" strokeWidth="2.5" fill="none">
+     {camp.blast&&<circle r={camp.crates>=2?116:88} fill="#ffbc4322" stroke="#ff9a40" strokeDasharray="6 6"/>}
+     <ellipse rx="29" ry="22" stroke="#d65316" strokeWidth="4"/>
+     <ellipse rx="29" ry="22" stroke="#ffe885" strokeWidth="2"/>
+     <path d="M-37 0H-21M21 0H37M0 -29V-16M0 16V29"/>
+    </g>}
+    {ball.scale&&<ellipse cx={ball.x} cy={ball.ground+10*ball.scale} rx={21*ball.scale} ry={6*ball.scale} fill="#18255766"/>}
+    {!lost&&pull.y>=12&&path.points.filter((_,i)=>i%6===0).map(({x,y},i)=><circle key={i} cx={x} cy={y} r="3" fill={power==='perfect'?'#ffda62':power==='ice'?'#71faff':'white'} stroke="#245a8844"/>)}
    </svg>
    {flight?.split&&flight.balls.map(({x,y},i)=><i key={i} aria-hidden="true" className="split-shard" style={{left:x,top:y}}/>)}
-   <button disabled={cleared} className="snow-ball" style={{left:ball.x,top:ball.y,opacity:flight?.split?0:1,transform:flight?`translate(-50%,-50%) scale(${ballScale(ball.y,height)})`:undefined}} aria-label="Snowball. Pull down to aim or use arrow keys and Enter. Aim through a gap to drop onto players. Hold Space to charge" aria-disabled={!!flight||syncing}
+   <button disabled={cleared||lost} className="snow-ball" style={{left:lost?origin.x:ball.x,top:lost?origin.y:ball.y,opacity:lost||flight?.split?0:1,transform:flight?`translate(-50%,-50%) scale(${ball.scale??ballScale(ball.y,height)})`:undefined}} aria-label={'Snowball. Pull down to aim or use arrow keys and Enter. '+(online?'':'Short pull into the forest, longer pull for the sky. ')+'Aim through a gap to drop onto players. Hold Space to charge'} aria-disabled={!!flight||syncing}
     onPointerDown={event=>{
      if(syncing||flight||drag.current||event.button!==0)return;
      event.currentTarget.setPointerCapture(event.pointerId);beginCharge();

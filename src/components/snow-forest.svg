@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 700" preserveAspectRatio="none">
+ <defs>
+  <linearGradient id="ground" x2="0" y2="1">
+   <stop stop-color="#6e8cc2"/><stop offset=".22" stop-color="#a7c9ef"/><stop offset=".6" stop-color="#dfedff"/><stop offset="1" stop-color="#97c5f1"/>
+  </linearGradient>
+  <linearGradient id="mist" x2="0" y2="1"><stop stop-color="#adc6fb" stop-opacity="0"/><stop offset="1" stop-color="#b3d8fc" stop-opacity=".72"/></linearGradient>
+  <g id="fir">
+   <path fill="#192f56" d="M-3 0v-17l-21 3 12-24-6 2 12-25-6 3L0-92l13 34-7-3 12 25-6-2 12 24-21-3V0Z"/>
+   <path fill="#365989" d="M0-89-11-58l10-6-15 27 15-6-22 29 26-9Z"/>
+   <path fill="#96b9eb" d="M0-92l-11 31 9-6 10 4-5-7 6 1ZM-6-56l-11 18 14-6 10 2-10-6ZM-13-34l-10 19 15-9 14 1-13-6Z"/>
+   <path fill="#e3f5ff" d="M0-92-9-67l7-4 6 1ZM-6-56l-8 13 11-5ZM-13-34l-7 14 13-9Z"/>
+  </g>
+  <g id="stand"><use href="#fir" transform="translate(0 0) scale(.8)"/><use href="#fir" transform="translate(20 5) scale(1.18)"/><use href="#fir" transform="translate(41 8) scale(.65)"/></g>
+  <g id="bank">
+   <use href="#stand" transform="translate(-7 306) scale(1.34)"/>
+   <use href="#stand" transform="translate(84 307) scale(.95)"/>
+   <use href="#stand" transform="translate(132 310) scale(.65)"/>
+   <path d="M0 295Q40 302 89 314L144 325Q67 320 0 346Z" fill="#c3dfff"/>
+   <path d="M0 343 92 324 16 351 68 349 0 386Z" fill="#769bd3"/>
+   <use href="#fir" transform="translate(7 365) scale(1.55)"/>
+   <path d="M0 359Q61 340 104 359L33 375 77 371Q16 393 0 432Z" fill="#c0ddfb"/>
+   <path d="M0 399Q67 360 115 367L60 389 101 378 0 436Z" fill="#85aae1"/>
+  </g>
+ </defs>
+ <path d="M0 296Q122 298 200 326Q300 298 400 296V700H0Z" fill="url(#ground)"/>
+ <use href="#bank"/><use href="#bank" transform="translate(400 0) scale(-1 1)"/>
+ <path d="M0 277H400V309Q216 354 0 308Z" fill="url(#mist)"/>
+ <path d="M151 325Q214 359 151 405T22 518L184 426Q260 355 151 325M307 340 208 404 276 388 210 429 346 371 253 392Z" fill="#e4f5ff" opacity=".36"/>
+ <path d="M0 497Q78 419 196 451Q102 464 0 571ZM400 437Q288 460 179 561L400 485Z" fill="#e7f6ff" opacity=".6"/>
+ <path d="M0 604Q260 494 400 513V700H0Z" fill="#c6e6ff"/>
+ <path d="M400 591Q197 536 0 679V700H400Z" fill="#e6f5ff"/>
+</svg>

@@ -1,0 +1,53 @@
+import {act,cleanup,fireEvent,render,screen} from '@testing-library/react';
+import {afterEach,expect,it,vi} from 'vitest';
+import SnowballGame from './SnowballGame.jsx';
+
+vi.mock('./SnowOnline.jsx',()=>({default:()=>null}));
+vi.mock('./SnowballReal.jsx',()=>({default:()=>null}));
+vi.mock('../lib/notifications.js',()=>({sendSnowball:vi.fn()}));
+const {showModal,close}=HTMLDialogElement.prototype;
+afterEach(()=>{cleanup();vi.useRealTimers();Object.assign(HTMLDialogElement.prototype,{showModal,close});vi.restoreAllMocks();vi.unstubAllGlobals();});
+it('upgrades from shield hits, resets on a miss and allows a fresh round after defeat',()=>{
+ vi.useFakeTimers();
+ vi.spyOn(Math,'random').mockReturnValue(.1);
+ vi.stubGlobal('matchMedia',()=>({matches:true,addEventListener(){},removeEventListener(){}}));
+ vi.stubGlobal('ResizeObserver',class{observe(){} disconnect(){}});
+ HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ HTMLDialogElement.prototype.close=function(){this.open=false;};
+ vi.spyOn(Element.prototype,'clientWidth','get').mockReturnValue(390);
+ vi.spyOn(Element.prototype,'clientHeight','get').mockReturnValue(650);
+ let frame;
+ vi.stubGlobal('requestAnimationFrame',fn=>{frame=fn;return 1;});
+ vi.stubGlobal('cancelAnimationFrame',()=>{});
+ render(<SnowballGame people={[]} photos={{}} onClose={()=>{}}/>);
+ const ball=screen.getByRole('button',{name:/Snowball\. Pull/});
+ function shoot(pull){
+  for(let i=0;i<pull;i++)fireEvent.keyDown(ball,{key:'ArrowDown'});
+  fireEvent.keyDown(ball,{key:'Enter'});
+  act(()=>{frame(performance.now()+4000);});
+ }
+ shoot(18);
+ shoot(18);
+ expect(screen.getByText('Frost +1')).toBeInTheDocument();
+ expect(screen.getByLabelText('Forest raider')).toBeInTheDocument();
+ shoot(3);
+ expect(screen.getByText('Sling +0')).toBeInTheDocument();
+ const tick=()=>act(()=>vi.advanceTimersByTime(2500));
+ const hidden=vi.spyOn(document,'hidden','get').mockReturnValue(true);
+ fireEvent(document,new Event('visibilitychange'));
+ tick();tick();
+ expect(screen.getByText(/Raider approaching/)).toBeInTheDocument();
+ hidden.mockReturnValue(false);
+ fireEvent(document,new Event('visibilitychange'));
+ tick();
+ expect(screen.getByText(/Raider aiming/)).toBeInTheDocument();
+ tick();
+ expect(screen.getByText('Incoming fire!')).toBeInTheDocument();
+ tick();
+ expect(screen.getByLabelText('3 hearts, 5 cover remaining')).toBeInTheDocument();
+ for(let n=0;n<24;n++)tick();
+ expect(ball).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:/Camp overrun/}));
+ expect(ball).toBeEnabled();
+ expect(screen.getByLabelText('3 hearts, 6 cover remaining')).toBeInTheDocument();
+});

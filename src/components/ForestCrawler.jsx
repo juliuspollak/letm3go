@@ -1,0 +1,48 @@
+import {useEffect,useLayoutEffect,useRef} from 'react';
+import {forestPose} from '../lib/snowDefense.js';
+
+export default function ForestCrawler({target,still,phase,drawAt,launched}){
+ const node=useRef(null),view=useRef(null),model=useRef(null),refresh=useRef(null);
+ useEffect(()=>{
+  if(!window.WebGL2RenderingContext)return;
+  let closed=false;
+  const canvas=view.current;
+  import('../lib/frostCrawler.js').then(({createCrawler})=>{
+   if(closed)return;
+   model.current=createCrawler(canvas);
+   refresh.current?.(performance.now());
+   canvas.parentElement.dataset.loaded='true';
+  }).catch(()=>{ /* Retain the illustrated target on devices without WebGL. */ });
+  return ()=>{closed=true;model.current?.dispose();model.current=null;};
+ },[]);
+ const {x,y,radius,steps,side,since,from}=target||{};
+ const fx=from?.x,fy=from?.y,fr=from?.radius;
+ useLayoutEffect(()=>{
+  if(!steps)return;
+  let token,last=-Infinity;
+  const pose={x,y,radius,since,from:fx==null?null:{x:fx,y:fy,radius:fr}};
+  function render(now){
+    const p=forestPose(pose,now);
+    node.current.style.transform=`translate3d(${p.x}px,${p.y}px,0) scale(${p.radius/36})`;
+    const draw=phase==='draw'?(still?1:Math.min(1,Math.max(0,now-drawAt)/1200)):0;
+    const recoil=phase==='flight'&&!still?Math.max(0,1-(now-launched)/320):0;
+    model.current?.draw(now,now-since,side,draw,recoil,phase==='flight',still);
+    last=now;
+  }
+  refresh.current=render;
+  function draw(now){
+   if(now-last>=30)render(now);
+   if(!still)token=requestAnimationFrame(draw);
+  }
+  draw(performance.now());
+  return ()=>{refresh.current=null;cancelAnimationFrame(token);};
+ },[x,y,radius,steps,side,since,fx,fy,fr,still,phase,drawAt,launched]);
+ return <div className="crawler" hidden={!target} role="img" aria-label="Forest raider" ref={node}>
+  <canvas ref={view} aria-hidden="true"/>
+  <svg viewBox="0 0 100 80" aria-hidden="true">
+   <path d="M4 38 19 16 48 45 81 16 96 38M6 65 19 34 50 50 81 34 94 65M21 76 30 46H70L79 76" fill="none" stroke="#14274f" strokeWidth="8"/>
+   <path d="M20 20 37 27 50 2 63 27 80 20 71 53 50 66 29 53Z" fill="#243a69" stroke="#77eeff" strokeWidth="4"/>
+   <path d="M31 35 45 41M69 35 55 41" stroke="#ff743d" strokeWidth="7"/>
+  </svg>
+ </div>;
+}
