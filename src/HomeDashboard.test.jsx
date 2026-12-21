@@ -177,15 +177,17 @@ it('shows the totals and connects the first and last activities of the selected 
  const [first,toggle,last]=within(timeline).getAllByRole('button');
  expect(first).toHaveTextContent(/First activity.*Early walk/);
  expect(last).toHaveTextContent(/Last activity.*Evening ride.*Cycling/);
- expect(within(timeline).getByText('12h 30m between starts')).toBeTruthy();
- expect(within(timeline).getByText('1 activity between')).toBeTruthy();
- expect(timeline.querySelector('.home-day-span-scale span')).toHaveStyle({left:'48%'});
- expect(within(card()).queryByText('Lunchtime walk')).toBeNull();
+ expect(toggle).toHaveAccessibleName(/Show 1 activity/);
+ const middle=document.getElementById(toggle.getAttribute('aria-controls'));
+ expect(middle).toHaveAttribute('inert');
+ expect(within(card()).queryByRole('button',{name:/Lunchtime walk/})).toBeNull();
  fireEvent.click(toggle);
  expect(toggle).toHaveAttribute('aria-expanded','true');
+ expect(toggle).toHaveAccessibleName(/Hide 1 activity/);
+ expect(middle).not.toHaveAttribute('inert');
  expect(within(timeline).getAllByRole('button')[2]).toHaveTextContent('Lunchtime walk');
  fireEvent.click(toggle);
- expect(within(card()).queryByText('Lunchtime walk')).toBeNull();
+ expect(within(card()).queryByRole('button',{name:/Lunchtime walk/})).toBeNull();
 });
 it('the activity timeline follows the selected day, and an empty day says so instead of showing another day\'s activity', ()=>{
  setup([trip('t','Today walk',at(0,9)),trip('y','Yesterday run',at(1,7),{activity:'Running'})]);
