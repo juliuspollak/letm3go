@@ -463,14 +463,17 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
    <span>{target.name||'Player'}</span>
   </div>);
  }
+ const opponents=roster.filter(p=>p.userId!==room?.me);
+ const peerStatus=id=>!peers.some(p=>p.userId===id&&p.ticket)?'Connecting':
+  current?.participants?.some(p=>p.userId===id&&p.position)?'Aligned':'Scanning';
  const mission=phase==='countdown'?'Get ready · '+seconds+'s':
   denied?'Camera access is off':
   tracking==='starting'?'Move slowly to scan the room':
   tracking==='interrupted'?'Tracking paused · hold steady':
   tracking==='limited'?'Move the phone slowly to recover tracking':
   tracking==='notAvailable'?'Point the rear camera at the room':
-  room&&peers.length<roster.length-1?'Connecting nearby phones…':
-  room&&!current?.participants?.some(p=>p.userId&&p.position)?'Aim both phones at the same surface':
+  opponents.some(p=>peerStatus(p.userId)==='Connecting')?'Connecting nearby phones…':
+  opponents.some(p=>peerStatus(p.userId)==='Scanning')?'Aim all phones at the same surface':
   !cameraReady(current?.camera)?'Move slowly to scan the room':
   (!current?.aim||current.aim.source==='ray')?'Estimated distance · 3 m':
   room?'Aligned · aim at a player':'Surface found · hold to throw';
@@ -494,13 +497,14 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
    {holding&&<div className="ice-meter" data-kind={chargeKind} aria-hidden="true" style={{'--charge':Math.min(1,heldMs/maxChargeMs)}}>
     <i/><strong>{chargeKind==='perfect'?'GOLD ICE · −3':chargeKind==='ice'?'ICE BALL · −2':'HOLD FOR ICE'}</strong>
    </div>}
-   {room&&<ul className="snow-real-peers">{roster.filter(p=>p.userId!==room.me).map(peer=><li key={peer.userId}>
+   {room&&<ul className="snow-real-peers">{opponents.map(peer=><li key={peer.userId}>
     <PersonAvatar name={peer.name} userId={peer.userId} photos={photos} size="xs"/>
-    <span>{peer.name} · {!peers.some(p=>p.userId===peer.userId&&p.ticket)?'Connecting':current?.participants?.some(p=>p.userId===peer.userId&&p.position)?'Aligned':'Scanning'}</span>
+    <span>{peer.name} · {peerStatus(peer.userId)}</span>
    </li>)}</ul>}
    {denied&&<div className="snow-real-denied">
     <p role="alert">Camera access is needed to see the room. Allow Camera in Settings, then close and reopen Real mode.</p>
     <button type="button" className="snow-action" onClick={()=>void snowballAR.openSettings()}>Open Settings</button>
+    <button type="button" className="snow-action" onClick={onExit}>{room?'Leave room':'Back to Real menu'}</button>
    </div>}
   </div>
   <header>

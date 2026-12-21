@@ -245,7 +245,7 @@ it('separates a nearby connection from an aligned participant and clears it on d
  const roomApi=await import('../lib/snowRoom.js');
  const room={id:'private-room',code:'ABCDEF',ticket:'private-ticket',me:'a',host:'b',offset:0,revision:2,
   starts:new Date(Date.now()-1000).toISOString(),now:new Date().toISOString(),
-  players:[{userId:'a',name:'Ann',life:6,points:0},{userId:'b',name:'Bo',life:6,points:0}]};
+  players:[{userId:'a',name:'Ann',life:6,points:0},{userId:'b',name:'Bo',life:6,points:0},{userId:'c',name:'Cal',life:6,points:0}]};
  const rpc=vi.spyOn(api,'realRoom').mockResolvedValue(room);
  const follow=vi.spyOn(roomApi,'followRoom').mockReturnValue(()=>{});
  try{
@@ -259,6 +259,9 @@ it('separates a nearby connection from an aligned participant and clears it on d
   expect(screen.getByText(/Bo · Scanning/)).toBeInTheDocument();
   act(()=>snowballAR.emit('frame',{...snowballAR.frame,participants:[{id:'b',userId:'b',position:[0,0,-2]}]}));
   expect(screen.getByText(/Bo · Aligned/)).toBeInTheDocument();
+  expect(screen.getByText(/Connecting nearby phones/)).toBeInTheDocument();
+  act(()=>snowballAR.emit('peers',{peers:[{userId:'b',ticket:'paired'},{userId:'c',ticket:'paired-c'}]}));
+  expect(screen.getByText(/Aim all phones/)).toBeInTheDocument();
   act(()=>snowballAR.emit('peers',{peers:[]}));
   expect(screen.getByText(/Bo · Connecting/)).toBeInTheDocument();
  }finally{cleanup();rpc.mockRestore();follow.mockRestore();}
@@ -284,4 +287,15 @@ it('drops an in-flight throw and ignores camera frames while backgrounded',async
   act(()=>snowballAR.emit('frame',snowballAR.frame));
   expect(screen.getByRole('status')).toHaveTextContent(/Surface found/);
  }finally{hidden.mockRestore();}
+});
+
+it('lets players leave after refusing camera permission without opening Settings',async()=>{
+ render(<SnowballReal owner="one" photos={{}} onBack={()=>{}} onClose={()=>{}}/>);
+ fireEvent.click(screen.getByRole('button',{name:'Play solo'}));
+ await waitFor(()=>expect(snowballAR.start).toHaveBeenCalled());
+ act(()=>snowballAR.emit('status',{error:'camera_permission',permission:'denied'}));
+ fireEvent.click(screen.getByRole('button',{name:'Back to Real menu'}));
+ expect(screen.getByRole('button',{name:'Play solo'})).toBeInTheDocument();
+ expect(snowballAR.stop).toHaveBeenCalled();
+ expect(snowballAR.openSettings).not.toHaveBeenCalled();
 });

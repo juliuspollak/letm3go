@@ -493,7 +493,8 @@ struct SnowballHitLedger {
         pending[hitId]?.sentAt = time
     }
 
-    mutating func ack(_ hitId: String) {
+    mutating func ack(_ hitId: String, from userID: String) {
+        guard pending[hitId]?.userID == userID else { return }
         guard pending.removeValue(forKey: hitId) != nil else { return }
         order.removeAll { $0 == hitId }
     }

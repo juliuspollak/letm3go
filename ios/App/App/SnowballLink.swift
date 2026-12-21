@@ -51,6 +51,7 @@ final class SnowballLink: NSObject {
     private let keys: [String: Data]
     private let ticket: String
     private let tag: String
+    private var nextHandshake = [MCPeerID:TimeInterval]()
     private var challenges = [MCPeerID:String]()
     private var tickets = [MCPeerID:String]()
     // Accepted hits are announced to the player's phone until it acknowledges
@@ -66,6 +67,15 @@ final class SnowballLink: NSObject {
         for peer in discovered where !session.connectedPeers.contains(peer) && (retryAt[peer] ?? 0) <= now {
             retryAt[peer] = now + 6
             browser.invitePeer(peer, to: session, withContext: Data(room.utf8), timeout: 5)
+        }
+        // The other phone may send its ticket before we have verified its proof.
+        for peer in session.connectedPeers where (nextHandshake[peer] ?? 0) <= now {
+            if !admitted.contains(peer) {
+                challenge(peer)
+            } else if tickets[peer] == nil {
+                nextHandshake[peer] = now + 2
+                send(SnowballWire(kind: "ticketRequest"), to: peer, mode: .reliable)
+            }
         }
     }
 
@@ -123,6 +133,7 @@ final class SnowballLink: NSObject {
         identities.removeAll()
         discovered.removeAll()
         retryAt.removeAll()
+        nextHandshake.removeAll()
         challenges.removeAll()
         tickets.removeAll()
         hits.reset()
@@ -189,11 +200,19 @@ final class SnowballLink: NSObject {
     }
 
     private func challenge(_ peer: MCPeerID) {
-        let nonce = UUID().uuidString
+        nextHandshake[peer] = CACurrentMediaTime() + 2
+        let nonce = challenges[peer] ?? UUID().uuidString
         challenges[peer] = nonce
         var request = SnowballWire(kind: "challenge")
         request.id = nonce
         send(request, to: peer, mode: .reliable)
+    }
+
+    private func sendAccess(to peer: MCPeerID) {
+        var access = SnowballWire(kind: "ticket")
+        access.token = ticket
+        send(access, to: peer, mode: .reliable)
+        sendRangingToken(to: peer)
     }
 
     private func refreshPeers() {
@@ -246,6 +265,8 @@ final class SnowballLink: NSObject {
         }
         guard admitted.contains(peer) else { return }
         switch wire.kind {
+        case "ticketRequest":
+            sendAccess(to: peer)
         case "ticket":
             guard let value = wire.token, UUID(uuidString: value) != nil else { return }
             tickets[peer] = value
@@ -267,7 +288,7 @@ final class SnowballLink: NSObject {
             if let hitId = wire.hitId, !hitId.isEmpty { acknowledge(hitId, to: peer) }
             if fresh { onHit?(info, wire) }
         case "hitAck":
-            if let hitId = wire.hitId { hits.ack(hitId) }
+            if let hitId = wire.hitId, let info = peerInfo(for: peer) { hits.ack(hitId, from: info.userID) }
         case "remove":
             if let id = wire.id { onRemove?(id) }
         default:
@@ -287,6 +308,7 @@ extension SnowballLink: MCSessionDelegate {
                 self.challenge(peerID)
             case .notConnected:
                 self.challenges[peerID] = nil
+                self.nextHandshake[peerID] = nil
                 self.tickets[peerID] = nil
                 self.admitted.remove(peerID)
                 self.identities.removeValue(forKey: peerID)
@@ -310,10 +332,7 @@ extension SnowballLink: MCSessionDelegate {
                 self.challenges[peerID] = nil
                 self.admitted.insert(peerID)
                 self.identities[peerID] = hello
-                var access = SnowballWire(kind: "ticket")
-                access.token = self.ticket
-                self.send(access, to: peerID, mode: .reliable)
-                self.sendRangingToken(to: peerID)
+                self.sendAccess(to: peerID)
                 self.refreshPeers()
                 return
             }
