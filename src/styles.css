@@ -1552,3 +1552,16 @@ html:has(.release-tour[open]){overflow:hidden}
 
 .mobile-nav-record.can-throw .record-control *{pointer-events:none}
 .mobile-nav-record.can-throw .record-control:active{box-shadow:0 0 0 5px #66ccff55}
+
+.home-day-span-scale{display:block}
+button.home-day-span-content{position:relative;width:100%;min-height:44px;padding-right:32px;text-align:left;color:var(--accent)}
+button.home-day-span-content>svg{position:absolute;right:9px;top:calc(50% - 8px)}
+button.home-day-span-content[aria-expanded=true]>svg{transform:rotate(180deg)}
+@media(prefers-reduced-motion:no-preference){
+ button.home-day-span-content>svg{transition:transform .2s ease}
+ .home-day-middle{animation:day-reveal .24s ease-out both}
+}
+@keyframes day-reveal{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+.person-day-stats{display:flex;align-items:center;justify-content:space-between;gap:6px;height:30px;padding:0 12px 5px;font-size:13px;font-variant-numeric:tabular-nums;color:var(--muted)}
+.person-day-stats strong{color:var(--ink)}
+.person-map-canvas:has(>.person-day-stats){--map-bar:82px}

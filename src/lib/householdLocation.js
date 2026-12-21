@@ -49,6 +49,12 @@ function captureAge(row,nowMs,monotonicMs){
  if(captured>reference+5000)return null;
  return Math.max(0,(reference-captured+elapsed)/1000);
 }
+// Only correct a contradictory walking label while the speed itself is
+// fresh. Never infer an activity from speed alone or overwrite a workout.
+function liveActivity(label,speed,age){
+ if(label!=='Walking'||!Number.isFinite(speed)||speed<15||speed>250||!Number.isFinite(age)||age<0||age>30)return label;
+ return speed<=40?'Cycling':null;
+}
 export function memberActivities(presence=[],members=[],nowMs=Date.now(),monotonicMs){
  const legacy=new Map(presence.filter(p=>p.user_id&&p.activity_label).map(p=>[p.user_id,p.activity_label]));
  const shared=Object.fromEntries([...legacy].filter(([,label])=>!Object.values(NATIVE_ACTIVITY).includes(label)));
@@ -62,12 +68,9 @@ export function memberActivities(presence=[],members=[],nowMs=Date.now(),monoton
    continue;
   }
   if(age==null||age>NATIVE_ACTIVITY_TTL_SECONDS){delete shared[member.user_id];continue;}
-  if(member.activity===undefined){
-   const label=legacy.get(member.user_id);
-   if(label)shared[member.user_id]=label;
-   continue;
-  }
-  if(NATIVE_ACTIVITY[member.activity])shared[member.user_id]=NATIVE_ACTIVITY[member.activity];
+  const label=member.activity===undefined?legacy.get(member.user_id):NATIVE_ACTIVITY[member.activity];
+  const activity=liveActivity(label,member.speed_kmh,age);
+  if(activity)shared[member.user_id]=activity;
   else delete shared[member.user_id];
  }
  return shared;
@@ -170,7 +173,7 @@ export function peoplePins({self=null,members=[],photos={},selfId=null,selfAvata
   p.place=p.home?null:matchVisibleSavedPlace(p.state,p,places);
   p.label=personLabel({state:p.state,ageSeconds:p.isSelf?null:p.ageSeconds,home:p.home,place:p.place?.name,seconds:p.seconds});
   if(p.state==='live'&&p.place?.icon==='none')p.label={...p.label,short:p.label.text};
-  p.movement=personActivity({state:p.state,home:p.home,seconds:p.seconds,shared:p.activity});
+  p.movement=personActivity({state:p.state,home:p.home,seconds:p.seconds,shared:liveActivity(p.activity,p.speedKmh,p.speedAge)});
   // Location stays visible longer than speed. Advance the server-measured age
   // locally so failed refreshes cannot leave an old speed looking current.
   if(p.state==='live'&&Number.isFinite(p.speedAge)&&p.speedAge>=0&&p.speedAge<=30&&

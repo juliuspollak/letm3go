@@ -147,3 +147,13 @@ describe('person map activity bubble',()=>{
   setup({locateSelf:async()=>null});await locate();expect(last().focus).toBeUndefined();expect(screen.getByText(/Your location is not available/)).toBeTruthy();
  });
 });
+
+it('summarises only shared recorded segments above the map and respects filters',()=>{
+ setup({unit:'mi'});
+ const stats=screen.getByLabelText('Shared activity summary');
+ expect(stats).toHaveTextContent('2 activities');
+ expect(stats).toHaveTextContent('~14 mi recorded');
+ control('pday:activity:Walking');
+ expect(screen.queryByLabelText('Shared activity summary')).toBeNull();
+ expect(mock.mounts).toBe(1);
+});

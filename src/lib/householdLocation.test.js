@@ -189,3 +189,13 @@ it('expires a workout independently from an absent or outdated GPS fix',()=>{
  expect(memberActivities([],[row],1000000,110000)).toEqual({});
  expect(memberActivities([],[{...row,sharing_enabled:false}],1000000,6000)).toEqual({});
 });
+
+it('corrects implausible walking only with fresh speed and preserves explicit activities',()=>{
+ const status=(speed_kmh,activity='walking',age=5)=>memberActivities([],[{user_id:'a',activity,speed_kmh,location_at:ago(age),server_now:server}]).a;
+ expect(status(21)).toBe('Cycling');
+ expect(status(21,'walking',31)).toBe('Walking');
+ expect(status(21,'running')).toBe('Running');
+ expect(status(21,null)).toBeUndefined();
+ expect(status(5)).toBe('Walking');
+ expect(status(80)).toBeUndefined();
+});

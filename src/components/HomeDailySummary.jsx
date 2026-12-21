@@ -1,6 +1,6 @@
 import {workoutFigure} from '../lib/activityCapabilities.js';
-import {useRef} from 'react';
-import {ChevronLeft,ChevronRight} from 'lucide-react';
+import {useRef,useState} from 'react';
+import {ChevronDown,ChevronLeft,ChevronRight} from 'lucide-react';
 import ActivityIcon from './ActivityIcon.jsx';
 import {canShiftForward,dateLabel,shiftDate} from '../lib/activityFilters.js';
 import {distanceValue,distanceUnitLabel,tripDistanceText} from '../lib/distanceUnits.js';
@@ -14,6 +14,7 @@ const clock=seconds=>new Date(seconds*1000).toLocaleTimeString('en-AU',{hour:'nu
 // "8:15 am–8:33 am"; an activity that ends on another day shows only when it began, never an end before its start.
 const timeRange=trip=>trip.endedAt&&new Date(trip.endedAt*1000).toDateString()===new Date(trip.startedAt*1000).toDateString()?`${clock(trip.startedAt)}–${clock(trip.endedAt)}`:clock(trip.startedAt);
 export default function HomeDailySummary({date,today,journeys,unit,onDateChange,onOpen,onOpenActivity}){
+ const [expandedDate,setExpandedDate]=useState(null);
  const touchStart=useRef(null);
  const ignoreClickUntil=useRef(0);
  const totals=dailyJourneyTotals(journeys,date,today);
@@ -29,6 +30,9 @@ export default function HomeDailySummary({date,today,journeys,unit,onDateChange,
  const sameYear=shownDay.getFullYear()===new Date(today+'T12:00:00').getFullYear();
  const dayText=shownDay.toLocaleDateString('en-AU',sameYear?{day:'numeric',month:'long'}:{day:'numeric',month:'long',year:'numeric'});
  const {first,last}=journeyEndpointsOfDay(journeys);
+ const dayKey=date==='today'?today:date;
+ const expanded=expandedDate===dayKey&&journeys.length>2;
+ const middle=expanded?journeys.filter(t=>t!==first&&t!==last).sort((a,b)=>a.startedAt-b.startedAt):[];
  const onTouchStart=event=>{
   const touch=event.touches[0];
   touchStart.current=touch?{x:touch.clientX,y:touch.clientY}:null;
@@ -65,7 +69,11 @@ export default function HomeDailySummary({date,today,journeys,unit,onDateChange,
   {first
    ?<ol className={first===last?'home-day-timeline':'home-day-timeline home-day-timeline--connected'} aria-label="Activity timeline">
      <li><ActivityEndpoint trip={first} unit={unit} label={first===last?null:'First activity'} onOpen={guarded(()=>onOpenActivity?.(first))}/></li>
-     {last!==first&&<li className="home-day-span"><ActivitySpan first={first} last={last} journeys={journeys}/></li>}
+     {last!==first&&<li className="home-day-span"><ActivitySpan first={first} last={last} journeys={journeys} expanded={expanded}
+       toggle={guarded(()=>setExpandedDate(expanded?null:dayKey))}/></li>}
+     {middle.map(trip=><li key={trip.id} className="home-day-middle">
+      <ActivityEndpoint trip={trip} unit={unit} onOpen={guarded(()=>onOpenActivity?.(trip))}/>
+     </li>)}
      {last!==first&&<li><ActivityEndpoint trip={last} unit={unit} label="Last activity" onOpen={guarded(()=>onOpenActivity?.(last))}/></li>}
     </ol>
    :<p className="home-day-empty">{label==='Today'?'No activities yet today.':'No activities on this day.'}</p>}
@@ -73,7 +81,7 @@ export default function HomeDailySummary({date,today,journeys,unit,onDateChange,
 }
 
 
-function ActivitySpan({first,last,journeys}){
+function ActivitySpan({first,last,journeys,expanded,toggle}){
  const span=last.startedAt-first.startedAt;
  const between=journeys.length-2;
  const minutes=Math.floor(span/60);
@@ -85,15 +93,18 @@ function ActivitySpan({first,last,journeys}){
  const marks=span>0?[...new Set(journeys
   .map(trip=>Math.round((trip.startedAt-first.startedAt)*100/span))
   .filter(position=>position>0&&position<100))]:[];
- return <div className="home-day-span-content">
-  <div className="home-day-span-caption">
+ const content=<>
+  <span className="home-day-span-caption">
    {elapsed&&<strong>{elapsed}</strong>}
    {between>0&&<span>{between} {between===1?'activity':'activities'} between</span>}
-  </div>
-  {span>0&&<div className="home-day-span-scale" aria-hidden="true">
+  </span>
+  {span>0&&<span className="home-day-span-scale" aria-hidden="true">
    {marks.map(position=><span key={position} style={{left:`${position}%`}}/>)}
-  </div>}
- </div>;
+  </span>}
+ </>;
+ return between>0?<button type="button" className="home-day-span-content" aria-expanded={expanded} onClick={toggle}>
+  {content}<ChevronDown aria-hidden="true" size={16}/>
+ </button>:<div className="home-day-span-content">{content}</div>;
 }
 
 function ActivityEndpoint({trip,unit,label,onOpen}){
