@@ -26,6 +26,9 @@
 		E10000000000000000000001 /* PlaceSearch.swift in Sources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000002; };
 		BB0000000000000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = BB0000000000000000000002; };
 		BA0000000000000000000001 /* AppleMaps.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000002; };
+		BE0000000000000000000001 /* SnowballARCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000002; };
+		BE0000000000000000000003 /* SnowballAR.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000004; };
+		BE0000000000000000000005 /* SnowballLink.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE0000000000000000000006; };
 		BD0000000000000000000001 /* MapCameraCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000002; };
 		BD0000000000000000000011 /* MapControlsCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000012; };
 		BD0000000000000000000003 /* MapOverviewCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BD0000000000000000000004; };
@@ -129,6 +132,9 @@
 		E10000000000000000000002 /* PlaceSearch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlaceSearch.swift; sourceTree = "<group>"; };
 		BB0000000000000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
 		BA0000000000000000000002 /* AppleMaps.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppleMaps.swift; sourceTree = "<group>"; };
+		BE0000000000000000000002 /* SnowballARCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowballARCore.swift; sourceTree = "<group>"; };
+		BE0000000000000000000004 /* SnowballAR.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowballAR.swift; sourceTree = "<group>"; };
+		BE0000000000000000000006 /* SnowballLink.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SnowballLink.swift; sourceTree = "<group>"; };
 		BD0000000000000000000002 /* MapCameraCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapCameraCore.swift; sourceTree = "<group>"; };
 		BD0000000000000000000012 /* MapControlsCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapControlsCore.swift; sourceTree = "<group>"; };
 		BD0000000000000000000004 /* MapOverviewCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MapOverviewCore.swift; sourceTree = "<group>"; };
@@ -249,6 +255,9 @@
 				B30000000000000000000003 /* PhotoSuggestions.swift */,
 				B50000000000000000000001 /* AccountSecurity.swift */,
 				BA0000000000000000000002 /* AppleMaps.swift */,
+				BE0000000000000000000002 /* SnowballARCore.swift */,
+				BE0000000000000000000004 /* SnowballAR.swift */,
+				BE0000000000000000000006 /* SnowballLink.swift */,
 				BD0000000000000000000002 /* MapCameraCore.swift */,
 				BD0000000000000000000012 /* MapControlsCore.swift */,
 				BD0000000000000000000004 /* MapOverviewCore.swift */,
@@ -467,6 +476,9 @@
 				B40000000000000000000003 /* PhotoSuggestions.swift in Sources */,
 				B60000000000000000000001 /* AccountSecurity.swift in Sources */,
 				BA0000000000000000000001 /* AppleMaps.swift in Sources */,
+				BE0000000000000000000001 /* SnowballARCore.swift in Sources */,
+				BE0000000000000000000003 /* SnowballAR.swift in Sources */,
+				BE0000000000000000000005 /* SnowballLink.swift in Sources */,
 				BD0000000000000000000001 /* MapCameraCore.swift in Sources */,
 				BD0000000000000000000011 /* MapControlsCore.swift in Sources */,
 				BD0000000000000000000003 /* MapOverviewCore.swift in Sources */,

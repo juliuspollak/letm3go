@@ -474,3 +474,32 @@ it('resolves only acknowledged flights against moving defenders, charges by laun
  await age(110);
  expect((await frame(bob,id,shooter.receipt)).players.find(p=>p.userId===ann).life).toBe(0);
 });
+
+it('isolates camera rooms, binds a paired rival and validates a single ballistic impact',async()=>{
+ const real=async(user,action,code='',data={})=>(await as('authenticated',user,
+  `select public.snow_real('${action}','${code}','${JSON.stringify(data)}') as game`)).rows[0].game;
+ const key='A'.repeat(43)+'=';
+ const {code,id,ticket}=await real(ann,'create','',{key});
+ await expect(as('authenticated',bob,`select public.snow_room('join_v2','${code}')`)).rejects.toThrow(/Real/);
+ await expect(as('authenticated',ann,`select public.snow_split('${code}',0,array['${bob}']::uuid[],false)`)).rejects.toThrow(/Real/);
+ await expect(real(bob,'join',code,{})).rejects.toThrow(/key/);
+ const guest=await real(bob,'join',code,{key:'B'.repeat(43)+'='});
+ expect(guest.ticket).not.toBe(ticket);
+ expect(JSON.stringify(guest.players)).not.toContain(ticket);
+ expect(guest.players[0].peerKey).toBe(key);
+ await expect(real(stranger,'state',code)).rejects.toThrow(/closed/);
+ await real(ann,'start',code);
+ await db.exec(`reset role;update public.snow_rooms set starts=now()-interval '4 seconds' where id='${id}'`);
+ const shot=await real(ann,'throw',code,{held:2400,delta:[0,0,-3]});
+ const hit={id:shot.id,center:[0,0,-2.9],age:.27,target:bob,ticket:guest.ticket};
+ await expect(real(ann,'impact',code,{...hit,ticket})).rejects.toThrow(/paired/);
+ await expect(real(ann,'impact',code,{...hit,center:[5,0,-2.9]})).rejects.toThrow(/missed/);
+ const answer=await real(ann,'impact',code,hit);
+ expect(answer.blocked).toBe(true);
+ expect(answer.players[1].shieldHP).toBe(0);
+ await expect(real(ann,'impact',code,hit)).rejects.toThrow(/expired/);
+ await expect(real(ann,'throw',code,{held:2400,delta:[0,0,-3]})).rejects.toThrow(/next/);
+ await real(ann,'leave',code);
+ const classic=(await as('authenticated',bob,"select public.snow_room('create') as game")).rows[0].game;
+ await expect(real(ann,'join',classic.code,{key})).rejects.toThrow(/Real/);
+});

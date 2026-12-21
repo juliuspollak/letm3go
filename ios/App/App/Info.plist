@@ -95,6 +95,14 @@
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose a photo for an activity or attach a screenshot to feedback. Only items you explicitly pick are read, and nothing uploads automatically.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Take a profile photo, journey memory or feedback photo only when you choose to use the camera.</string>
+	<string>Take a profile photo, journey memory or feedback photo only when you choose to use the camera. Snowball Real mode shows the rear camera so people in front of you can be tracked and snow-covered while you play.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Snowball Real shares AR mapping data with paired players nearby. Camera images stay on this phone. Online scoring uses relative throw and target positions.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_letm3go-snw._tcp</string>
+	</array>
+	<key>NSNearbyInteractionUsageDescription</key>
+	<string>Snowball Real mode measures how far away the other players in your room are so their beacons and off-screen arrows point the right way.</string>
 </dict>
 </plist>

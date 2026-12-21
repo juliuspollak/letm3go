@@ -2062,6 +2062,12 @@ public class BattleFeedbackPlugin: CAPPlugin, CAPBridgedPlugin {
 
 @objc(JourneyViewController)
 class JourneyViewController: CAPBridgeViewController {
+    // Real snowball draws a portrait camera projection and portrait Vision
+    // boxes, so the interface stays upright while that mode is open.
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        return SnowballARPlugin.orientationLocked ? .portrait : super.supportedInterfaceOrientations
+    }
+
     override func capacitorDidLoad() {
         // CSS owns safe-area padding. Native rubber-banding moves the entire
         // web viewport (including fixed navigation) and exposes the view below.
@@ -2073,6 +2079,7 @@ class JourneyViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(AppleMapsPlugin())
         bridge?.registerPluginInstance(ActivityDetailsPlugin())
         bridge?.registerPluginInstance(BattleFeedbackPlugin())
+        bridge?.registerPluginInstance(SnowballARPlugin())
         _ = LocationRecorder.shared
     }
     #if DEBUG

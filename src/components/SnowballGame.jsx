@@ -5,19 +5,22 @@ import PersonAvatar from './PersonAvatar.jsx';
 import {maxChargeMs,chargedPull,snowPath,snowPower,playerRoute,targetPosition,mirrorFor,snowVolley,soloVolley,challenges,shieldHealth,maxLife,shieldStrength,ballScale} from '../lib/snowball.js';
 import {sendSnowball} from '../lib/notifications.js';
 import SnowOnline from './SnowOnline.jsx';
+import SnowballReal from './SnowballReal.jsx';
 import './snowball.css';
 
 const rest={x:0,y:0};
 const practice=['Pip','Frost','Flurry'].map((name,i)=>({name,userId:'practice-'+i,practice:true}));
 export default function SnowballGame(props){
  const [online,setOnline]=useState(false);
+ const [real,setReal]=useState(false);
+ if(real)return <SnowballReal owner={props.owner} photos={props.photos} onClose={props.onClose} onBack={()=>setReal(false)}/>;
  return online?<SnowOnline owner={props.owner} Arena={SnowArena} photos={props.photos} onClose={props.onClose} onBack={()=>setOnline(false)}/>:
-  <SnowArena {...props} onOnline={()=>setOnline(true)}/>;
+  <SnowArena {...props} onOnline={()=>setOnline(true)} onReal={()=>setReal(true)}/>;
 }
 
 const freshShields=players=>Object.fromEntries(players.map(p=>[p.userId,shieldStrength]));
 
-function SnowArena({people,photos,onClose,onOnline,online}){
+function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  const [throws,setThrows]=useState(0),[challenge,setChallenge]=useState(0);
  const [usedWave,setUsedWave]=useState(null);
  const [life,setLife]=useState({});
@@ -222,7 +225,7 @@ function SnowArena({people,photos,onClose,onOnline,online}){
  }
  return <dialog className="snow-game" data-power={power} data-frozen={frozenAt!==null} ref={modal} aria-label="Snowball slingshot" onCancel={onClose}>
   <header>{online?<><strong>⏱ {online.seconds}s {combat&&<>♥ {online.me.life}</>}</strong>{online.me.shield&&<span className="shield-status" aria-label={`Your shield has ${shieldHealth(online.me)} hits left`}><ShieldCheck size={18}/>{shieldHealth(online.me)}/{capacity}</span>}</>:
-    <><strong>Snowball fight</strong><button type="button" className="snow-online" disabled={!!power||!!flight} onClick={onOnline}>Online</button></>}
+    <><strong>Snowball fight</strong><button type="button" className="snow-online" disabled={!!power||!!flight} onClick={onReal}>Real</button><button type="button" className="snow-online" disabled={!!power||!!flight} onClick={onOnline}>Online</button></>}
    <span className="snow-score">{streak>1&&<b>×{streak} </b>}{online?online.me.points:score} pts</span>
    <button aria-label="Close game" onClick={onClose}><X/></button></header>
   <div className="snow-message" role="status">

@@ -1,0 +1,18 @@
+{
+ "size": {"width": 390, "height": 844},
+ "camera": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 1.5, 0, 1],
+ "projection": [3.7483355938157246, 0, 0, 0, 0, 1.7320508075688774, 0, 0, 0, 0, -1.0004000800160031, -1, 0, 0, -0.020004000800160033, 0],
+ "targets": [
+  {"id": "person-1", "kind": "person", "center": [-0.25, 1.1, -3], "radius": 0.36, "height": 1.6, "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -0.25, 1.1, -3, 1]}
+ ],
+ "aims": [
+  {"name": "wall 3 m straight ahead", "surface": {"point": [0, 1.5, -3], "normal": [0, 0, 1], "source": "surface"}, "expect": [0, 1.5, -3]},
+  {"name": "tv 2.2 m straight ahead", "surface": {"point": [0, 1.5, -2.2], "normal": [0, 0, 1], "source": "surface"}, "expect": [0, 1.5, -2.2]},
+  {"name": "floor 1.8 m straight ahead", "surface": {"point": [0, 1.5, -1.8], "normal": [0, 1, 0], "source": "surface"}, "expect": [0, 1.5, -1.8]},
+  {"name": "an off-axis reading snaps back onto the crosshair ray", "surface": {"point": [0.05, 1.4, -3], "normal": [0, 0, 1], "source": "surface"}, "expect": [0, 1.5, -3]}
+ ],
+ "project": [
+  {"point": [-0.25, 1.3, -3], "x": 134, "y": 105, "onScreen": true},
+  {"point": [1.1, 1.3, -3], "x": 463, "y": 105, "onScreen": false}
+ ]
+}
