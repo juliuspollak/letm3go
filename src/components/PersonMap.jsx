@@ -67,11 +67,12 @@ export default function PersonMap({person,personPin=null,viewer,timeZone=browser
  const status=!person?'':error?error:notice?notice:loading?'Loading…':mine.activity&&day.isEmpty?'No activities match this filter.':day.isEmpty?emptyNote({isSelf,isToday,name}):'';
  const activityPreview=useMemo(()=>selected?{
   activityID:selected.id,title:selected.title,symbol:activitySymbol(selected.activity||''),
-  detail:notice||`${activityLabel(selected.activity)||'Activity'} · ${clock(selected.startedAt,timeZone)} · ${formatDuration(selected.durationSeconds)} · ~${distanceText(recordedDistance(selected)/1000,unit)} recorded`,
+  detail:notice||`${activityLabel(selected.activity)||'Activity'} · ${clock(selected.startedAt,timeZone)} · ${formatDuration(selected.durationSeconds)}${selected.routes.length?' · ~'+distanceText(recordedDistance(selected)/1000,unit)+' recorded':''}`,
  }:null,[selected,timeZone,unit,notice]);
  // Sum only authorised GPS segments, excluding live trails, hidden gaps and inferred roads.
- const metres=useMemo(()=>day.activities.reduce((sum,a)=>sum+recordedDistance(a),0),[day.activities]);
- const showStats=person&&!isSelf&&!error&&!loading&&day.activities.length>0;
+ const showStats=!!person&&!isSelf&&!error&&!loading&&day.activities.length>0;
+ const metres=useMemo(()=>showStats&&day.activities.some(a=>a.routes.length)
+  ?day.activities.reduce((sum,a)=>sum+recordedDistance(a),0):null,[showStats,day.activities]);
  const savedRoutes=useMemo(()=>personRoutes(day,selected?.id),[day,selected]);
  const payload=useMemo(()=>{
   if(!owner)return null;
@@ -152,7 +153,7 @@ export default function PersonMap({person,personPin=null,viewer,timeZone=browser
  return <div className={person?'person-map-canvas':'map-canvas'}>
   {showStats&&<div className="person-day-stats" aria-label="Shared activity summary">
    <span>{day.activities.length} {day.activities.length===1?'activity':'activities'}</span>
-   <strong>~{distanceText(metres/1000,unit)} recorded</strong>
+   {metres!==null&&<strong>~{distanceText(metres/1000,unit)} recorded</strong>}
   </div>}
   {/* The render slot forwards event callbacks, never invokes them during render. */}
   {/* eslint-disable-next-line react-hooks/refs */}

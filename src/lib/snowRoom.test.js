@@ -10,7 +10,7 @@ it('uses server time to switch from lobby to countdown, match and results',()=>{
  expect(matchTime(room,70000)).toEqual({phase:'finished'});
 });
 it('submits the target without a caller identity or point value',async()=>{
- const client={rpc:vi.fn(async()=>({data:{now:new Date().toISOString(),award:10}}))};
+ const client={rpc:vi.fn(()=>({abortSignal:async()=>({data:{now:new Date().toISOString(),award:10}})}))};
  expect(await snowRoom('hit','A0F41B','opponent',client)).toMatchObject({award:10});
  expect(client.rpc).toHaveBeenCalledWith('snow_room',{p_action:'hit',p_code:'A0F41B',p_target:'opponent'});
 });
@@ -46,7 +46,7 @@ it('only offers an interrupted match to the same account within its lifetime',()
 
 it('opens five shared mirror windows and submits a whole volley in one request',async()=>{
  expect([60,55,54,49,48,12,7,6,0].map(mirrorWindow)).toEqual([0,0,null,null,1,4,4,null,null]);
- const client={rpc:vi.fn(async()=>({data:{now:new Date().toISOString(),award:85}}))};
+ const client={rpc:vi.fn(()=>({abortSignal:async()=>({data:{now:new Date().toISOString(),award:85}})}))};
  await splitShot('ABCDEF',[{userId:'a'},{gift:true}],2,client);
  expect(client.rpc).toHaveBeenCalledExactlyOnceWith('snow_split',{p_code:'ABCDEF',p_targets:['a'],p_gift:true,p_wave:2});
 });
@@ -61,4 +61,17 @@ it('rejects stale polls and replies from other rooms',()=>{
  const current={id:'A',revision:4,now:new Date(60000).toISOString()};
  expect(newerSnapshot(current,{...current,now:new Date(59000).toISOString()})).toBe(current);
  expect(newerSnapshot(current,{...current,id:'B',revision:5})).toBe(current);
+});
+
+it('aborts a stalled scoring request without replaying the shot',async()=>{
+ vi.useFakeTimers();
+ try{
+  const client={rpc:vi.fn(()=>({abortSignal:signal=>new Promise(resolve=>{
+   signal.addEventListener('abort',()=>resolve({error:{code:'aborted'}}));
+  })}))};
+  const pending=expect(snowRoom('hit','ABCDEF','target',client)).rejects.toThrow('Connection interrupted');
+  await vi.advanceTimersByTimeAsync(8000);
+  await pending;
+  expect(client.rpc).toHaveBeenCalledOnce();
+ }finally{vi.useRealTimers();}
 });

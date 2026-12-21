@@ -1,5 +1,5 @@
 import {expect,it} from 'vitest';
-import {skyRoute,playerRoute,targetPosition,circuitMs,ballScale,chargedPull,snowPath,snowPower,snowReward,mirrorFor,snowVolley,soloVolley} from './snowball.js';
+import {skyRoute,playerRoute,targetPosition,circuitMs,ballScale,chargedPull,snowPath,snowPower,snowReward,mirrorFor,createVolley,snowVolley,soloVolley} from './snowball.js';
 import {sendSnowball} from './notifications.js';
 it.each([[320,430],[390,650],[430,780]])('can reach each target on a %i wide field',(width,height)=>{
  const targets=[1/6,1/2,5/6].map((part,i)=>({x:width*part,y:height*(i%2?.31:.19),radius:29}));
@@ -196,4 +196,18 @@ it.each([[320,465],[375,564],[390,620],[390,741],[430,829]])('keeps solo bubbles
    }
   }
  }
+});
+
+it('checks live contacts across skipped frames and ignores targets that left the arc',()=>{
+ const size={width:390,height:650},pull={x:0,y:75},power=snowPower(0);
+ const point=snowPath(size,pull,[]).points[30];
+ const target={...point,id:1,forest:true,radius:2};
+ const incoming=createVolley(size,pull,100,power);
+ expect(incoming(25,[]).hits).toEqual([]);
+ const shot=incoming(40,[target]);
+ expect(shot.hits).toEqual([target]);
+ expect(shot.impacts[0].at).toBe(100+(shot.frames.length-1)*power.frameMs);
+ const outgoing=createVolley(size,pull,100,power);
+ outgoing(25,[target]);
+ expect(outgoing(Infinity,[{...target,x:10}]).hits).toEqual([]);
 });

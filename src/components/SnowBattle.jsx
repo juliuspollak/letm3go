@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {buzz} from '../lib/snowFeedback.js';
+import {buzz,shieldImpact} from '../lib/snowFeedback.js';
 import {X,Smartphone,LocateFixed} from 'lucide-react';
 import {approach,clamp,syncBattle,spawn,steer,unpack,tiltVector,flightPosition} from '../lib/snowBattle.js';
 import {chargedPull} from '../lib/snowball.js';
@@ -28,9 +28,10 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
  const [tilt,setTilt]=useState(false),[message,setMessage]=useState(''),[connected,setConnected]=useState(false);
  const watching=me.life===0;
  const [initial]=useState(()=>({
+  revision:room.revision,
   pilots:Object.fromEntries(room.players.map(p=>{
    const pos=unpack({...spawn(room.players,p),dx:0,held:0},p.side!==me.side);
-   return [p.userId,{...pos,userId:p.userId,side:p.side,life:p.life,shieldHP:p.shieldHP}];
+   return [p.userId,{...pos,userId:p.userId,side:p.side,life:p.life,shieldHP:p.shieldHP,spare:p.spare}];
   })),balls:[],lastShot:-Infinity
  }));
  const [view,setView]=useState(initial);
@@ -58,6 +59,8 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
   },(data,lag)=>{
    const now=performance.now();
    if(document.hidden){offline();return;}
+   if(data.revision<world.revision)return;
+   world.revision=data.revision;
    if(!data.accepted)offline();
    world.ready=data.accepted;
    self.recovering=data.recovering;
@@ -66,10 +69,14 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
    world.balls=data.balls;
    for(const row of data.players){
     const p=world.pilots[row.userId];
+    if(!p)continue;
     const pos=unpack(row,p.side!==me.side);
     if(p.life>row.life||p.shieldHP>row.shieldHP||p.spare&&!row.spare){
      p.hitUntil=now+380;
-     if(p===self)buzz(35);
+     if(p===self){
+      if(p.shieldHP>row.shieldHP||p.spare&&!row.spare)shieldImpact(row.shieldHP===0||!!(p.spare&&!row.spare));
+      else buzz(35);
+     }
     }
     Object.assign(p,{life:row.life,shieldHP:row.shieldHP,online:row.online,spare:row.spare});
     if(p!==self)p.goal=pos;
@@ -84,6 +91,7 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
     if(!old||old.id!==room.id||old.revision>=data.revision)return old;
     const players=old.players.map(p=>{
      const row=data.players.find(q=>q.userId===p.userId);
+     if(!row)return p;
      return {...p,points:row.points,life:row.life,shieldHP:row.shieldHP,shield:row.shieldHP>0};
     });
     return {...old,players,revision:data.revision};

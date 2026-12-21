@@ -1,3 +1,4 @@
+import {snowCanvas} from '../lib/snowCanvas.js';
 import {useEffect,useLayoutEffect,useRef} from 'react';
 import fallback from '../assets/snowball/explorer.webp';
 
@@ -32,15 +33,16 @@ export default function Explorer({x,y,firing,still}){
   }
   import('../lib/slingPilot.js').then(({createPilot})=>{
    if(closed)return;
-   model=createPilot(surface);paint.current=render;
-   surface.parentElement.dataset.ready='true';
+   const repaint=()=>{if(!closed)render(performance.now());};
+   model=snowCanvas(surface,createPilot(surface,repaint),'ready',repaint);
+   paint.current=render;
    document.addEventListener('visibilitychange',resume);
    resume();
   }).catch(()=>{ /* Leave the illustrated fallback visible without WebGL. */ });
   return ()=>{
    closed=true;paint.current=null;cancelAnimationFrame(frame);
    document.removeEventListener('visibilitychange',resume);
-   model?.dispose();delete surface.parentElement?.dataset.ready;
+   model?.dispose();
   };
  },[still]);
  return <div className="sling-pilot" aria-hidden="true">

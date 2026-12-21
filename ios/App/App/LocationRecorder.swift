@@ -3,6 +3,7 @@ import CoreLocation
 import UIKit
 import WebKit
 import CoreMotion
+import CoreHaptics
 
 final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     // Debug builds are signed for the APNs sandbox; TestFlight and App Store builds for production.
@@ -2052,10 +2053,46 @@ public class BattleFeedbackPlugin: CAPPlugin, CAPBridgedPlugin {
     public let jsName = "BattleFeedback"
     public let pluginMethods: [CAPPluginMethod] = [CAPPluginMethod(name: "impact", returnType: CAPPluginReturnPromise)]
 
+    private let queue = DispatchQueue(label: "battle.feedback")
+    private var engine: CHHapticEngine?
+    private var player: CHHapticPatternPlayer?
+
     @objc func impact(_ call: CAPPluginCall) {
-        DispatchQueue.main.async {
-            UIImpactFeedbackGenerator(style: call.getBool("heavy") == true ? .heavy : .medium).impactOccurred()
-            call.resolve()
+        let heavy = call.getBool("heavy") == true
+        queue.async { [self] in
+            if CHHapticEngine.capabilitiesForHardware().supportsHaptics {
+                do {
+                    if engine == nil {
+                        let created = try CHHapticEngine()
+                        created.playsHapticsOnly = true
+                        created.isAutoShutdownEnabled = true
+                        engine = created
+                    }
+                    if let engine {
+                        try engine.start()
+                        let event = CHHapticEvent(eventType: heavy ? .hapticContinuous : .hapticTransient,
+                            parameters: [
+                                CHHapticEventParameter(parameterID: .hapticIntensity, value: 1),
+                                CHHapticEventParameter(parameterID: .hapticSharpness, value: heavy ? 0.35 : 0.85)
+                            ], relativeTime: 0, duration: heavy ? 0.13 : 0)
+                        let pattern = try CHHapticPattern(events: [event], parameters: [])
+                        player = try engine.makePlayer(with: pattern)
+                        try player?.start(atTime: CHHapticTimeImmediate)
+                        #if DEBUG
+                        print("BattleFeedback started heavy=\(heavy)")
+                        #endif
+                        call.resolve()
+                        return
+                    }
+                } catch {
+                    player = nil
+                    engine = nil
+                }
+            }
+            DispatchQueue.main.async {
+                UIImpactFeedbackGenerator(style: heavy ? .heavy : .medium).impactOccurred()
+                call.resolve()
+            }
         }
     }
 }

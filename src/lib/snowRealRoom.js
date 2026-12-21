@@ -1,3 +1,4 @@
+import {roomRequest} from './snowRoom.js';
 import {supabase} from './supabase.js';
 import {snowballAR} from './snowballAR.js';
 
@@ -7,7 +8,7 @@ export async function realRoom(action,code='',payload={},client=supabase){
  if(!client)throw Error('Sign in to play online.');
  if(action==='join'||action==='create')payload=await snowballAR.identityKey();
  const before=Date.now();
- const {data,error}=await client.rpc('snow_real',{p_action:action,p_code:code,p_data:payload});
+ const {data,error}=await roomRequest(client.rpc('snow_real',{p_action:action,p_code:code,p_data:payload}));
  if(error)throw Error(error.code==='P0001'?error.message:'Could not sync the Real room. Check your connection.');
  return data?.now?{...data,offset:Date.parse(data.now)-(before+Date.now())/2}:data;
 }

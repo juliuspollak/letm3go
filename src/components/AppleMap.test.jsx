@@ -259,10 +259,13 @@ it('tears down an embed that resolves after unmount without leaking the native m
 });
 
 it('shows a single live map: the snapshot preview is removed once the native map is embedded',async()=>{
+ let release;
+ mocks.embed.mockImplementationOnce(()=>new Promise(resolve=>{release=resolve;}));
  const {container}=render(<AppleMap payload={payload}/>);
  // The fallback snapshot appears before the native map is ready.
  await waitFor(()=>expect(container.querySelector('img[alt="Apple map preview"]')).not.toBeNull());
  await waitFor(()=>expect(mocks.embed).toHaveBeenCalled());
+ await act(async()=>release({}));
  await waitFor(()=>expect(container.querySelector('.apple-map-preview.native-embedded')).not.toBeNull());
  // Once the native map owns the frame, the HTML snapshot must not linger under it.
  expect(container.querySelector('img[alt="Apple map preview"]')).toBeNull();

@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {aimPoint,incomingDamage,resolveDefense,advanceAttack,shockwave,supplyBox,repairBox,baseCamp,bonusPower,forestPack,defend,forestPose,forestTarget,groundShot,sling} from './snowDefense.js';
+import {aimPoint,incomingDamage,resolveDefense,advanceAttack,shockwave,supplyBox,repairBox,baseCamp,bonusPower,forestPack,defend,forestPose,forestTarget,groundContacts,groundShot,sling} from './snowDefense.js';
 import {snowPower,snowVolley,soloVolley,mirrorFor} from './snowball.js';
 
 it('upgrades damage independently of charge, including against shields',()=>{
@@ -216,4 +216,18 @@ it('repairs one missing block without granting a weapon upgrade',()=>{
   expect(report).toContain('Wall repaired');
   expect(repairBox(size,next)).toBeNull();
  }
+});
+
+it('uses the upgraded landing time for moving contacts and shock damage',()=>{
+ const size={width:390,height:650};
+ const power=bonusPower(snowPower(0),{charges:1,boost:'Turbo',crates:1});
+ const {frames,end}=groundShot(size,{x:0,y:42},null,0,power);
+ const at=(frames.length-1)*power.frameMs;
+ const target={...end,id:0,steps:3,radius:12,since:at+1};
+ expect(groundContacts(frames,[target],0,power)).toEqual([]);
+ expect(shockwave([{...end,at}],[target],[],power,at+100).damage).toEqual({});
+ expect(groundContacts(frames,[target],0,snowPower(0))).toEqual([target]);
+ const near={...target,since:0,x:end.x+85};
+ expect(groundContacts(frames,[near],0,power)).toEqual([]);
+ expect(groundContacts(frames,[near],0,bonusPower(power,{blast:true}))).toEqual([near]);
 });

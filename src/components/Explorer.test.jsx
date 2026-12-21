@@ -35,3 +35,25 @@ it('updates the grip without running an idle loop under reduced motion',async()=
  expect(model.draw).toHaveBeenLastCalledWith(0,40,51,false,0);
  expect(requestAnimationFrame).not.toHaveBeenCalled();
 });
+
+it('shows artwork during context loss and only reveals a successful restored frame',async()=>{
+ vi.stubGlobal('WebGL2RenderingContext',class{});
+ const {container,unmount}=render(<Explorer x={0} y={0} firing={false} still/>);
+ const canvas=container.querySelector('canvas'),host=canvas.parentElement;
+ await waitFor(()=>expect(host.dataset.ready).toBe('true'));
+ const loss=new Event('webglcontextlost',{cancelable:true});
+ canvas.dispatchEvent(loss);
+ expect(loss.defaultPrevented).toBe(true);
+ expect(host.dataset.ready).toBeUndefined();
+ expect(canvas.style.visibility).toBe('hidden');
+ model.draw.mockImplementationOnce(()=>{throw Error('GPU unavailable');});
+ canvas.dispatchEvent(new Event('webglcontextrestored'));
+ expect(host.dataset.ready).toBeUndefined();
+ canvas.dispatchEvent(new Event('webglcontextrestored'));
+ expect(host.dataset.ready).toBe('true');
+ expect(canvas.style.visibility).toBe('');
+ unmount();
+ model.draw.mockClear();
+ canvas.dispatchEvent(new Event('webglcontextrestored'));
+ expect(model.draw).not.toHaveBeenCalled();
+});

@@ -329,3 +329,27 @@ it('keeps the streak unchanged through rejected and failed Real hits',async()=>{
   }
  }finally{cleanup();register.mockRestore();rpc.mockRestore();follow.mockRestore();}
 });
+
+it('signals Real shield losses once and leaves knockout feedback to the peer alert',async()=>{
+ const api=await import('../lib/snowRealRoom.js');
+ const roomApi=await import('../lib/snowRoom.js');
+ const room={id:'pair',code:'ABCDEF',ticket:'mine',me:'a',host:'b',offset:0,revision:1,
+  starts:new Date(Date.now()-1000).toISOString(),now:new Date().toISOString(),
+  players:[{userId:'a',name:'Ann',life:6,shieldHP:3,points:0},{userId:'b',name:'Bo',life:6,points:0}]};
+ const rpc=vi.spyOn(api,'realRoom').mockResolvedValue(room);
+ const follow=vi.spyOn(roomApi,'followRoom').mockReturnValue(()=>{});
+ const vibrate=vi.fn();
+ vi.stubGlobal('navigator',{vibrate});
+ try{
+  render(<SnowballReal owner="ann" photos={{}} onClose={()=>{}}/>);
+  fireEvent.change(screen.getByRole('textbox'),{target:{value:room.code}});
+  fireEvent.click(screen.getByRole('button',{name:'Join'}));
+  await waitFor(()=>expect(snowballAR.start).toHaveBeenCalled());
+  for(const [revision,shieldHP,life] of [[2,2,6],[2,2,6],[3,0,6],[4,1,6],[5,0,0]]){
+   rpc.mockResolvedValue({...room,revision,players:[{...room.players[0],shieldHP,life},room.players[1]]});
+   await act(async()=>follow.mock.calls[0][1]());
+  }
+  act(()=>snowballAR.emit('hit',{name:'Bo',hitId:'final'}));
+  expect(vibrate.mock.calls).toEqual([[35],[55],[25]]);
+ }finally{rpc.mockRestore();follow.mockRestore();vi.unstubAllGlobals();}
+});

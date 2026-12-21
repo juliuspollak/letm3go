@@ -32,3 +32,25 @@ it('stops drawing between waves and reuses the renderer until exit',async()=>{
  unmount();
  expect(model.dispose).toHaveBeenCalledOnce();
 });
+
+it('shows artwork during context loss and only reveals a successful restored frame',async()=>{
+ vi.stubGlobal('WebGL2RenderingContext',class{});
+ const {container,unmount}=render(<ForestCrawler target={{x:80,y:250,radius:24,steps:3,side:-1,since:0}} still/>);
+ const canvas=container.querySelector('canvas'),host=canvas.parentElement;
+ await waitFor(()=>expect(host.dataset.loaded).toBe('true'));
+ const loss=new Event('webglcontextlost',{cancelable:true});
+ canvas.dispatchEvent(loss);
+ expect(loss.defaultPrevented).toBe(true);
+ expect(host.dataset.loaded).toBeUndefined();
+ expect(canvas.style.visibility).toBe('hidden');
+ model.draw.mockImplementationOnce(()=>{throw Error('GPU unavailable');});
+ canvas.dispatchEvent(new Event('webglcontextrestored'));
+ expect(host.dataset.loaded).toBeUndefined();
+ canvas.dispatchEvent(new Event('webglcontextrestored'));
+ expect(host.dataset.loaded).toBe('true');
+ expect(canvas.style.visibility).toBe('');
+ unmount();
+ model.draw.mockClear();
+ canvas.dispatchEvent(new Event('webglcontextrestored'));
+ expect(model.draw).not.toHaveBeenCalled();
+});

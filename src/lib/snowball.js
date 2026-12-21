@@ -1,3 +1,4 @@
+import {snowLanding} from './forestEffects.js';
 import {forestPose} from './snowDefense.js';
 // Work in CSS pixels. Scale launch velocity and gravity to the available field
 // so the same pull reaches the top on both a small phone and a tall one.
@@ -80,7 +81,7 @@ export function ballScale(y,height){
 // A wall of ice spans the lower edge of each avatar. Only a ball coming
 // down onto the exposed upper half can bypass it.
 function impactAt(target,x,y,ms,radius,falling){
- if(target.life===0)return null;
+ if(target.life===0||target.forest&&target.steps===3&&ms+(target.clockOffset||0)<target.since)return null;
  const pos=target.forest?forestPose(target,ms+(target.clockOffset||0)):targetPosition(target,ms),dx=Math.abs(x-pos.x),dy=y-pos.y;
  const body=Math.hypot(dx,dy)<=(pos.radius??target.radius)+radius;
  if(target.crate||target.forest||target.gift||target.mirror)return body?'object':null;
@@ -105,9 +106,9 @@ export function snowPath({width,height},pull,targets,startMs=0,power=snow){
   const t=frame/60;
   const x=start.x-pull.x*5*t;
   const y=start.y+height*(gravity*t*t-speed*t);
-  const falling=frame>0&&y>points.at(-1).y;
+  const falling=targets.length>0&&frame>0&&y>points.at(-1).y;
   points.push({x,y});
-  const radius=power.radius*ballScale(y,height);
+  const radius=targets.length?power.radius*ballScale(y,height):0;
   for(const target of targets){
    const impact=impactAt(target,x,y,startMs+frame*power.frameMs,radius,falling);
    if(impact)return {points,hit:target,fromAbove:impact==='above'};
@@ -125,32 +126,70 @@ export function mirrorFor({width,height},wave){
  return {mirror:true,x:width*(.5+side*.105),y:Math.min(height*.56,height-163),radius:24};
 }
 
-export function snowVolley(size,pull,targets,startMs,power,mirror){
- const first=snowPath(size,pull,mirror?[...targets,mirror]:targets,startMs,power);
- if(!first.hit?.mirror)return {frames:first.points.map(point=>[point]),hits:first.hit?[first.hit]:[],fromAbove:first.fromAbove===true,splitAt:-1};
+// Advance through every physics sample, even if the display dropped a frame.
+// Only the launch and mirror are fixed. Each tick supplies the current targets.
+export function createVolley(size,pull,startMs,power,mirror,ground=false){
  const {width,height}=size;
- const contact=first.points.at(-1);
- const frames=first.points.map(point=>[point]),splitAt=frames.length;
- const offset=(contact.x-mirror.x)/mirror.radius;
- const opponents=targets.filter(t=>!t.gift&&!t.forest&&!t.crate).length;
- const spread=opponents===1?Math.max(54,width*.145):width*(opponents===2?.26:.34);
- const branches=[-1,0,1].map(side=>({dx:side*spread+offset*width*.09-pull.x*.45,alive:true}));
- const hits=new Set();
- for(let i=1;i<=62&&branches.some(b=>b.alive);i++){
-  const t=i/34;
-  const frame=[];
-  for(const branch of branches){
-   if(!branch.alive)continue;
-   const x=contact.x+branch.dx*t;
-   const y=contact.y-(contact.y-height*.20)*t-height*.10*t*(1-t);
-   if(x<0||x>width||y<0){branch.alive=false;continue;}
-   frame.push({x,y});
-   const hit=targets.find(target=>impactAt(target,x,y,startMs+frames.length*power.frameMs,power.radius*ballScale(y,height),false));
-   if(hit){hits.add(hit);branch.alive=false;}
+ const arc=snowPath(size,pull,[],startMs,power).points;
+ const landing=ground?snowLanding(arc.map(p=>[p]),size):null;
+ const frames=[],hits=[],impacts=[];
+ let branches,splitAt=-1,finished=false,fromAbove=false;
+ function contact(target,time){
+  if(hits.some(t=>t===target||(target.forest&&t.forest&&t.id===target.id)||
+    (target.userId&&t.userId===target.userId)||(target.gift&&t.gift)||
+    (target.crate&&t.crate&&!!target.repair===!!t.repair)))return;
+  hits.push(target);
+  if(target.forest||target.crate){
+   const pos=target.forest?forestPose(target,time+(target.clockOffset||0)):target;
+   impacts.push({x:pos.x,y:pos.y,at:time+(target.clockOffset||0)});
   }
-  frames.push(frame);
  }
- return {frames,hits:[...hits],splitAt};
+ function advance(index,targets){
+  while(!finished&&frames.length<=index){
+   const n=frames.length,time=startMs+n*power.frameMs;
+   if(!branches){
+    const point=arc[n],{x,y}=point;
+    const falling=n>0&&y>arc[n-1].y;
+    const radius=power.radius*ballScale(y,height);
+    frames.push([point]);
+    const hit=targets.find(t=>impactAt(t,x,y,time,radius,falling));
+    if(hit){
+     contact(hit,time);
+     fromAbove=impactAt(hit,x,y,time,radius,falling)==='above';
+     finished=true;
+    }else if(mirror&&impactAt(mirror,x,y,time,radius,falling)){
+     splitAt=n+1;
+     const offset=(x-mirror.x)/mirror.radius;
+     const count=targets.filter(t=>!t.gift&&!t.forest&&!t.crate).length;
+     const spread=count===1?Math.max(54,width*.145):width*(count===2?.26:.34);
+     branches=[-1,0,1].map(side=>({dx:side*spread+offset*width*.09-pull.x*.45,alive:true}));
+    }else if(landing?.index===n){
+     frames[n]=[landing];
+     impacts.push({...landing,at:time});
+     finished=true;
+    }else finished=n===arc.length-1;
+    continue;
+   }
+   const origin=arc[splitAt-1],i=n-splitAt+1,t=i/34,frame=[];
+   for(const branch of branches){
+    if(!branch.alive)continue;
+    const x=origin.x+branch.dx*t;
+    const y=origin.y-(origin.y-height*.20)*t-height*.10*t*(1-t);
+    if(x<0||x>width||y<0){branch.alive=false;continue;}
+    frame.push({x,y});
+    const hit=targets.find(target=>impactAt(target,x,y,time,power.radius*ballScale(y,height),false));
+    if(hit){contact(hit,time);branch.alive=false;}
+   }
+   frames.push(frame);
+   finished=i===62||!branches.some(b=>b.alive);
+  }
+  return {frames,hits,splitAt,fromAbove,impacts};
+ }
+ return advance;
+}
+
+export function snowVolley(size,pull,targets,startMs,power,mirror){
+ return createVolley(size,pull,startMs,power,mirror)(Infinity,targets);
 }
 
 export function comboBonus(count){

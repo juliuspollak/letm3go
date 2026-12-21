@@ -2,6 +2,8 @@ import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Gift,Shield,Users,X} from 'lucide-react';
 import {followRoom,matchTime,snowRoom,previousRoom,rememberRoom,availableMirror,newerSnapshot,splitShot} from '../lib/snowRoom.js';
 
+import {useShieldBreak} from '../lib/snowFeedback.js';
+import {shieldHealth} from '../lib/snowball.js';
 import SnowBattle from './SnowBattle.jsx';
 import {readyTeams,sides,teamResult} from '../lib/snowBattle.js';
 
@@ -102,6 +104,7 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
  const combat=Number.isInteger(me?.life);
  const survivors=room?.players.filter(p=>p.life>0);
  const teams=room?.battle;
+ useShieldBreak(!teams&&me?shieldHealth(me):null);
  const ready=teams?readyTeams(room.players):!!rivals?.length;
  const result=teams&&room.starts&&teamResult(room.players,confirmed);
  const knockout=teams?!!result:combat&&!!room.starts&&survivors.length===1;

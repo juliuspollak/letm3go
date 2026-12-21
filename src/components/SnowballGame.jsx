@@ -1,8 +1,8 @@
-import {useShieldBreak} from '../lib/snowFeedback.js';
+import {shieldImpact} from '../lib/snowFeedback.js';
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight,Gift,ShieldCheck,Snowflake,X} from 'lucide-react';
 import ForestEffects from './ForestEffects.jsx';
-import {forestImpact,snowLanding} from '../lib/forestEffects.js';
+import {forestImpact} from '../lib/forestEffects.js';
 import iceBlock from '../assets/snowball/ice-block.webp';
 import snowCrate from '../assets/snowball/snow-crate.webp';
 import blastCrate from '../assets/snowball/blast-crate.webp';
@@ -11,10 +11,10 @@ import SlingPilot from './SlingPilot.jsx';
 import CampShield from './CampShield.jsx';
 import ForestCrawler from './ForestCrawler.jsx';
 import {snowClock} from '../lib/snowClock.js';
-import {packSize,aimPoint,incomingDamage,attackDelay,advanceAttack,supplyBox,repairBox,baseCamp,resolveDefense,forestPose,forestPack,bonusPower,groundShot,sling} from '../lib/snowDefense.js';
+import {packSize,aimPoint,incomingDamage,attackDelay,advanceAttack,supplyBox,repairBox,baseCamp,resolveDefense,forestPack,bonusPower,groundContacts,groundShot,sling} from '../lib/snowDefense.js';
 import IceShield from './IceShield.jsx';
 import PersonAvatar from './PersonAvatar.jsx';
-import {maxChargeMs,chargedPull,snowPath,snowPower,playerRoute,skyRoute,compactSky,targetPosition,mirrorFor,snowVolley,soloVolley,challenges,shieldHealth,maxLife,shieldStrength,ballScale} from '../lib/snowball.js';
+import {maxChargeMs,chargedPull,snowPath,snowPower,playerRoute,skyRoute,compactSky,targetPosition,mirrorFor,createVolley,soloVolley,challenges,shieldHealth,maxLife,shieldStrength,ballScale} from '../lib/snowball.js';
 import {sendSnowball} from '../lib/notifications.js';
 import SnowOnline from './SnowOnline.jsx';
 import SnowballReal from './SnowballReal.jsx';
@@ -86,6 +86,7 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  const latestCamp=useRef(baseCamp);
  const setCamp=useCallback(update=>{
   const next=typeof update==='function'?update(latestCamp.current):update;
+  if(next.impact?.broken&&next.impact!==latestCamp.current.impact)shieldImpact(next.cover===0);
   latestCamp.current=next;
   renderCamp(next);
  },[]);
@@ -115,7 +116,6 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  const pages=Math.ceil(players.length/3),current=page%pages;
  const group=players.slice(current*3,current*3+3);
  const {width,height}=size,origin={x:width/2,y:height-108};
- useShieldBreak(online?shieldHealth(online.me):camp.cover);
  const capacity=online&&!Number.isInteger(online.me.shieldHP)?1:3;
  const combat=!online||Number.isInteger(online.me.life);
  const cleared=!online&&players.every(p=>life[p.userId]===0);
@@ -127,7 +127,6 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  const raider=pack.find(t=>t.id===camp.shooter);
  const crate=active?supplyBox(size,camp):null;
  const repair=active?repairBox(size,camp):null;
- const terrain=[...pack,crate,repair].filter(Boolean);
  const boost=camp.charges?'Turbo':camp.blast?'Blast':undefined;
  const shieldScale=Math.min(1,height/570);
  const shotX=origin.x+(camp.aim?.x||0)*shieldScale;
@@ -190,11 +189,12 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  const replyX=origin.x+(counter?.aim.x||0)*shieldScale;
  const replyY=origin.y+(counter?.aim.y||0)*shieldScale;
  // Keep the guide independent of the moving players. Lead the target to hit it.
-
  const aimed=chargedPull(pull,heldMs,still);
  const forward=!online&&pull.y>=12&&pull.y<=43;
- const low=forward?groundShot(size,aimed,null,0,snowPower(heldMs)):null;
- const path=pull.y<12?null:low?{points:low.frames.map(frame=>frame[0])}:snowPath(size,aimed,[]);
+ const charged=snowPower(heldMs);
+ const launch=online?charged:bonusPower({...charged,upgrade:weapon.level},camp);
+ const low=forward?groundShot(size,aimed,null,0,launch):null;
+ const path=pull.y<12?null:low?{points:low.frames.map(frame=>frame[0])}:snowPath(size,aimed,[],0,launch);
  const [impacts,setImpacts]=useState([]);
  const ball=flight?.balls[0]||{x:origin.x+aimed.x,y:origin.y+pull.y};
  const shownMirror=flight?flight.mirror:mirror;
@@ -282,24 +282,14 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
   const start=clock.time(stamp);
   drag.current=null;
   // Release the last displayed aim, even between animation frames.
-  const launch=online?snowPower(heldMs):bonusPower({...snowPower(heldMs),upgrade:weapon.level},camp);
   stopCharge();
   setPull(rest);
   if(pull.y<12)return;
   setPower(launch.kind);
   const id=++shot.current;
-  const {frames,hits:contacts,splitAt,fromAbove}=forward?
-   groundShot(size,aimed,terrain,start,launch):
-   snowVolley(size,aimed,terrain.length?[...terrain.map(t=>({...t,clockOffset:pausedMs})),...targets]:targets,start-pausedMs,launch,mirror);
-  const hits=contacts.filter(t=>!t.forest&&!t.crate);
-  const split=splitAt>=0;
-  const landing=!online&&!forward&&!split&&!contacts.length?snowLanding(frames,size):null;
-  if(landing){
-   frames.length=landing.index+1;
-   frames[landing.index]=[landing];
-  }
+  const advance=forward?null:createVolley(size,aimed,start-pausedMs,launch,mirror,!online);
+  let terrainCamp,terrain=[];
   if(!online)setThrows(n=>n+1);
-  else if(split)setUsedWave(wave);
   async function step(stamp){
    if(id!==shot.current||!latestCamp.current.hearts)return;
    if(clock.paused){animation.current=requestAnimationFrame(step);return;}
@@ -307,7 +297,16 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
    if(field.current?.clientWidth!==width||field.current?.clientHeight!==height){
     setFlight(null);setPower(null);setMessage('Screen changed. Take another shot.');return;
    }
-   const index=Math.floor((now-start)/launch.frameMs);
+   const index=Math.max(0,Math.floor((now-start)/launch.frameMs));
+   const current=latestCamp.current;
+   if(!online&&current!==terrainCamp){
+    terrainCamp=current;
+    terrain=[...forestPack(size,current,still),supplyBox(size,current),repairBox(size,current)]
+     .filter(Boolean).map(t=>({...t,clockOffset:pausedMs}));
+   }
+   const volley=low??advance(index,online?routes.current:[...terrain,...routes.current]);
+   const {frames,splitAt,fromAbove}=volley;
+   const split=splitAt>=0;
    if(index<frames.length){
     const divided=split&&index>=splitAt;
     const trail=(divided||forward)&&!still?frames.slice(Math.max(0,splitAt,index-7),index):[];
@@ -320,9 +319,10 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
     if(frozenAt!==null)setPausedMs(previous=>previous+now-frozenAt);
     setFrozenAt(null);
    }
-   const points=forward?[frames.at(-1)[0]]:landing?[landing]:
-    contacts.filter(t=>t.forest||t.crate).map(t=>t.crate?t:forestPose(t,now));
-   const current=latestCamp.current;
+   if(online&&split)setUsedWave(wave);
+   const contacts=forward?groundContacts(frames,terrain,start,launch):volley.hits;
+   const hits=contacts.filter(t=>!t.forest&&!t.crate);
+   const points=forward?[{...frames.at(-1)[0],at:start+(frames.length-1)*launch.frameMs}]:volley.impacts;
    const interrupted=!online&&hits.some(t=>!t.gift&&t.userId===chargingId.current);
    const defense=online?null:resolveDefense(current,camp.wave,size,still,points,contacts,launch,now);
    if(defense?.stale){thaw();setMessage(defense.report);return;}
@@ -514,13 +514,13 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
     </g>
     {flight?.trail?.map((balls,i)=>balls.map(({x,y},j)=><circle key={i+'-'+j} cx={x} cy={y} r={(2+i)*(balls[j].scale??1)} fill="#c6faff" opacity={.15+i*.105}/>))}
     {!lost&&low&&<g transform={`translate(${low.end.x} ${low.end.y})`} stroke="#fff" strokeWidth="2.5" fill="none">
-     {camp.blast&&<circle r={camp.crates>=2?116:88} fill="#ffbc4322" stroke="#ff9a40" strokeDasharray="6 6"/>}
+     {launch.blast&&<circle r={launch.blast} fill="#ffbc4322" stroke="#ff9a40" strokeDasharray="6 6"/>}
      <ellipse rx="29" ry="22" stroke="#d65316" strokeWidth="4"/>
      <ellipse rx="29" ry="22" stroke="#ffe885" strokeWidth="2"/>
      <path d="M-37 0H-21M21 0H37M0 -29V-16M0 16V29"/>
     </g>}
     {ball.scale&&<ellipse cx={ball.x} cy={ball.ground+10*ball.scale} rx={21*ball.scale} ry={6*ball.scale} fill="#18255766"/>}
-    {!lost&&pull.y>=12&&path.points.filter((_,i)=>i%6===0).map(({x,y},i)=><circle key={i} cx={x} cy={y} r="3" fill={power==='perfect'?'#ffda62':power==='ice'?'#71faff':'white'} stroke="#245a8844"/>)}
+    {!lost&&pull.y>=12&&path.points.filter((_,i)=>i%Math.round(66/launch.frameMs)===0).map(({x,y},i)=><circle key={i} cx={x} cy={y} r="3" fill={power==='perfect'?'#ffda62':power==='ice'?'#71faff':'white'} stroke="#245a8844"/>)}
    </svg>
    {flight?.split&&flight.balls.map(({x,y},i)=><i key={i} aria-hidden="true" className="split-shard" style={{left:x,top:y}}/>)}
    {!online&&<Explorer x={aimed.x} y={pull.y} firing={!!flight} still={still||lost||cleared}/>}

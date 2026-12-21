@@ -106,6 +106,9 @@ export default function SnowballReal({owner,photos,onBack,onClose}){
   if(active.current)setRoom(old=>newerSnapshot(old,next));
  }
  const supported=snowballAR.available();
+ const local=room?.players.find(p=>p.userId===room.me);
+ // A knockout clears the shield too. The peer hit already signals that loss.
+ useShieldBreak(local&&local.life!==0?shieldHealth(local):null);
  if(solo)return <RealField photos={photos} onExit={()=>setSolo(false)}/>;
  if(room&&(phase==='countdown'||phase==='live'))return <RealField photos={photos} room={room} phase={phase} seconds={seconds} onContact={scored} onExit={()=>leave(onClose)}/>;
  const host=room&&room.me===room.host;
@@ -164,7 +167,7 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
  const startRef=useRef({roomCode:'',userId:'',name:'Player',players:[]});
  const roster=useMemo(()=>room?.players||[],[room]);
  const me=roster.find(p=>p.userId===room?.me);
- useShieldBreak(me?shieldHealth(me):0);
+
  const meName=me?.name||'Player';
  useEffect(()=>{phaseRef.current=phase;},[phase]);
  useEffect(()=>{

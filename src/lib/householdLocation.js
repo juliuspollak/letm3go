@@ -53,7 +53,7 @@ function captureAge(row,nowMs,monotonicMs){
 // fresh. Never infer an activity from speed alone or overwrite a workout.
 function liveActivity(label,speed,age){
  if(label!=='Walking'||!Number.isFinite(speed)||speed<15||speed>250||!Number.isFinite(age)||age<0||age>30)return label;
- return speed<=40?'Cycling':null;
+ return null;
 }
 export function memberActivities(presence=[],members=[],nowMs=Date.now(),monotonicMs){
  const legacy=new Map(presence.filter(p=>p.user_id&&p.activity_label).map(p=>[p.user_id,p.activity_label]));
@@ -97,7 +97,7 @@ export function memberLocationState(row,nowMs=Date.now(),monotonicMs){
  return {state:age!=null&&age<=LIVE_SECONDS?'live':'stale',ageSeconds,position};
 }
 export function lastKnownActivity(row){
- return NATIVE_ACTIVITY[row?.activity]??null;
+ return liveActivity(NATIVE_ACTIVITY[row?.activity]??null,row?.speed_kmh,row?.ageSeconds);
 }
 
 export function formatAge(seconds){

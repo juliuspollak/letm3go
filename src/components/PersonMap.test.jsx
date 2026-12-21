@@ -14,7 +14,7 @@ vi.mock('../lib/usePersonDay.js',async()=>{
   mock.dayArgs.push(args);
   const w=dayWindow(args.date,args.timeZone);
   const row=(id,t,title)=>({activity_id:id,title,activity:'Driving',started_at:new Date((w.start+t)*1000).toISOString(),ended_at:new Date((w.start+t+600)*1000).toISOString(),roads:{},
-   points:[{latitude:-34.5,longitude:150.9,segment:0,t:w.start+t},{latitude:-34.6,longitude:150.9,segment:0,t:w.start+t+30},{latitude:-34.7,longitude:150.95,segment:1,t:w.start+t+600}]});
+   points:[{latitude:-34.5,longitude:150.9,segment:0,t:w.start+t},{latitude:-34.6,longitude:150.9,segment:mock.isolated?2:0,t:w.start+t+30},{latitude:-34.7,longitude:150.95,segment:1,t:w.start+t+600}]});
   const day=mock.empty?composeDay({date:args.date,timeZone:args.timeZone,now:Date.now()/1000,rows:[],live:null}):composeDay({date:args.date,timeZone:args.timeZone,now:Date.now()/1000,rows:[row('a',1000,'Home to work'),row('b',5000,'Work to shops')],
    live:{points:[[-34.8,151,w.start+8000,0],[-34.81,151,w.start+8060,0]],roads:{}}});
   return {day,loading:mock.loading,error:mock.error};
@@ -40,7 +40,7 @@ const last=()=>mock.payloads.at(-1);
 const control=id=>act(()=>mock.day.onControl(id));
 const locate=async()=>{await act(async()=>{await mock.day.onLocate();});};
 afterEach(cleanup);
-beforeEach(()=>{mock.empty=false;mock.error='';mock.loading=false;mock.mounts=0;mock.payloads.length=0;mock.dayArgs.length=0;mock.day=null;mock.rpc.mockReset();});
+beforeEach(()=>{mock.isolated=false;mock.empty=false;mock.error='';mock.loading=false;mock.mounts=0;mock.payloads.length=0;mock.dayArgs.length=0;mock.day=null;mock.rpc.mockReset();});
 
 describe('person map activity bubble',()=>{
  it('passes pending and failed day reads to the native map surface',()=>{
@@ -156,4 +156,12 @@ it('summarises only shared recorded segments above the map and respects filters'
  control('pday:activity:Walking');
  expect(screen.queryByLabelText('Shared activity summary')).toBeNull();
  expect(mock.mounts).toBe(1);
+});
+
+it('counts shared activities without claiming zero distance for isolated fixes',()=>{
+ mock.isolated=true;
+ setup();
+ const stats=screen.getByLabelText('Shared activity summary');
+ expect(stats).toHaveTextContent('2 activities');
+ expect(stats).not.toHaveTextContent('recorded');
 });

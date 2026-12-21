@@ -30,7 +30,7 @@ export function loft(rows,pivot,horizontal=false){
  return geo;
 }
 
-export function createPilot(canvas){
+export function createPilot(canvas,repaint){
  const renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});
  renderer.setSize(480,288,false);
  const camera=new OrthographicCamera(-155,85,36,-108,1,500);camera.position.z=220;
@@ -40,9 +40,10 @@ export function createPilot(canvas){
  const sun=new DirectionalLight(0xffe8d7,1.24),rim=new DirectionalLight(0x94dfff,2.1);
  sun.position.set(3,6,7);rim.position.set(-4,5,-4);
  scene.add(sun,rim,new HemisphereLight(0xffffff,0xb6ceff,2.03));
- let disposed=false;
+ let disposed=false,loaded=false;
  const atlas=new TextureLoader().load(artwork,()=>{
-  if(!disposed&&!document.hidden)renderer.render(scene,camera);
+  loaded=true;
+  if(!disposed)repaint();
  });
  atlas.colorSpace=SRGBColorSpace;
  const cloth=new MeshStandardMaterial({map:atlas,alphaTest:.45,roughness:.82});
@@ -77,6 +78,7 @@ export function createPilot(canvas){
   m.quaternion.setFromUnitVectors(axis,delta.normalize());
  }
  return {draw(time,x,y,firing,kick){
+  if(!loaded)return false;
   const t=time/1000,pull=Math.min(1,y/75),breath=Math.sin(t*2.7);
   const bend=.055*pull-.07*kick;
   body.rotation.z=bend;

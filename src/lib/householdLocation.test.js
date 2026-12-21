@@ -192,10 +192,21 @@ it('expires a workout independently from an absent or outdated GPS fix',()=>{
 
 it('corrects implausible walking only with fresh speed and preserves explicit activities',()=>{
  const status=(speed_kmh,activity='walking',age=5)=>memberActivities([],[{user_id:'a',activity,speed_kmh,location_at:ago(age),server_now:server}]).a;
- expect(status(21)).toBe('Cycling');
+ expect(status(21)).toBeUndefined();
+ expect(status(21,'cycling')).toBe('Cycling');
+ expect(status(21,'workout')).toBe('Workout');
+ const row={...anna,location_at:ago(5),speed_kmh:21};
+ const [pin]=peoplePins({members:[{...row,...memberLocationState(row)}],activities:{anna:'Walking'}});
+ expect(pin.label).toBe('21 km/h');
+ expect(pin.members[0].activity).toBe('unknown');
  expect(status(21,'walking',31)).toBe('Walking');
  expect(status(21,'running')).toBe('Running');
  expect(status(21,null)).toBeUndefined();
  expect(status(5)).toBe('Walking');
  expect(status(80)).toBeUndefined();
+});
+
+it('does not reintroduce a contradictory walking label as last activity',()=>{
+ expect(lastKnownActivity({activity:'walking',speed_kmh:25,ageSeconds:5})).toBeNull();
+ expect(lastKnownActivity({activity:'walking',speed_kmh:25,ageSeconds:45})).toBe('Walking');
 });

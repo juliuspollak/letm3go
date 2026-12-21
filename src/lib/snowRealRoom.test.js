@@ -2,7 +2,7 @@ import {expect,it,vi} from 'vitest';
 import {realRoom,registerThrow} from './snowRealRoom.js';
 
 it('uses the Real endpoint for room actions and reports a server refusal',async()=>{
- const rpc=vi.fn(async()=>({error:{code:'P0001',message:'Player is not paired.'}}));
+ const rpc=vi.fn(()=>({abortSignal:async()=>({error:{code:'P0001',message:'Player is not paired.'}})}));
  await expect(realRoom('state','ABCDEF',{},{rpc})).rejects.toThrow('not paired');
  expect(rpc).toHaveBeenCalledWith('snow_real',{p_action:'state',p_code:'ABCDEF',p_data:{}});
 });

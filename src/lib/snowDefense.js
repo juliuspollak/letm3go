@@ -114,8 +114,12 @@ export function shockwave(points,pack,hits,power,now){
  const damage={};
  for(const t of pack){
   if(hits.some(h=>h.forest&&h.id===t.id))continue;
-  const p=forestPose(t,now);
-  const gap=Math.min(...points.map(q=>Math.hypot(q.x-p.x,q.y-p.y)))-p.radius;
+  const gap=Math.min(...points.map(q=>{
+   const at=q.at??now;
+   if(t.steps===3&&at<t.since)return Infinity;
+   const p=forestPose(t,at);
+   return Math.hypot(q.x-p.x,q.y-p.y)-p.radius;
+  }));
   if(gap>=radius)continue;
   const strength=1-Math.max(0,gap-inner)/(radius-inner);
   damage[t.id]=Math.round(6+strength*(power.blast?35:27));
@@ -201,10 +205,15 @@ export function groundShot({width,height},pull,enemy,start,power){
   const y=ground-55*t*(1-t)*scale;
   frames.push([{x,y,scale,ground}]);
  }
+ const hits=groundContacts(frames,enemy,start,power);
+ return {frames,end,hits,splitAt:-1,fromAbove:false};
+}
+export function groundContacts(frames,enemy,start,power){
  const enemies=Array.isArray(enemy)?enemy:enemy?[enemy]:[];
- const hits=enemies.filter(target=>{
+ const end=frames.at(-1)[0],duration=frames.length-1;
+ return enemies.filter(target=>{
+  if(target.steps===3&&start+duration*power.frameMs<target.since)return false;
   const pos=forestPose(target,start+duration*power.frameMs);
   return Math.hypot(pos.x-end.x,pos.y-end.y)<=pos.radius+((!target.crate&&power.blast)||power.radius*frames.at(-1)[0].scale);
  });
- return {frames,end,hits,splitAt:-1,fromAbove:false};
 }

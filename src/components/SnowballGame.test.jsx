@@ -9,6 +9,8 @@ const {showModal,close}=HTMLDialogElement.prototype;
 afterEach(()=>{cleanup();vi.useRealTimers();Object.assign(HTMLDialogElement.prototype,{showModal,close});vi.restoreAllMocks();vi.unstubAllGlobals();});
 it('upgrades from shield hits, resets on a miss and allows a fresh round after defeat',()=>{
  vi.useFakeTimers();
+ const vibrate=vi.fn();
+ vi.stubGlobal('navigator',{vibrate});
  vi.spyOn(Math,'random').mockReturnValue(.1);
  vi.stubGlobal('matchMedia',()=>({matches:true,addEventListener(){},removeEventListener(){}}));
  vi.stubGlobal('ResizeObserver',class{observe(){} disconnect(){}});
@@ -69,6 +71,7 @@ it('upgrades from shield hits, resets on a miss and allows a fresh round after d
  expect(screen.getByLabelText('3 hearts, 4 cover remaining')).toBeInTheDocument();
  expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-label',ring.getAttribute('aria-label'));
  for(let n=0;n<24;n++)tick();
+ expect(vibrate.mock.calls).toEqual([[35],[35],[35],[35],[35],[55]]);
  expect(ball).toBeDisabled();
  fireEvent.click(screen.getByRole('button',{name:/Camp overrun/}));
  expect(ball).toBeEnabled();
@@ -118,11 +121,21 @@ it('recovers interrupted pulls and releases exactly once outside the button',()=
   expect(ball).toHaveAttribute('aria-disabled','false');
  }
  pull();
+ // The guide samples the same flight time even as charge increases speed.
+ const dots=()=>document.querySelectorAll('.snow-sling > circle');
+ const normal=dots().length;
+ const tick=frames.get(id);
+ frames.delete(id);
+ act(()=>tick(performance.now()+3600));
+ expect(dots().length).toBeLessThan(normal);
+ const predicted=Number(dots()[1].getAttribute('cy'));
  fireEvent.pointerUp(document.body,{...finger,pointerId:8});
  expect(ball).toHaveAttribute('aria-disabled','false');
  fireEvent.pointerUp(document.body,finger);
  expect(ball).toHaveAttribute('aria-disabled','true');
  expect(frames.size).toBe(1);
+ act(()=>{void frames.get(id)(performance.now()+66);});
+ expect(parseFloat(ball.style.top)).toBeCloseTo(predicted);
 });
 
 it('locks paging and new launches through flight and pending online scoring',async()=>{

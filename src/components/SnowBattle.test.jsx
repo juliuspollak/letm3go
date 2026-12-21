@@ -19,6 +19,12 @@ it('clears charge on capture loss, system interruption and background without fi
  const {container}=render(<SnowBattle room={{id:'r',players}} me={players[0]} setRoom={()=>{}} photos={{}}/>);
  const [,read,receive]=syncBattle.mock.calls.at(-1);
  act(()=>receive({accepted:true,players,balls:[],revision:1},0));
+ const vibrate=vi.fn();
+ vi.stubGlobal('navigator',{vibrate});
+ for(const [revision,shieldHP,spare] of [[2,2,true],[2,2,true],[1,3,true],[3,3,false],[4,0,false]]){
+  act(()=>receive({accepted:true,players:[{...players[0],shieldHP,spare},players[1]],balls:[],revision},0));
+ }
+ expect(vibrate.mock.calls).toEqual([[35],[55],[55]]);
  const field=container.querySelector('.battle-field');
  field.setPointerCapture=vi.fn();
  field.getBoundingClientRect=()=>({left:0,top:0,width:360,height:600});

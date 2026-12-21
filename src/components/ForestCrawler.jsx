@@ -1,3 +1,4 @@
+import {snowCanvas} from '../lib/snowCanvas.js';
 import {memo,useEffect,useLayoutEffect,useRef} from 'react';
 import {forestPose} from '../lib/snowDefense.js';
 
@@ -9,9 +10,9 @@ export default memo(function ForestCrawler({clock,target,still,phase,drawAt,laun
   const canvas=view.current;
   import('../lib/frostCrawler.js').then(({createCrawler})=>{
    if(closed)return;
-   model.current=createCrawler(canvas);
-   refresh.current?.(performance.now());
-   canvas.parentElement.dataset.loaded='true';
+   const repaint=()=>refresh.current?.(performance.now());
+   model.current=snowCanvas(canvas,createCrawler(canvas),'loaded',repaint);
+   repaint();
   }).catch(()=>{ /* Retain the illustrated target on devices without WebGL. */ });
   return ()=>{closed=true;model.current?.dispose();model.current=null;};
  },[]);
