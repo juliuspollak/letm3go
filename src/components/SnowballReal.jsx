@@ -1,3 +1,4 @@
+import {snowReward} from '../lib/snowball.js';
 import {newUUID} from '../lib/uuid.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {Capacitor,registerPlugin} from '@capacitor/core';
@@ -6,7 +7,7 @@ import PersonAvatar from './PersonAvatar.jsx';
 import {snowballAR} from '../lib/snowballAR.js';
 import {
  maxChargeMs,maxFlightSeconds,maxLife,snowPower,aimTrajectory,makeBall,stepProjectile,collide,
- struckFromAbove,applyHit,mergeRealTargets,updateRetired,renderRows,ballRow,roomHitCheck,projectPoint,
+ struckFromAbove,applyHit,addSnowPatch,mergeRealTargets,updateRetired,renderRows,ballRow,roomHitCheck,projectPoint,
  edgeIndicator,targetLife,contactOutcome,makeSplat,splatRadius,cameraReady,
 } from '../lib/snowballReal.js';
 import {followRoom,matchTime,previousRoom,rememberRoom,newerSnapshot} from '../lib/snowRoom.js';
@@ -204,7 +205,10 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
   function visibilityChanged(){
    if(document.hidden)pause('interrupted');
   }
+  function interrupt(){pause('interrupted');}
   document.addEventListener('visibilitychange',visibilityChanged);
+  window.addEventListener('pagehide',interrupt);
+  window.addEventListener('blur',interrupt);
   const watchdog=setInterval(()=>{
    if(frameRef.current&&performance.now()-lastFrame.current>750)pause('interrupted');
   },250);
@@ -269,6 +273,8 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
   return()=>{
    mounted=false;alive.current=false;clearInterval(watchdog);
    document.removeEventListener('visibilitychange',visibilityChanged);
+   window.removeEventListener('pagehide',interrupt);
+   window.removeEventListener('blur',interrupt);
    cancelAnimationFrame(chargeFrame.current);
    if(flight.current)cancelAnimationFrame(flight.current.raf);
    flight.current=null;
@@ -297,6 +303,7 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
    if(snowPower(elapsed).kind!==snowPower(heldRef.current).kind)buzz();
    heldRef.current=elapsed;
    setHeldMs(elapsed);
+   if(elapsed>=maxChargeMs)return;
    chargeFrame.current=requestAnimationFrame(tick);
   }
   chargeFrame.current=requestAnimationFrame(tick);
@@ -308,49 +315,55 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
   setHeldMs(0);
   setHolding(false);
  }
- function snowed(target,power,fromAbove,point,submit){
-  const result=applyHit({target,worldPoint:point,launch:power,fromAbove,streak:streakRef.current});
-  targetsRef.current=targetsRef.current.map(t=>t.id===target.id?result.target:t);
+ async function snowed(target,power,fromAbove,point,submit){
+  const body=(power.kind==='perfect'?'Gold hit!':power.kind==='ice'?'Ice hit!':'Direct hit!')+(fromAbove?' From above!':'');
+  const check=roomHitCheck({target,room,phase:phaseRef.current});
+  const result=room?snowReward(power,streakRef.current):applyHit({target,worldPoint:point,launch:power,fromAbove,streak:streakRef.current});
+  // Snow is cosmetic. A room hit cannot change life or streak until confirmed.
+  const preview=room?addSnowPatch(target,point):result.target;
+  targetsRef.current=targetsRef.current.map(t=>t.id===target.id?preview:t);
   setTargets(targetsRef.current);
-  streakRef.current=result.multiplier;
-  setStreak(result.multiplier);
   setHit({id:target.id,points:room?0:result.award,kind:power.kind});
   void snowballAR.sync({targets:renderRows(targetsRef.current),balls:[]});
-  const body=(power.kind==='perfect'?'Gold hit!':power.kind==='ice'?'Ice hit!':'Direct hit!')+(fromAbove?' From above!':'');
+  function commitStreak(){
+   streakRef.current=result.multiplier;
+   setStreak(result.multiplier);
+  }
   if(!room){
    if(!result.scored){setMessage(`${target.name||'Target'} is already out.`);return;}
+   commitStreak();
    buzz();
    scoreRef.current+=result.award;
    setScore(scoreRef.current);
    setMessage(`${body} +${result.award}${result.completed?' · ★ Complete':''}${result.out?` ${target.name||'Target'} is out!`:''}`);
    return;
   }
-  const check=roomHitCheck({target,room,phase:phaseRef.current});
-  if(!check.send){
-   if(result.scored)buzz();
-   setMessage(`${body}${check.local?' · Not a linked player':' · '+check.reason}`);
-   return;
-  }
-  // A linked room player is scored on the server; the header shows server points
-  // and the local life count is only a preview. The vibration and the alert to
-  // the other phone wait for the server's answer, so a refused throw neither
-  // buzzes nor tells the other player they were hit.
-  setMessage(body);
+  if(!check.send){setMessage(check.local?'Not a linked player':check.reason);return;}
   const peer=connected.current.find(p=>p.userId===target.userId);
   if(!peer?.ticket||!submit){setMessage('Waiting for the other phone to reconnect.');return;}
   pending.current=true;
-  void submit(target,peer.ticket)
-   .then(next=>{
-    if(!alive.current)return;
-    onContact(next);
-    const outcome=contactOutcome({next,target,kind:power.kind,label:body});
-    if(outcome.vibrate)buzz();
-    if(outcome.alert)void snowballAR.notifyHit?.({...outcome.alert,hitId:newHitId()});
-    setHit(current=>current&&current.id===target.id?{...current,points:outcome.points}:current);
-    setMessage(outcome.message);
-   })
-   .catch(e=>{if(alive.current)setMessage(e.message);})
-   .finally(()=>{pending.current=false;});
+  setMessage('Checking hit…');
+  try{
+   const next=await submit(target,peer.ticket);
+   if(!alive.current)return;
+   if(!next||next.id!==room.id||!Array.isArray(next.players))throw Error('Hit not confirmed. Check your connection.');
+   const outcome=contactOutcome({next,target,kind:power.kind,label:body});
+   if(outcome.accepted||next.blocked===true)onContact(next);
+   if(outcome.accepted){
+    // Keep newer tracking data and snow patches received during the request.
+    const server=next.players.find(p=>p.userId===target.userId);
+    targetsRef.current=targetsRef.current.map(t=>t.userId===target.userId?
+     {...t,life:Math.min(targetLife(t),server.life)}:t);
+    setTargets(targetsRef.current);
+    commitStreak();
+    buzz();
+    void snowballAR.notifyHit?.({...outcome.alert,hitId:newHitId()});
+    setHit({id:target.id,kind:power.kind,points:outcome.points});
+   }
+   setMessage(outcome.message);
+  }catch(e){
+   if(alive.current)setMessage(e?.message||'Hit not confirmed. Check your connection.');
+  }finally{pending.current=false;}
  }
  // The throw landed on a physical surface: pin the snow where the crosshair was.
  function splat(ball){
@@ -393,7 +406,7 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
    }
    if(struck){
     flight.current=null;
-    snowed(struck,state.power,struckFromAbove(ball,struck),ball.position,submit);
+    void snowed(struck,state.power,struckFromAbove(ball,struck),ball.position,submit);
     return;
    }
    if(landed||ball.age>=maxFlightSeconds){
@@ -413,7 +426,7 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
  function down(event){
   if(event.button!==0||press.current!==null||flight.current||pending.current||denied)return;
   if(!frameRef.current?.camera||!cameraReady(frameRef.current.camera)){setMessage('Hold steady — the camera is still starting.');return;}
-  event.currentTarget.setPointerCapture?.(event.pointerId);
+  try{event.currentTarget.setPointerCapture?.(event.pointerId);}catch{return;}
   if(phaseRef.current==='countdown'){setMessage('Get ready…');return;}
   if(room&&room.players?.find(player=>player.userId===room.me)?.life===0){setMessage('You are out — wait for the round to end.');return;}
   press.current=event.pointerId;

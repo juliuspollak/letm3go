@@ -11,7 +11,7 @@
 @media(prefers-reduced-motion:no-preference){
  .snow-field:before{animation:flurry 7s linear infinite}
  .snow-field:after{animation:flurry-near 5s linear infinite}
- .snow-sling,.snow-field .snow-ball{animation:raise-sling .45s ease-out}
+ .snow-sling,.sling-pilot,.snow-field .snow-ball{animation:raise-sling .45s ease-out}
 }
 @keyframes flurry{to{background-position:0 89px,33px 142px}}
 @keyframes flurry-near{to{background-position:0 149px,33px 216px}}
@@ -235,7 +235,7 @@ html:has(.snow-real[open]) .snow-real,html:has(.snow-real[open]) .snow-real *{vi
 @media(max-height:520px){
  .snow-field:has(.camp-gear) .ice-meter{bottom:62px;left:5px;transform:none;width:90px}
 }
-.snow-field[data-forest=true]{--valley:url("../assets/snowball/winter-background.png") center top/cover no-repeat;background:var(--valley)}
+.snow-field[data-forest=true]{--valley:url("../assets/snowball/winter-background.webp") center top/cover no-repeat;background:var(--valley)}
 .crawler{position:absolute;left:0;top:0;width:0;height:0;z-index:2;pointer-events:none;will-change:transform}
 .crawler:before{content:"";position:absolute;left:-62px;top:8px;width:124px;height:38px;border-radius:100%;background:radial-gradient(ellipse,#172353ac,transparent 70%)}
 .crawler canvas,.crawler svg{position:absolute;left:-85px;top:-85px;width:170px;height:170px}
@@ -313,3 +313,15 @@ html:has(.snow-real[open]) .snow-real,html:has(.snow-real[open]) .snow-real *{vi
 .rival-charge{position:absolute;inset:-7px;width:calc(100% + 14px);height:calc(100% + 14px);transform:rotate(-90deg);fill:none;stroke-width:4;pointer-events:none;z-index:3}
 .rival-charge circle+circle{transition:stroke-dasharray .1s linear;filter:drop-shadow(0 0 2px #bd3914)}
 .rival-strike{background:radial-gradient(circle at 35% 30%,white 20%,#91edff 54%,#425cd2);box-shadow:0 0 0 2px white,0 0 15px 5px #36cbff}
+
+.snow-game[data-paused=true] *,.snow-game[data-paused=true] *::before,.snow-game[data-paused=true] *::after{animation-play-state:paused!important}
+@media(prefers-reduced-motion:reduce){
+ .rival-charge circle+circle{transition:none}
+ .band-release,.crawler-damage{animation:none}
+}
+.supply-box.wall-repair{height:44px;display:grid;place-items:center}
+.wall-repair b{z-index:1;display:grid;place-content:center;width:30px;height:30px;border-radius:50%;background:#087954;color:white;border:2px solid white;box-shadow:0 0 12px #59ffbd;font:900 25px/1 system-ui}
+@media(prefers-reduced-motion:no-preference){
+ .wall-repair{animation:repair-arrive .38s ease-out}
+}
+@keyframes repair-arrive{from{translate:0 10px;opacity:0}to{translate:0 0;opacity:1}}

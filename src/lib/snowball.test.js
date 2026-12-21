@@ -137,7 +137,7 @@ it('wobbles the actual trajectory more over time and preserves pull strength',()
  expect(chargedPull(pull,450)).toBe(pull);
  expect(peak(500)).toBeLessThan(peak(1800));
  expect(peak(1800)).toBeLessThan(peak(3600));
- expect(peak(3600,true)).toBeLessThan(peak(3600));
+ expect(peak(3600,true)).toBe(0);
  const aimed=chargedPull(pull,3900);
  expect(aimed.y).toBe(pull.y);
  const size={width:375,height:560};

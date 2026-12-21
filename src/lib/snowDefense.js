@@ -13,10 +13,17 @@ export function bonusPower(power,camp){
  if(camp.charges&&camp.boost==='Turbo')result={...result,frameMs:power.frameMs*.67,upgrade:(result.upgrade||0)+2};
  return result;
 }
+function crateAt(size,right){
+ const {near,far}=fieldDepth(size.height);
+ return {crate:true,x:size.width*(right?.89:.11),y:near-(near-far)*.18,radius:23};
+}
 export function supplyBox(size,camp){
  if(camp.crateWait||camp.crates>=2)return null;
- const {near,far}=fieldDepth(size.height);
- return {crate:true,x:size.width*(camp.crates?.89:.11),y:near-(near-far)*.18,radius:23};
+ return crateAt(size,camp.crates===1);
+}
+export function repairBox(size,camp){
+ if(!camp.repairReady||camp.cover>=wallCentres.length)return null;
+ return {...crateAt(size,camp.crates!==1),repair:true};
 }
 export function attackDelay(steps,phase){
  if(phase==='waiting')return 4200;
@@ -24,11 +31,17 @@ export function attackDelay(steps,phase){
  if(phase==='flight')return 470+steps*175;
  return 1450+steps*260;
 }
+export const wallCentres=[[-52,-52],[11,-52],[64,-52],[-64,-76],[-12,-76],[52,-76]];
+export function wallBlocks(camp){
+ return camp.blocks??wallCentres.map((_,i)=>i).slice(0,camp.cover);
+}
 export function aimPoint(camp,roll){
  const accuracy=camp.lastMiss?1:Math.min(.94,[0,.90,.78,.62][camp.steps]+camp.wave*.03);
  if(roll>=accuracy)return {miss:true,x:(roll>(1+accuracy)/2?1:-1)*126,y:-83};
- const n=camp.cover-1;
- return n<0?{x:0,y:0}:{x:[-52,11,64,-64,-12,52][n],y:n>=3?-76:-52};
+ const block=wallBlocks(camp).at(-1);
+ if(block===undefined)return {x:0,y:0};
+ const [x,y]=wallCentres[block];
+ return {x,y,block};
 }
 export function advanceAttack(camp,now,roll=.5){
  if(!camp.hearts)return camp;
@@ -43,9 +56,12 @@ export function advanceAttack(camp,now,roll=.5){
   lastMiss:!!camp.aim.miss,...incomingDamage(camp,camp.aim,now)};
 }
 export function incomingDamage(camp,aim,now){
- const hit=!aim.miss;
- return {cover:Math.max(0,camp.cover-Number(hit)),hearts:Math.max(0,camp.hearts-Number(hit&&!camp.cover)),
-  impact:{at:now,...aim,shield:hit&&!!camp.cover,broken:hit&&!!camp.cover}};
+ const before=wallBlocks(camp);
+ const blocks=aim.miss?before:before.filter(id=>id!==aim.block);
+ const broken=blocks.length<before.length;
+ const hurt=!aim.miss&&aim.block===undefined&&!before.length;
+ return {blocks,cover:blocks.length,hearts:Math.max(0,camp.hearts-Number(hurt)),
+  impact:{at:now,...aim,shield:aim.block!==undefined,broken}};
 }
 const weapons=[
  {name:'Sling',color:'#e99c50'},
@@ -106,15 +122,29 @@ export function shockwave(points,pack,hits,power,now){
  }
  return {radius,damage};
 }
+// Resolve contact, splash damage and rewards from the same impact-time snapshot.
+// Crawler IDs are local to a wave, so an old projectile cannot hit replacements.
+export function resolveDefense(camp,wave,size,still,points,hits,launch,now){
+ if(camp.wave!==wave)return {next:camp,bonus:0,report:'Wave cleared',radius:0,stale:true};
+ const contacts=hits.filter(t=>!t.forest||!camp.down.includes(t.id));
+ const pack=forestPack(size,camp,still);
+ const shock=shockwave(points,pack,contacts,launch,now);
+ return {...defend(camp,contacts,now,shock.damage),radius:shock.radius,contact:contacts.length>0};
+}
 export function defend(camp,hits,now,damage={}){
- const killed=[...new Set(hits.filter(t=>t.forest).map(t=>t.id??0))];
- const cover=Math.min(6,camp.cover+Number(hits.some(t=>t.gift)));
- const next={...camp,cover,charges:Math.max(0,camp.charges-1)};
+ const aliveIds=livingRaiders(camp);
+ const killed=[...new Set(hits.filter(t=>t.forest).map(t=>t.id??0).filter(id=>aliveIds.includes(id)))];
+ const blocks=wallBlocks(camp);
+ const pickup=camp.repairReady&&hits.some(t=>t.repair);
+ const repair=pickup||hits.some(t=>t.gift)?wallCentres.findIndex((_,i)=>!blocks.includes(i)):-1;
+ const repaired=repair<0?blocks:[...blocks,repair].sort((a,b)=>a-b);
+ const cover=repaired.length;
+ const next={...camp,blocks:repaired,cover,charges:Math.max(0,camp.charges-1)};
  next.wounds={...camp.wounds};
  let chipped=0;
  for(const [key,amount] of Object.entries(damage)){
   const id=Number(key);
-  if(killed.includes(id)||camp.down.includes(id))continue;
+  if(killed.includes(id)||!aliveIds.includes(id))continue;
   const health=Math.max(0,(camp.wounds[id]?.health??100)-amount);
   if(!health)killed.push(id);
   else{
@@ -122,7 +152,8 @@ export function defend(camp,hits,now,damage={}){
    chipped+=amount;
   }
  }
- const crate=hits.some(t=>t.crate);
+ const crate=hits.some(t=>t.crate&&!t.repair);
+ if(pickup||cover===wallCentres.length)next.repairReady=false;
  next.crateWait=crate?3:Math.max(0,camp.crateWait-1);
  if(crate)Object.assign(next,{crates:camp.crates+1,blast:true});
  const bonus=killed.length*30;

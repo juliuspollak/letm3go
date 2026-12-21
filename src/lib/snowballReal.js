@@ -640,13 +640,14 @@ export function applyHit({target,worldPoint,launch,fromAbove,streak=0,life={},ch
 // hit (shield) or a failed request keeps the snow that was drawn and nothing
 // else, so a rejected throw never buzzes or tells the other phone they were hit.
 export function contactOutcome({next,target,kind='snow',label='Direct hit!'}){
- const accepted=!!next&&!next.blocked;
+ const player=next?.players?.find(p=>p.userId===target.userId);
+ const accepted=next?.blocked===false&&next.accepted!==false&&Number.isFinite(next.award)&&next.award>0&&Number.isInteger(player?.life)&&player.life>=0;
  const award=next?.award??0;
- const out=next?.players?.find(player=>player.userId===target.userId)?.life===0;
+ const out=player?.life===0;
  return {
   accepted,award,out,points:accepted?award:0,vibrate:accepted,
   alert:accepted?{userId:target.userId,kind}:null,
-  message:`${label}${next?.blocked?' · Blocked!':accepted?` +${award} pts`:''}${out?` ${target.name||'Target'} is out!`:''}`,
+  message:!accepted&&!next?.blocked?'Hit not confirmed.':`${label}${next?.blocked?' · Blocked!':accepted?` +${award} pts`:''}${out?` ${target.name||'Target'} is out!`:''}`,
  };
 }
 

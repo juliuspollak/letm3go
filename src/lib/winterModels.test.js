@@ -28,3 +28,18 @@ it('animates all eight feet on one reusable mesh with planted feet at rest',()=>
  expect(geometry.attributes.normal.array.every(Number.isFinite)).toBe(true);
  geometry.dispose();
 });
+
+it('keeps both the grip and pouch aligned through the SVG and pilot transforms',async()=>{
+ const {pilotPoint,pilotRoot,grip,forkPose}=await import('./slingAnchors.js');
+ for(const [x,y] of [[0,0],[70,78],[-94,76],[45,30]]){
+  const {angle,px,py}=forkPose(x,y,false);
+  const a=angle*Math.PI/180;
+  expect(grip.x+(px-grip.x)*Math.cos(a)-(py-grip.y)*Math.sin(a)).toBeCloseTo(x);
+  expect(grip.y+(px-grip.x)*Math.sin(a)+(py-grip.y)*Math.cos(a)).toBeCloseTo(y);
+  for(const point of [grip,{x,y}]){
+   const [u,v]=pilotPoint(point.x,point.y);
+   expect(pilotRoot.x+u*pilotRoot.scale).toBeCloseTo(point.x);
+   expect(pilotRoot.y-v*pilotRoot.scale).toBeCloseTo(point.y);
+  }
+ }
+});

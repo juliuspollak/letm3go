@@ -299,3 +299,33 @@ it('lets players leave after refusing camera permission without opening Settings
  expect(snowballAR.stop).toHaveBeenCalled();
  expect(snowballAR.openSettings).not.toHaveBeenCalled();
 });
+
+it('keeps the streak unchanged through rejected and failed Real hits',async()=>{
+ const api=await import('../lib/snowRealRoom.js');
+ const roomApi=await import('../lib/snowRoom.js');
+ const room={id:'pair',code:'ABCDEF',ticket:'mine',me:'a',host:'b',offset:0,revision:2,
+  starts:new Date(Date.now()-1000).toISOString(),now:new Date().toISOString(),
+  players:[{userId:'a',name:'Ann',life:6,points:0},{userId:'b',name:'Bo',life:6,points:0}]};
+ const rpc=vi.spyOn(api,'realRoom').mockResolvedValue(room);
+ const follow=vi.spyOn(roomApi,'followRoom').mockReturnValue(()=>{});
+ const submit=vi.fn().mockResolvedValueOnce({...room,blocked:true,award:0})
+  .mockRejectedValueOnce(Error('Offline')).mockResolvedValueOnce({...room,revision:3,blocked:false,award:10,
+   players:[room.players[0],{...room.players[1],life:5}]});
+ const register=vi.spyOn(api,'registerThrow').mockReturnValue(submit);
+ try{
+  render(<SnowballReal owner="ann" photos={{}} onBack={()=>{}} onClose={()=>{}}/>);
+  fireEvent.change(screen.getByRole('textbox'),{target:{value:room.code}});
+  fireEvent.click(screen.getByRole('button',{name:'Join'}));
+  await waitFor(()=>expect(snowballAR.start).toHaveBeenCalled());
+  act(()=>snowballAR.emit('peers',{peers:[{userId:'b',ticket:'peer'}]}));
+  const view=document.querySelector('.snow-real-view');
+  for(const [i,label] of [/Blocked!/,/Offline/,/\+10 pts/].entries()){
+   act(()=>snowballAR.emit('frame',{...snowballAR.frame,participants:[{id:'b',userId:'b',position:[0,1.2,-1.2]}]}));
+   fireEvent.pointerDown(view,{pointerId:i+1,button:0});
+   fireEvent.pointerUp(view,{pointerId:i+1,button:0});
+   await waitFor(()=>expect(screen.getByRole('status')).toHaveTextContent(label));
+   expect(document.querySelector('.snow-score b')).toBeNull();
+   expect(snowballAR.notifyHit).toHaveBeenCalledTimes(i===2?1:0);
+  }
+ }finally{cleanup();register.mockRestore();rpc.mockRestore();follow.mockRestore();}
+});

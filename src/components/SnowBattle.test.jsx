@@ -1,0 +1,38 @@
+import {act,cleanup,fireEvent,render} from '@testing-library/react';
+import {afterEach,expect,it,vi} from 'vitest';
+import SnowBattle from './SnowBattle.jsx';
+import {syncBattle} from '../lib/snowBattle.js';
+
+vi.mock('../lib/supabase.js',()=>({supabase:null}));
+vi.mock('../lib/snowBattle.js',async original=>({...await original(),syncBattle:vi.fn()}));
+const {showModal,close}=HTMLDialogElement.prototype;
+afterEach(()=>{cleanup();Object.assign(HTMLDialogElement.prototype,{showModal,close});vi.unstubAllGlobals();vi.restoreAllMocks();});
+
+it('clears charge on capture loss, system interruption and background without firing',()=>{
+ HTMLDialogElement.prototype.showModal=vi.fn();
+ HTMLDialogElement.prototype.close=vi.fn();
+ vi.stubGlobal('matchMedia',()=>({matches:false}));
+ let frame;
+ vi.stubGlobal('requestAnimationFrame',fn=>{frame=fn;return 1;});
+ vi.stubGlobal('cancelAnimationFrame',()=>{});
+ const players=['blue','red'].map(side=>({userId:side,name:side,side,life:6,points:0,shieldHP:3,x:180,y:460,dx:0,held:0}));
+ const {container}=render(<SnowBattle room={{id:'r',players}} me={players[0]} setRoom={()=>{}} photos={{}}/>);
+ const [,read,receive]=syncBattle.mock.calls.at(-1);
+ act(()=>receive({accepted:true,players,balls:[],revision:1},0));
+ const field=container.querySelector('.battle-field');
+ field.setPointerCapture=vi.fn();
+ field.getBoundingClientRect=()=>({left:0,top:0,width:360,height:600});
+ const hidden=vi.spyOn(document,'hidden','get').mockReturnValue(false);
+ const finger={pointerId:4,clientX:180,clientY:460,button:0,buttons:1};
+ let now=performance.now();
+ for(const interrupt of [()=>fireEvent.lostPointerCapture(field,finger),()=>fireEvent(window,new Event('blur')),
+  ()=>fireEvent(window,new Event('pagehide')),()=>{hidden.mockReturnValue(true);fireEvent(document,new Event('visibilitychange'));hidden.mockReturnValue(false);}]){
+  fireEvent.pointerDown(field,finger);
+  fireEvent.pointerMove(field,{...finger,clientY:510});
+  act(()=>frame(now+=100));
+  expect(read().input).toBe('hold');
+  interrupt();
+  fireEvent.pointerUp(field,{...finger,clientY:510,buttons:0});
+  expect(read().input).toBe('move');
+ }
+});

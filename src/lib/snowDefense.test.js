@@ -1,5 +1,5 @@
 import {it,expect} from 'vitest';
-import {advanceAttack,shockwave,supplyBox,baseCamp,bonusPower,forestPack,defend,forestPose,forestTarget,groundShot,sling} from './snowDefense.js';
+import {aimPoint,incomingDamage,resolveDefense,advanceAttack,shockwave,supplyBox,repairBox,baseCamp,bonusPower,forestPack,defend,forestPose,forestTarget,groundShot,sling} from './snowDefense.js';
 import {snowPower,snowVolley,soloVolley,mirrorFor} from './snowball.js';
 
 it('upgrades damage independently of charge, including against shields',()=>{
@@ -178,4 +178,42 @@ it('improves long range aim by wave and corrects after a miss',()=>{
  const after=advanceAttack(advanceAttack(draw,1),2);
  expect(after.impact.miss).toBe(true);
  expect(advanceAttack(after,3,.99).aim.miss).toBeFalsy();
+});
+
+it('locks the target block through repair, and never redirects a duplicate hit',()=>{
+ const start={...baseCamp,cover:2,steps:2};
+ const aim=aimPoint(start,0);
+ const repaired=defend(start,[{gift:true}],1).next;
+ const impact=incomingDamage(repaired,aim,2);
+ expect(impact.blocks).toEqual([0,2]);
+ const again=incomingDamage({...repaired,...impact},aim,3);
+ expect(again).toMatchObject({blocks:[0,2],cover:2,hearts:3,impact:{broken:false}});
+ expect(incomingDamage({...start,cover:0},aim,4).hearts).toBe(3);
+ expect(defend({...start,...impact},[{gift:true}],5).next.blocks).toEqual([0,1,2]);
+});
+it('uses the landing snapshot for kills and rejects recycled crawler IDs and splash',()=>{
+ const size={width:390,height:650};
+ const camp={...baseCamp,wave:1,steps:2,phase:'approach',wounds:{0:{health:1}},down:[1,2]};
+ const [enemy]=forestPack(size,camp,true);
+ const stale=resolveDefense(camp,0,size,true,[enemy],[enemy],snowPower(0),120);
+ expect(stale.bonus).toBe(0);
+ expect(stale.next.wounds).toEqual(camp.wounds);
+ const hit=resolveDefense(camp,1,size,true,[enemy],[],snowPower(0),120);
+ expect(hit.bonus).toBe(30);
+ expect(hit.next).toMatchObject({wave:2,steps:0,boost:'Turbo',charges:3});
+});
+
+it('repairs one missing block without granting a weapon upgrade',()=>{
+ const size={width:390,height:741};
+ expect(repairBox(size,{...baseCamp,repairReady:true})).toBeNull();
+ for(const crates of [0,1,2]){
+  const camp={...baseCamp,crates,cover:3,repairReady:true};
+  const pickup=repairBox(size,camp);
+  expect(pickup.x).not.toBe(supplyBox(size,camp)?.x);
+  const shot=groundShot(size,{x:pickup.x>195?-55:55,y:18},[pickup],0,snowPower(0));
+  const {next,report}=defend(camp,shot.hits,500);
+  expect(next).toMatchObject({cover:4,crates,repairReady:false});
+  expect(report).toContain('Wall repaired');
+  expect(repairBox(size,next)).toBeNull();
+ }
 });

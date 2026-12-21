@@ -82,6 +82,6 @@ export default memo(function ForestEffects({wave,impacts,still,shotId}){
  return <div aria-hidden="true" className="forest-effects">
   <SnowSurface impacts={impacts}/>
   {pines.map((x,i)=><Pine key={i} x={x} index={i} wave={wave} impact={last?.id===shotId?last:null} still={still}/>)}
-  {impacts.map(impact=><Powder key={impact.id} impact={impact}/>)}
+  {!still&&impacts.map(impact=><Powder key={impact.id} impact={impact}/>)}
  </div>;
 });

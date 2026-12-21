@@ -16,12 +16,12 @@ export function snowPower(heldMs){
 // Use the same pull for the rubber band, guide and collision simulation.
 // Lateral movement leaves the pull strength unchanged.
 export function chargedPull(pull,heldMs,reducedMotion=false){
- if(heldMs<=450||pull.y<12)return pull;
+ if(reducedMotion||heldMs<=450||pull.y<12)return pull;
  const t=(heldMs-450)/1000;
  const level=Math.min(1,t/(maxChargeMs/1000-.45));
- const phase=(reducedMotion?4:7)*t*(1+.9*level);
+ const phase=7*t*(1+.9*level);
  const swing=.72*Math.sin(phase)+.28*Math.sin(phase*2.17);
- return {...pull,x:pull.x+level*(reducedMotion?16:27)*swing};
+ return {...pull,x:pull.x+level*27*swing};
 }
 
 export function snowReward(power,streak){

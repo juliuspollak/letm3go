@@ -1,7 +1,8 @@
 import {BufferGeometry,Float32BufferAttribute,Scene,Group,Mesh,OrthographicCamera,
  WebGLRenderer,MeshStandardMaterial,MeshBasicMaterial,TextureLoader,SRGBColorSpace,
  CylinderGeometry,Vector3,DirectionalLight,HemisphereLight,PointLight} from 'three';
-import artwork from '../assets/snowball/explorer.png';
+import {pilotRoot,pilotPoint,grip as handle} from './slingAnchors.js';
+import artwork from '../assets/snowball/explorer.webp';
 
 // Each row describes an elliptical cross section of a solid in the 468px
 // costume atlas: vertical station, left and right edges, front-to-back radius.
@@ -35,13 +36,13 @@ export function createPilot(canvas){
  const camera=new OrthographicCamera(-155,85,36,-108,1,500);camera.position.z=220;
  const scene=new Scene(),root=new Group(),body=new Group();
  scene.add(root);root.add(body);
- root.scale.setScalar(.275);root.position.set(-143,22,0);
+ root.scale.setScalar(pilotRoot.scale);root.position.set(pilotRoot.x,-pilotRoot.y,0);
  const sun=new DirectionalLight(0xffe8d7,1.24),rim=new DirectionalLight(0x94dfff,2.1);
  sun.position.set(3,6,7);rim.position.set(-4,5,-4);
  scene.add(sun,rim,new HemisphereLight(0xffffff,0xb6ceff,2.03));
  let disposed=false;
  const atlas=new TextureLoader().load(artwork,()=>{
-  if(!disposed)renderer.render(scene,camera);
+  if(!disposed&&!document.hidden)renderer.render(scene,camera);
  });
  atlas.colorSpace=SRGBColorSpace;
  const cloth=new MeshStandardMaterial({map:atlas,alphaTest:.45,roughness:.82});
@@ -65,7 +66,7 @@ export function createPilot(canvas){
  const glove=[[331,135,136,0],[341,111,158,18],[363,103,151,25],[389,97,142,24],[412,97,132,17],[421,105,121,4]];
  const arms=[-1,1].map(side=>({
   side,upper:piece(root,sleeve,[202,152],0,true),lower:piece(root,sleeve,[202,152],0,true),
-  glove:piece(root,glove,[348,132],0,true)
+  glove:piece(root,glove,[377,123],0,true)
  }));
  const loop=new Mesh(new CylinderGeometry(1,1,1,10),new MeshBasicMaterial({color:0x653629}));
  resources.push(loop.geometry,loop.material);root.add(loop);
@@ -90,13 +91,13 @@ export function createPilot(canvas){
   for(const arm of arms){
    const grip=arm.side>0;
    const shoulder=new Vector3(217,-146,grip?77:-19).applyMatrix4(body.matrix);
-   const pouch=new Vector3((143+x)/.275,(-22-y)/.275,20);
-   const hand=new Vector3(398,-164,85);
+   const pouch=new Vector3(...pilotPoint(x,y),20);
+   const hand=new Vector3(...pilotPoint(handle.x,handle.y),85);
    if(!grip){
     const dir=pouch.clone().sub(shoulder);
-    hand.copy(shoulder).addScaledVector(dir.clone().normalize(),Math.min(174,Math.max(20,dir.length()-78)));
+    hand.copy(shoulder).addScaledVector(dir.clone().normalize(),Math.min(214,Math.max(20,dir.length()-64)));
     if(firing)hand.set(282+kick*53,-118+kick*49,-9);
-    loop.visible=!firing&&pouch.distanceTo(hand)>68;
+    loop.visible=!firing&&pouch.distanceTo(hand)>64;
     if(loop.visible){
      loop.position.lerpVectors(hand,pouch,.5);
      loop.scale.set(5,hand.distanceTo(pouch),5);
@@ -106,9 +107,9 @@ export function createPilot(canvas){
    const elbow=shoulder.clone().lerp(hand,.5);
    elbow.y-=Math.sqrt(Math.max(0,100**2-shoulder.distanceToSquared(hand)/4))*(grip?.57:.85);
    elbow.z+=grip?17:-24;
-   const wrist=hand.clone().lerp(elbow,.31);
+   const wrist=hand.clone().addScaledVector(elbow.clone().sub(hand).normalize(),35);
    pose(arm.upper,shoulder,elbow);pose(arm.lower,elbow,wrist);
-   arm.glove.position.copy(wrist);arm.glove.quaternion.copy(arm.lower.quaternion);
+   arm.glove.position.copy(hand);arm.glove.quaternion.copy(arm.lower.quaternion);
    arm.glove.scale.set(.88,1,1);
   }
   renderer.render(scene,camera);

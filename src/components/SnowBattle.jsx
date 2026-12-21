@@ -12,6 +12,14 @@ function impact(){
 }
 const place=p=>({left:p.x/3.6+'%',top:p.y/6+'%'});
 const tint=held=>held>=2400?'#ffcd43':held>=1000?'#65eeff':'white';
+function resetInput(world,self,drag){
+ drag.current=null;
+ world.pending=null;
+ world.touch=null;
+ world.steering=null;
+ self.held=0;
+ self.dx=0;
+}
 function aim(drag,now){
  if(!drag)return {held:0,dx:0};
  const held=clamp(now-drag.start,1,3600);
@@ -45,7 +53,7 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
   const world=simulation.current;
   const self=world.pilots[me.userId];
   function offline(){
-   world.ready=false;world.pending=null;world.touch=null;drag.current=null;
+   world.ready=false;resetInput(world,self,drag);
    setConnected(false);
   }
   return syncBattle(room.id,()=>{
@@ -54,6 +62,7 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
    return {x:self.x,y:self.y,dx:fire?.dx??self.dx,input:fire?'fire':self.held?'hold':'move'};
   },(data,lag)=>{
    const now=performance.now();
+   if(document.hidden){offline();return;}
    if(!data.accepted)offline();
    world.ready=data.accepted;
    self.recovering=data.recovering;
@@ -70,8 +79,9 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
     Object.assign(p,{life:row.life,shieldHP:row.shieldHP,online:row.online,spare:row.spare});
     if(p!==self)p.goal=pos;
     else {
+     if(!row.life||data.recovering)resetInput(world,self,drag);
      p.charge=pos.held;
-     if(!world.ready||!p.life||Math.hypot(pos.x-p.x,pos.y-p.y)>55)Object.assign(p,pos);
+     if(!world.ready||!p.life||Math.hypot(pos.x-p.x,pos.y-p.y)>55)Object.assign(p,{...pos,held:0,dx:0});
     }
    }
    // Keep slow room polls from overwriting newer authoritative damage.
@@ -111,6 +121,7 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
   const world=simulation.current,self=world.pilots[me.userId];
   let frame,prev=performance.now();
   function tick(now){
+   if(document.hidden)return;
    frame=requestAnimationFrame(tick);
    const dt=Math.min(now-prev,70);
    if(dt<16)return;
@@ -132,8 +143,44 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
     .filter(b=>b.x>=0&&b.x<=360&&b.y>=0&&b.y<=600);
    setView({pilots:Object.fromEntries(pilots.map(p=>[p.userId,{...p,hit:p.hitUntil>now}])),balls});
   }
-  frame=requestAnimationFrame(tick);
-  return ()=>cancelAnimationFrame(frame);
+  function resume(){
+   cancelAnimationFrame(frame);
+   prev=performance.now();
+   if(!document.hidden)frame=requestAnimationFrame(tick);
+  }
+  document.addEventListener('visibilitychange',resume);
+  resume();
+  return ()=>{document.removeEventListener('visibilitychange',resume);cancelAnimationFrame(frame);};
+ },[me.userId]);
+ useEffect(()=>{
+  const world=simulation.current,self=world.pilots[me.userId];
+  function cancel(){
+   resetInput(world,self,drag);
+   motion.current=null;
+   zero.current=null;
+  }
+  function visibility(){if(document.hidden)cancel();}
+  function release(e){
+   if(drag.current?.id===e.pointerId){
+    drag.current=null;
+    self.held=0;
+    self.dx=0;
+   }
+   if(world.steering===e.pointerId){
+    world.steering=null;
+    world.touch=null;
+   }
+  }
+  window.addEventListener('blur',cancel);
+  window.addEventListener('pagehide',cancel);
+  document.addEventListener('visibilitychange',visibility);
+  for(const type of ['pointerup','pointercancel','lostpointercapture'])window.addEventListener(type,release);
+  return ()=>{
+   window.removeEventListener('blur',cancel);
+   window.removeEventListener('pagehide',cancel);
+   document.removeEventListener('visibilitychange',visibility);
+   for(const type of ['pointerup','pointercancel','lostpointercapture'])window.removeEventListener(type,release);
+  };
  },[me.userId]);
  function pointer(e){
   const world=simulation.current,self=world.pilots[me.userId];
@@ -141,16 +188,17 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
   const box=e.currentTarget.getBoundingClientRect();
   const x=(e.clientX-box.left)*360/box.width,y=(e.clientY-box.top)*600/box.height;
   if(e.type==='pointerdown'){
-   e.currentTarget.setPointerCapture(e.pointerId);
+   if(e.button!==0||document.hidden)return;
+   try{e.currentTarget.setPointerCapture(e.pointerId);}catch{return;}
    if(!drag.current&&Math.hypot(x-self.x,y-self.y)<48){
-    if(self.recovering)return;
+    if(self.recovering||world.pending)return;
     drag.current={id:e.pointerId,start:performance.now(),ox:x,oy:y,x:0,y:0,reduce:matchMedia('(prefers-reduced-motion:reduce)').matches};
     setMessage('');
    }
   }
   const d=drag.current;
   if(d?.id!==e.pointerId){
-   if(e.buttons&&y>300){
+   if((e.type==='pointerdown'||world.steering===e.pointerId)&&e.buttons&&y>300){
     world.touch=steer(x,y);world.steering=e.pointerId;
    }else if(world.steering===e.pointerId){world.touch=null;world.steering=null;}
    return;
@@ -158,11 +206,11 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
   d.x=x-d.ox;d.y=y-d.oy;
   if(e.type==='pointermove'||e.type==='pointerdown')return;
   drag.current=null;
+  self.held=0;self.dx=0;
   const now=performance.now(),shot=aim(d,now);
   if(e.type!=='pointerup'||d.y<10||!connected||!shot.held||now-world.lastShot<500)return;
   world.pending=shot;
   world.lastShot=now;
-  self.held=0;
  }
  const pilot=view.pilots[me.userId];
  return <dialog ref={dialog} className="snow-game battle" aria-label="Team battle" onCancel={onClose}>

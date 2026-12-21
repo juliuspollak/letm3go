@@ -1,6 +1,6 @@
 import {act,cleanup,fireEvent,render,screen} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
-import SnowballGame from './SnowballGame.jsx';
+import SnowballGame,{SnowArena} from './SnowballGame.jsx';
 
 vi.mock('./SnowOnline.jsx',()=>({default:()=>null}));
 vi.mock('./SnowballReal.jsx',()=>({default:()=>null}));
@@ -26,8 +26,13 @@ it('upgrades from shield hits, resets on a miss and allows a fresh round after d
   fireEvent.keyDown(ball,{key:'Enter'});
   act(()=>{frame(performance.now()+4000);});
  }
- shoot(18);
- shoot(18);
+ const charge=()=>screen.getByRole('progressbar',{name:'Pip shot charge'});
+ act(()=>vi.advanceTimersByTime(1600));
+ shoot(18); // Frost is in the centre.
+ expect(charge()).toHaveAttribute('aria-valuenow','20');
+ shoot(18); // Pip has rotated into the centre.
+ expect(charge()).toHaveAttribute('aria-valuenow','0');
+ expect(screen.getByText(/Charge reset/)).toBeInTheDocument();
  expect(screen.getByText('Frost +1')).toBeInTheDocument();
  expect(screen.getAllByLabelText('Forest raider')).toHaveLength(2);
  shoot(3);
@@ -51,7 +56,16 @@ it('upgrades from shield hits, resets on a miss and allows a fresh round after d
  expect(ring).toHaveAttribute('aria-valuenow','94');
  act(()=>vi.advanceTimersByTime(500));
  expect(screen.getByText(/fires back!/)).toBeInTheDocument();
- act(()=>vi.advanceTimersByTime(820));
+ act(()=>vi.advanceTimersByTime(300));
+ hidden.mockReturnValue(true);
+ fireEvent(document,new Event('visibilitychange'));
+ act(()=>vi.advanceTimersByTime(12000));
+ expect(screen.getByLabelText('3 hearts, 5 cover remaining')).toBeInTheDocument();
+ hidden.mockReturnValue(false);
+ fireEvent(document,new Event('visibilitychange'));
+ act(()=>vi.advanceTimersByTime(519));
+ expect(screen.getByLabelText('3 hearts, 5 cover remaining')).toBeInTheDocument();
+ act(()=>vi.advanceTimersByTime(1));
  expect(screen.getByLabelText('3 hearts, 4 cover remaining')).toBeInTheDocument();
  expect(screen.getByRole('progressbar')).not.toHaveAttribute('aria-label',ring.getAttribute('aria-label'));
  for(let n=0;n<24;n++)tick();
@@ -95,7 +109,7 @@ it('recovers interrupted pulls and releases exactly once outside the button',()=
   const callback=frames.get(id);
   frames.delete(id);
   act(()=>callback(performance.now()));
- },()=>fireEvent(window,new Event('blur')),()=>fireEvent(window,new Event('pagehide')),
+ },()=>fireEvent(window,new Event('blur')),()=>{fireEvent(window,new Event('pagehide'));fireEvent(window,new Event('pageshow'));},
   ()=>fireEvent.pointerCancel(document.body,finger),()=>fireEvent.lostPointerCapture(ball,finger)]){
   pull();
   interrupt();
@@ -109,4 +123,34 @@ it('recovers interrupted pulls and releases exactly once outside the button',()=
  fireEvent.pointerUp(document.body,finger);
  expect(ball).toHaveAttribute('aria-disabled','true');
  expect(frames.size).toBe(1);
+});
+
+it('locks paging and new launches through flight and pending online scoring',async()=>{
+ vi.stubGlobal('matchMedia',()=>({matches:true,addEventListener(){},removeEventListener(){}}));
+ vi.stubGlobal('ResizeObserver',class{observe(){} disconnect(){}});
+ HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ HTMLDialogElement.prototype.close=function(){this.open=false;};
+ vi.spyOn(Element.prototype,'clientWidth','get').mockReturnValue(390);
+ vi.spyOn(Element.prototype,'clientHeight','get').mockReturnValue(650);
+ let frame,reject;
+ vi.stubGlobal('requestAnimationFrame',fn=>{frame=fn;return 1;});
+ vi.stubGlobal('cancelAnimationFrame',()=>{});
+ const contact=vi.fn(()=>new Promise((_,fail)=>{reject=fail;}));
+ const people=['A','B','C','D'].map(name=>({userId:name,name,life:6,shieldHP:3}));
+ render(<SnowArena people={people} photos={{}} online={{me:{life:6,points:0},wave:null,contact}}/>);
+ const ball=screen.getByRole('button',{name:/Snowball\. Pull/});
+ const next=screen.getByLabelText('Next friends');
+ for(let i=0;i<18;i++)fireEvent.keyDown(ball,{key:'ArrowDown'});
+ fireEvent.keyDown(ball,{key:'Enter'});
+ expect(next).toBeDisabled();
+ act(()=>{void frame(performance.now()+4000);});
+ expect(contact).toHaveBeenCalledOnce();
+ expect(next).toBeDisabled();
+ fireEvent.keyDown(ball,{key:'ArrowDown'});
+ fireEvent.keyDown(ball,{key:'Enter'});
+ expect(ball).toHaveAttribute('aria-disabled','true');
+ await act(async()=>reject(Error('Not scored')));
+ expect(next).toBeEnabled();
+ expect(ball).toHaveAttribute('aria-disabled','false');
+ expect(screen.getByText(/Not scored/)).toBeInTheDocument();
 });
