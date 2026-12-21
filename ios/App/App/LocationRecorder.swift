@@ -2054,7 +2054,7 @@ public class BattleFeedbackPlugin: CAPPlugin, CAPBridgedPlugin {
 
     @objc func impact(_ call: CAPPluginCall) {
         DispatchQueue.main.async {
-            UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+            UIImpactFeedbackGenerator(style: call.getBool("heavy") == true ? .heavy : .medium).impactOccurred()
             call.resolve()
         }
     }

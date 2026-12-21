@@ -1,7 +1,7 @@
-import {snowReward} from '../lib/snowball.js';
+import {snowReward,shieldHealth} from '../lib/snowball.js';
 import {newUUID} from '../lib/uuid.js';
 import {useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import {Capacitor,registerPlugin} from '@capacitor/core';
+import {buzz,useShieldBreak} from '../lib/snowFeedback.js';
 import {Gift,Snowflake,Users,X} from 'lucide-react';
 import PersonAvatar from './PersonAvatar.jsx';
 import {snowballAR} from '../lib/snowballAR.js';
@@ -14,11 +14,6 @@ import {followRoom,matchTime,previousRoom,rememberRoom,newerSnapshot} from '../l
 import {realRoom,registerThrow} from '../lib/snowRealRoom.js';
 import './snowball.css';
 
-const feedback=registerPlugin('BattleFeedback');
-function buzz(){
- if(Capacitor.isNativePlatform())void feedback.impact().catch(()=>{});
- else if(typeof navigator!=='undefined')navigator.vibrate?.(25);
-}
 // One id per accepted hit, so the other phone can drop a repeated alert.
 let hitSeq=0;
 const newHitId=()=>`${Date.now().toString(36)}-${(++hitSeq).toString(36)}`;
@@ -168,7 +163,9 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
  const rosterRef=useRef([]),phaseRef=useRef(phase);
  const startRef=useRef({roomCode:'',userId:'',name:'Player',players:[]});
  const roster=useMemo(()=>room?.players||[],[room]);
- const meName=room?.players.find(p=>p.userId===room.me)?.name||'Player';
+ const me=roster.find(p=>p.userId===room?.me);
+ useShieldBreak(me?shieldHealth(me):0);
+ const meName=me?.name||'Player';
  useEffect(()=>{phaseRef.current=phase;},[phase]);
  useEffect(()=>{
   rosterRef.current=roster;
@@ -445,7 +442,7 @@ function RealField({photos,room,phase='live',seconds=0,onContact,onExit}){
 
  const current=frame;
  const size={width:current?.width||1,height:current?.height||1};
- const me=room?.players.find(p=>p.userId===room.me);
+
  const chargeKind=snowPower(heldMs).kind;
  let guide=null;
  if(holding&&current){

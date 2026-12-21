@@ -1,3 +1,4 @@
+import {useShieldBreak} from '../lib/snowFeedback.js';
 import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {ChevronLeft,ChevronRight,Gift,ShieldCheck,Snowflake,X} from 'lucide-react';
 import ForestEffects from './ForestEffects.jsx';
@@ -114,6 +115,7 @@ export function SnowArena({people,photos,onClose,onOnline,onReal,online}){
  const pages=Math.ceil(players.length/3),current=page%pages;
  const group=players.slice(current*3,current*3+3);
  const {width,height}=size,origin={x:width/2,y:height-108};
+ useShieldBreak(online?shieldHealth(online.me):camp.cover);
  const capacity=online&&!Number.isInteger(online.me.shieldHP)?1:3;
  const combat=!online||Number.isInteger(online.me.life);
  const cleared=!online&&players.every(p=>life[p.userId]===0);

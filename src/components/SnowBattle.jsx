@@ -1,15 +1,10 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Capacitor,registerPlugin} from '@capacitor/core';
+import {buzz} from '../lib/snowFeedback.js';
 import {X,Smartphone,LocateFixed} from 'lucide-react';
 import {approach,clamp,syncBattle,spawn,steer,unpack,tiltVector,flightPosition} from '../lib/snowBattle.js';
 import {chargedPull} from '../lib/snowball.js';
 import PersonAvatar from './PersonAvatar.jsx';
 
-const feedback=registerPlugin('BattleFeedback');
-function impact(){
- if(Capacitor.isNativePlatform())void feedback.impact().catch(()=>{});
- else navigator.vibrate?.(35);
-}
 const place=p=>({left:p.x/3.6+'%',top:p.y/6+'%'});
 const tint=held=>held>=2400?'#ffcd43':held>=1000?'#65eeff':'white';
 function resetInput(world,self,drag){
@@ -74,7 +69,7 @@ export default function SnowBattle({room,me,seconds,photos,setRoom,onClose,error
     const pos=unpack(row,p.side!==me.side);
     if(p.life>row.life||p.shieldHP>row.shieldHP||p.spare&&!row.spare){
      p.hitUntil=now+380;
-     if(p===self)impact();
+     if(p===self)buzz(35);
     }
     Object.assign(p,{life:row.life,shieldHP:row.shieldHP,online:row.online,spare:row.spare});
     if(p!==self)p.goal=pos;
