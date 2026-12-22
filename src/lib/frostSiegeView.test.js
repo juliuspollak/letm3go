@@ -1,0 +1,237 @@
+import {expect,it} from 'vitest';
+import {
+ VIEW,pointerPull,createFx,applyEvents,advanceFx,drawScene,drawEnemy,drawObject,drawAim,drawFx,shotTrail,
+} from './frostSiegeView.js';
+import {createRun,tick} from './frostSiegeEngine.js';
+import {ENEMIES,FIELD,LANES,STOP_Y} from './frostSiegeDefs.js';
+
+// Records every draw call so tests can assert both "it did not throw" and "it
+// actually drew the thing".
+function recorder(){
+ const calls=[];
+ const gradient={addColorStop(){}};
+ const ctx={
+  fillStyle:'',strokeStyle:'',lineWidth:1,lineCap:'',lineJoin:'',globalAlpha:1,font:'',
+  textAlign:'',textBaseline:'',
+  save(){calls.push(['save']);},
+  restore(){calls.push(['restore']);},
+  translate(x,y){calls.push(['translate',x,y]);},
+  beginPath(){calls.push(['beginPath']);},
+  closePath(){calls.push(['closePath']);},
+  moveTo(x,y){calls.push(['moveTo',x,y]);},
+  lineTo(x,y){calls.push(['lineTo',x,y]);},
+  arc(x,y,r){calls.push(['arc',x,y,r]);},
+  ellipse(x,y,rx,ry){calls.push(['ellipse',x,y,rx,ry]);},
+  rect(x,y,w,h){calls.push(['rect',x,y,w,h]);},
+  roundRect(x,y,w,h){calls.push(['roundRect',x,y,w,h]);},
+  fill(){calls.push(['fill']);},
+  stroke(){calls.push(['stroke']);},
+  fillRect(x,y,w,h){calls.push(['fillRect',x,y,w,h]);},
+  strokeRect(x,y,w,h){calls.push(['strokeRect',x,y,w,h]);},
+  setLineDash(parts){calls.push(['setLineDash',parts]);},
+  fillText(text,x,y){calls.push(['fillText',text,x,y]);},
+  drawImage(image,x,y,w,h){calls.push(['drawImage',image,x,y,w,h]);},
+  createLinearGradient(){return gradient;},
+  createRadialGradient(){return gradient;},
+ };
+ return {ctx,calls,count:(name)=>calls.filter(call=>call[0]===name).length};
+}
+
+function enemy(overrides){
+ const def=ENEMIES[overrides.type]||ENEMIES.spider;
+ return {
+  id:1,type:def.id,def,kind:'enemy',name:def.name,x:120,y:180,radius:def.radius,
+  hp:def.hp,maxHp:def.hp,armour:def.armour||0,maxArmour:def.armour||0,
+  frozenUntil:0,state:'approach',strikeAt:0,armingUntil:0,bobPhase:.4,dropAt:0,dropMs:def.fallMs||0,
+  ...overrides,
+ };
+}
+
+function fakeState(){
+ return {
+  time:4000,cover:4,weapon:'slingshot',weaponDef:{id:'slingshot',kind:'charge',charge:true,tint:'#9fe8ff'},
+  hazard:{type:'avalanche',phase:'warn',lane:2,activeAt:9000},
+  enemies:[
+   enemy({id:1,type:'spider'}),
+   enemy({id:2,type:'stalker',state:'windup',strikeAt:4300}),
+   enemy({id:3,type:'armoured'}),
+   enemy({id:4,type:'bomber',state:'arming',armingUntil:4500}),
+   enemy({id:5,type:'brute'}),
+   enemy({id:6,type:'sniper',state:'windup',strikeAt:4400}),
+   enemy({id:7,type:'saucer',state:'windup',strikeAt:4600}),
+   enemy({id:8,type:'drone'}),
+   enemy({id:9,type:'meteor',dropAt:5200,dropMs:3000,x:LANES[1],y:60}),
+   enemy({id:10,type:'meteor',dropAt:3000,dropMs:3000,x:LANES[3],y:200}),
+   enemy({id:11,type:'spider',kind:'boss',radius:36,hp:20,maxHp:36,armour:8,maxArmour:8,state:'windup',strikeAt:4700}),
+   enemy({id:12,type:'spider',frozenUntil:6000,hp:1}),
+  ],
+  objects:[
+   {kind:'crate',id:20,x:LANES[0],y:200,radius:20,spawnedAt:3000,expiresAt:6000},
+   {kind:'plug',id:21,x:LANES[2],y:92,radius:20,hp:2,maxHp:4},
+   {kind:'bomb',id:22,x:150,y:120,startX:150,startY:120,targetX:180,targetY:STOP_Y+52,dropAt:3400,fallMs:2600,radius:15},
+   {kind:'bolt',id:23,x:210,y:140,startX:210,startY:140,targetX:210,targetY:STOP_Y+52,dropAt:3000,launchAt:5500,travelMs:640,radius:12},
+   {kind:'bolt',id:24,x:250,y:260,startX:250,startY:260,targetX:230,targetY:STOP_Y+52,dropAt:2000,launchAt:2200,travelMs:640,radius:12},
+   {kind:'bonus',id:25,x:300,y:150,baseY:150,name:'Mum',radius:15},
+  ],
+ };
+}
+
+it('renders every enemy, object and hazard shape from primitives without art',()=>{
+ const {ctx,calls}=recorder();
+ const state=fakeState();
+ drawScene(ctx,state,{sprites:{},pull:{x:8,y:90},heldMs:1500,fx:createFx()});
+ expect(calls.length).toBeGreaterThan(400);
+ // Ground markers and frozen rings are ellipses/arcs wider than a plain enemy blob.
+ expect(calls.some(call=>call[0]==='ellipse'&&call[3]>20)).toBe(true);
+ // Blizzard branches, empty fields and missing optional fields stay safe.
+ drawScene(ctx,{...state,hazard:{type:'blizzard',phase:'active',wind:1},enemies:[],objects:[]},{sprites:{}});
+ drawScene(ctx,{...state,hazard:{type:'blizzard',phase:'warn',wind:-1}},{sprites:{}});
+ drawScene(ctx,{...state,hazard:{type:'avalanche',phase:'x',lane:0},objects:[]},{sprites:{}});
+ expect(ctx.globalAlpha).toBe(1);
+});
+
+it('uses loaded sprites in place of the vector fallbacks, keeping their aspect',()=>{
+ const {ctx,calls}=recorder();
+ const art={naturalWidth:512,naturalHeight:512};
+ const sprites={background:art,crate:art,ice:art,slab:art,fork:art,explorer:art};
+ const state=fakeState();
+ state.time=5200;
+ drawScene(ctx,state,{sprites});
+ // background + crate + plug + fork + explorer
+ expect(calls.filter(call=>call[0]==='drawImage').length).toBeGreaterThanOrEqual(5);
+ const crate=calls.find(call=>call[0]==='drawImage'&&call[1]===sprites.crate);
+ expect(Math.abs(crate[4]-crate[5])).toBeLessThan(1e-6);
+});
+
+it('never throws while rendering a real engine run tick by tick',()=>{
+ const {ctx}=recorder();
+ const state=createRun({level:7,weapon:'slingshot',seed:99,people:[{userId:'a',name:'Ada'}]});
+ const fx=createFx();
+ let seen=0;
+ for(let step=0;step<260;step+=1){
+  tick(state,40);
+  const fresh=state.events.filter(event=>event.id>seen);
+  if(fresh.length)seen=Math.max(...fresh.map(event=>event.id));
+  applyEvents(fx,fresh);
+  advanceFx(fx,40);
+  drawScene(ctx,state,{fx,pull:step%7===0?{x:-10,y:70}:null,heldMs:step*20});
+ }
+ expect(VIEW).toEqual({width:FIELD.width,height:FIELD.height});
+ expect(ctx.globalAlpha).toBe(1);
+});
+
+it('maps every engine event the player can see onto some effect',()=>{
+ const events=[
+  {type:'hit',x:100,y:200,score:25,crit:true},
+  {type:'hit',x:100,y:200,blocked:true,score:0},
+  {type:'kill',x:100,y:200,points:25,boss:false,frozen:true},
+  {type:'kill',x:100,y:200,points:500,boss:true},
+  {type:'bossDown',x:180,y:220,name:'Glacier Brute'},
+  {type:'bossSpawn',x:180,y:120,name:'Frost Warden',title:'Keeper'},
+  {type:'bossPhase',x:180,y:220,phase:2},
+  {type:'miss'},
+  {type:'damage',amount:1,lost:1,absorbed:0},
+  {type:'strike',x:90,y:STOP_Y},
+  {type:'bomberBlast',x:90,y:STOP_Y},
+  {type:'bombBlast',x:90,y:STOP_Y,radius:78,intercepted:true,points:60},
+  {type:'meteorImpact',x:LANES[1],y:STOP_Y},
+  {type:'crate',x:80,y:150,label:'Ammo',score:40,color:'#9ff0ff'},
+  {type:'crateSpawn',x:80,y:150},
+  {type:'crateLost',x:80,y:150},
+  {type:'bonus',x:60,y:120,name:'Ada',score:120},
+  {type:'bonusSpawn',x:60,y:120,name:'Ada'},
+  {type:'bonusLost',x:60,y:120,name:'Ada'},
+  {type:'frozen',x:120,y:200},
+  {type:'armourBroken',x:120,y:200},
+  {type:'boltDown',x:120,y:200,score:15},
+  {type:'plugHit',x:120,y:92,hp:1,maxHp:4},
+  {type:'avalancheStopped',x:120,y:92,points:200},
+  {type:'avalanche',x:120,y:STOP_Y,damage:2},
+  {type:'nuke',x:180,y:200},
+  {type:'hazard',hazard:'blizzard',stage:'warning'},
+  {type:'hazard',hazard:'avalanche',stage:'warning',x:120,y:92},
+  {type:'waveStart',wave:2},
+  {type:'waveStart',wave:5,boss:true,bossName:'Frost Warden'},
+  {type:'waveClear',bonus:40},
+  {type:'ammoDrop',kind:'rounds',amount:2},
+  {type:'resupply',kind:'rounds',amount:6},
+  {type:'reload',until:5000},
+  {type:'reloaded',magazine:8,reserve:10},
+  {type:'overheat',until:6000},
+  {type:'vented'},
+  {type:'end',outcome:'victory'},
+ ];
+ for(const event of events){
+  const single=createFx();
+  applyEvents(single,[event]);
+  const touched=single.particles.length+single.floaters.length+single.rings.length+single.shake+single.flash;
+  expect(touched,event.type).toBeGreaterThan(0);
+ }
+ const fx=createFx();
+ applyEvents(fx,[null,undefined,'x',42,{type:'enemyWindup'},{type:'summon'},{type:'impact'},{type:'meteorSpawn'},{type:'enemyHit'}]);
+ applyEvents(fx,'nope');
+ expect(fx.particles.length+fx.floaters.length+fx.rings.length).toBe(0);
+});
+
+it('caps particles and ages every effect out on a bounded time step',()=>{
+ const fx=createFx();
+ for(let index=0;index<60;index+=1)applyEvents(fx,[{type:'nuke',x:180,y:200}]);
+ expect(fx.particles.length).toBeLessThanOrEqual(260);
+ expect(fx.particles.length).toBeGreaterThan(0);
+ for(let frame=0;frame<120;frame+=1)advanceFx(fx,50);
+ expect(fx.particles.length).toBe(0);
+ expect(fx.rings.length).toBe(0);
+ expect(fx.floaters.length).toBe(0);
+ expect(fx.shake).toBe(0);
+ expect(fx.flash).toBe(0);
+ // A long frame is clamped, so a particle never teleports across the field.
+ const slow=createFx();
+ applyEvents(slow,[{type:'kill',x:100,y:200,points:25}]);
+ const start=slow.particles.map(particle=>particle.y);
+ advanceFx(slow,4000);
+ expect(slow.particles.length).toBe(0);
+ expect(start.length).toBeGreaterThan(0);
+ const capped=createFx();
+ applyEvents(capped,[{type:'kill',x:100,y:200,points:25}]);
+ const origin=capped.particles.map(particle=>particle.y);
+ advanceFx(capped,80);
+ expect(capped.particles.every((particle,index)=>Math.abs(particle.y-origin[index])<40)).toBe(true);
+});
+
+it('turns pointer drags into bounded pulls and draws the engine aim path',()=>{
+ expect(pointerPull(0,0)).toEqual({x:0,y:0});
+ expect(pointerPull(999,999)).toEqual({x:52,y:150});
+ expect(pointerPull(-999,-999)).toEqual({x:-52,y:0});
+ expect(pointerPull(60,120,2)).toEqual({x:30,y:60});
+ expect(pointerPull(60,120,0)).toEqual({x:52,y:120});
+
+ const {ctx,calls}=recorder();
+ const state=fakeState();
+ expect(drawAim(ctx,state,null)).toBe(false);
+ expect(drawAim(ctx,state,{x:0,y:5})).toBe(false);
+ expect(drawAim(ctx,state,{x:-12,y:80},1200)).toBe(true);
+ expect(calls.some(call=>call[0]==='moveTo')).toBe(true);
+ expect(calls.some(call=>call[0]==='lineTo')).toBe(true);
+ expect(calls.some(call=>call[0]==='setLineDash')).toBe(true);
+});
+
+it('keeps trails, enemy and object drawing safe on their own',()=>{
+ const {ctx,calls}=recorder();
+ const fx=createFx();
+ shotTrail(fx,[{x:1,y:1}]);
+ shotTrail(fx,null);
+ shotTrail(fx,[{x:0,y:0},{x:1,y:1},{x:2,y:4}],{color:'#ffe27a'});
+ expect(fx.trails.length).toBe(1);
+ drawFx(ctx,fx);
+ expect(calls.some(call=>call[0]==='stroke')).toBe(true);
+ advanceFx(fx,9999);
+ expect(fx.trails.length).toBe(0);
+
+ const state=fakeState();
+ for(const item of state.enemies)expect(()=>drawEnemy(ctx,item,state.time)).not.toThrow();
+ for(const item of state.objects)expect(()=>drawObject(ctx,item,state.time,{})).not.toThrow();
+ // A state without the optional bookkeeping fields still renders.
+ expect(()=>drawScene(ctx,{time:1200,cover:0,weapon:'rifle',weaponDef:{id:'rifle',kind:'rounds'},enemies:[],objects:[]},{})).not.toThrow();
+ drawFx(ctx,null);
+ expect(()=>drawObject(ctx,{kind:'mystery',x:1,y:2},0,{})).not.toThrow();
+});

@@ -1,0 +1,1173 @@
+// Frost Siege combat engine. A single deterministic state machine drives every
+// level: waves, weapons, enemy AI, hazards, rewards and scoring read their
+// numbers from defs.js. State is a plain object mutated in place so the React
+// layer can render it at animation speed without copying.
+import {snowArc,snowPower,ballScale} from './trajectory.js';
+import {
+ FIELD,LANES,laneX,STOP_Y,WEAPONS,weaponById,ENEMIES,HAZARDS,CRATE,CRATE_REWARDS,BONUS,SLING_ORIGIN,
+ levelPlan,buildWave,seededRandom,clamp,COUNTER_KEYS,BARRICADE_MAX,runXp,
+} from './defs.js';
+
+// How each damage type meets armour. impact splats and only spills once the
+// plate is gone, pierce carries full damage into the body, shatter strips plate
+// twice as fast, frost freezes, blast does both armour and body damage.
+const ARMOUR_RULES={
+ impact:{toArmour:1,toBody:0},
+ pierce:{toArmour:.5,toBody:1},
+ shatter:{toArmour:2,toBody:0},
+ frost:{toArmour:1,toBody:0},
+ blast:{toArmour:1,toBody:1},
+};
+const BOMB_BLAST_DAMAGE=3;
+const TYPE_COUNTER={spider:'spiders',stalker:'stalkers',armoured:'armoured',bomber:'bombers',
+ brute:'brutes',sniper:'snipers',saucer:'ufos',drone:'drones',meteor:'meteors'};
+const MIN_PULL=14;
+
+let fallbackId=0;
+
+export function createRun({level=1,weapon='slingshot',seed=Date.now(),people=[],playedAt,id}={}){
+ const random=seededRandom(seed);
+ const plan=levelPlan(level,random);
+ const config=plan.config;
+ const def=weaponById(weapon);
+ const targets=(Array.isArray(people)?people:[]).filter(person=>person&&(person.userId||person.id)).slice(0,8);
+ fallbackId+=1;
+ return {
+  // The fallback id uses Math.random so the seeded stream stays untouched: a
+  // replay that supplies the id must draw the exact same random sequence.
+  runId:id||`fs-${config.level}-${fallbackId}-${Math.floor(Math.random()*0xffffffff).toString(36)}`,
+  seed, level:config.level, config, weapon:def.id, weaponDef:def,
+  random, time:0, playedAt:playedAt||new Date().toISOString(),
+  status:'playing', outcome:null, retreated:false,
+  hearts:config.hearts, cover:config.cover,
+  score:0, combo:0, maxCombo:0, streak:0, bestStreak:0, misses:0,
+  shots:0, hits:0, kills:0,
+  counters:Object.fromEntries(COUNTER_KEYS.map(key=>[key,0])),
+  enemies:[], objects:[], nextId:1, events:[], eventSeq:0,
+  waves:plan.waves, waveIndex:-1, wave:null, waveQueue:[], waveActive:false,
+  waveStartedAt:0, wavesCleared:0, nextWaveAt:900,
+  weaponState:initialWeaponState(def),
+  hazard:null, hazardAt:Object.fromEntries(config.hazards.map(type=>[type,HAZARDS[type].firstMs])),
+  nextMeteorAt:4200, nextCrateAt:CRATE.firstMs, cratesLeft:config.crates,
+  nextBonusAt:BONUS.firstMs, bonusTargets:targets, bonusIndex:0,
+  lastShot:null, lastPull:null,
+ };
+}
+
+function initialWeaponState(def){
+ return {
+  readyAt:0, heat:0, overheatedUntil:0, reloadUntil:0,
+  magazine:def.magazine||0, reserve:def.reserve||0, charges:def.charges||0,
+  nextTrickleAt:0,
+ };
+}
+
+export function pushEvent(state,event){
+ const entry={id:state.eventSeq++,...event,at:event.at??state.time};
+ state.events.push(entry);
+ if(state.events.length>120)state.events.splice(0,state.events.length-120);
+ return entry;
+}
+export function eventsSince(state,id){
+ return state.events.filter(event=>event.id>id);
+}
+
+export function fireBlock(state){
+ if(state.status!=='playing')return 'finished';
+ const def=state.weaponDef, ws=state.weaponState, now=state.time;
+ if(now<ws.readyAt)return 'cooldown';
+ if(def.kind==='rounds'&&now<ws.reloadUntil)return 'reloading';
+ if(def.kind==='rapid'&&now<ws.overheatedUntil)return 'overheated';
+ if(def.kind==='rounds'&&ws.magazine<=0&&ws.reserve<=0)return 'empty';
+ if(def.kind==='freeze'&&ws.charges<=0)return 'empty';
+ if(def.kind==='nuke'&&ws.charges<=0)return 'empty';
+ return null;
+}
+
+function startReload(state){
+ const def=state.weaponDef, ws=state.weaponState;
+ if(ws.reloadUntil||ws.reserve<=0||ws.magazine>=def.magazine)return;
+ ws.reloadUntil=state.time+def.reloadMs;
+ ws.nextTrickleAt=0;
+ pushEvent(state,{type:'reload',until:ws.reloadUntil});
+}
+
+export function weaponStatus(state){
+ const def=state.weaponDef, ws=state.weaponState, now=state.time;
+ const blocked=fireBlock(state);
+ let ammo=1, label='Unlimited';
+ if(def.kind==='rounds'){
+  ammo=(ws.magazine+ws.reserve)/Math.max(1,def.magazine+def.reserve);
+  label=ws.reloadUntil?'Reloading…':`${ws.magazine} / ${ws.reserve}`;
+ } else if(def.kind==='freeze'){
+  ammo=ws.charges/Math.max(1,def.charges);
+  label=`${ws.charges} / ${def.charges} charges`;
+ } else if(def.kind==='nuke'){
+  ammo=ws.charges;
+  label=ws.charges?'Ready':'Spent';
+ } else if(def.kind==='rapid'){
+  ammo=1-ws.heat/100;
+  label=ws.overheatedUntil&&now<ws.overheatedUntil?'Venting…':`Heat ${Math.round(ws.heat)}%`;
+ } else if(def.kind==='fan'){
+  const wait=Math.max(0,ws.readyAt-now);
+  ammo=wait>0?1-wait/def.cooldownMs:1;
+  label=wait>0?'Re-cocking…':'Ready';
+ } else if(def.charge){
+  label='Hold to charge';
+ }
+ return {id:def.id,name:def.name,short:def.short,icon:def.icon,tint:def.tint,kind:def.kind,
+  blocked,ready:!blocked,ammo:clamp(ammo,0,1),label,heat:ws.heat,
+  charges:ws.charges,magazine:ws.magazine,reserve:ws.reserve};
+}
+
+export function windDrift(state){
+ return state.hazard?.type==='blizzard'&&state.hazard.phase==='active'?state.hazard.wind:0;
+}
+
+export function aimPath(state,pull,heldMs=0){
+ const def=state.weaponDef;
+ const power=snowPower(def.charge?heldMs:0);
+ const base=snowArc(FIELD,pull);
+ const drift=windDrift(state);
+ const points=drift?base.map((point,index)=>{
+  const t=index/60;
+  return {x:clamp(point.x+drift*t*t*34,0,FIELD.width),y:point.y};
+ }):base;
+ return {points,power};
+}
+
+// Targets that are still off the playfield (walkers edge in from above, flyers
+// slide in from the sides) cannot be hit yet. Without this guard a freeze
+// blast near the top edge can pin an off-screen enemy in place forever.
+const onField=target=>target.y>=-6&&target.x>=-6&&target.x<=FIELD.width+6;
+
+function shootableTargets(state){
+ const list=[];
+ for(const enemy of state.enemies)if(!enemy.dead&&onField(enemy))list.push(enemy);
+ for(const object of state.objects)if(!object.dead&&object.shootable&&onField(object))list.push(object);
+ return list;
+}
+
+function castShot(state,pull,heldMs,radiusBoost){
+ const def=state.weaponDef;
+ const {points,power}=aimPath(state,pull,heldMs);
+ const baseRadius=def.charge?power.radius:13;
+ const targets=shootableTargets(state);
+ for(let index=1;index<points.length;index++){
+  const point=points[index];
+  if(point.y>FIELD.height+30)break;
+  const radius=baseRadius*ballScale(point.y,FIELD.height)*radiusBoost;
+  for(const target of targets){
+   if(target.dead)continue;
+   if(Math.hypot(target.x-point.x,target.y-point.y)<=target.radius+radius){
+    return {target,point,points,power,index};
+   }
+  }
+ }
+ return {target:null,point:points.at(-1)||SLING_ORIGIN,points,power};
+}
+
+function comboMultiplier(state){
+ return 1+Math.min(4,Math.floor(state.combo/4));
+}
+function registerMiss(state){
+ state.combo=0;
+ state.streak=0;
+ state.misses+=1;
+ pushEvent(state,{type:'miss'});
+}
+function registerHit(state){
+ state.hits+=1;
+ state.combo+=1;
+ state.maxCombo=Math.max(state.maxCombo,state.combo);
+}
+function resolveShot(state,pull,heldMs,options){
+ const cast=castShot(state,pull,heldMs,options.radiusBoost??1);
+ const point=cast.point;
+ if(options.freezeRadius)freezeArea(state,point.x,point.y,options.freezeRadius,options.freezeMs??1800);
+ if(cast.target){
+  registerHit(state);
+  const crit=state.random()<.1;
+  const target=cast.target;
+  // A gold charge chills what it hits; the area-freeze weapon already froze it
+  // above, so only non-area shots top the target up here.
+  if(options.freezeMs>0&&!options.freezeRadius)freezeEnemy(state,target,options.freezeMs);
+  const outcome=hitTarget(state,target,point,{...options,crit});
+  pushEvent(state,{type:'hit',x:point.x,y:point.y,kind:target.kind,targetId:target.id,crit,
+   blocked:outcome.blocked,killed:outcome.killed,score:outcome.score});
+  if(options.splash>0)splashDamage(state,point,options.splash,new Set([target.id]));
+  return {hit:true,point,points:cast.points,killed:outcome.killed,score:outcome.score};
+ }
+ registerMiss(state);
+ if(options.splash>0)splashDamage(state,point,options.splash*.6,new Set());
+ return {hit:false,point,points:cast.points,killed:false,score:0};
+}
+function splashDamage(state,point,radius,exclude){
+ const options={damage:1,damageType:'impact',crit:false,splash:true};
+ for(const enemy of [...state.enemies]){
+  if(enemy.dead||exclude.has(enemy.id)||!onField(enemy))continue;
+  if(Math.hypot(enemy.x-point.x,enemy.y-point.y)<=radius+enemy.radius)hitTarget(state,enemy,point,options);
+ }
+ for(const object of [...state.objects]){
+  if(object.dead||!object.shootable||exclude.has(object.id)||!onField(object))continue;
+  if(Math.hypot(object.x-point.x,object.y-point.y)<=radius+object.radius)hitTarget(state,object,point,options);
+ }
+}
+function hitTarget(state,target,point,options){
+ if(target.kind==='enemy'||target.kind==='boss')return damageEnemy(state,target,options);
+ return hitObject(state,target,options);
+}
+
+const BOMB_BLAST=78;
+
+function hitObject(state,object,options={}){
+ if(object.dead)return {blocked:false,killed:false,score:0};
+ const damage=options.damage??1;
+ if(object.kind==='bomb'){
+  const score=detonateBomb(state,object,{intercepted:true});
+  return {blocked:false,killed:true,score};
+ }
+ if(object.kind==='bolt'){
+  object.hp-=damage;
+  if(object.hp<=0){
+   object.dead=true;
+   state.score+=15;
+   pushEvent(state,{type:'boltDown',x:object.x,y:object.y,score:15});
+   return {blocked:false,killed:true,score:15};
+  }
+  return {blocked:true,killed:false,score:0};
+ }
+ if(object.kind==='crate')return openCrate(state,object);
+ if(object.kind==='plug'){
+  object.hp-=damage;
+  if(object.hp<=0){
+   object.dead=true;
+   const score=stopAvalanche(state,object);
+   return {blocked:false,killed:true,score};
+  }
+  pushEvent(state,{type:'plugHit',x:object.x,y:object.y,hp:object.hp,maxHp:object.maxHp});
+  return {blocked:true,killed:false,score:0};
+ }
+ if(object.kind==='bonus'){
+  object.dead=true;
+  state.score+=BONUS.score;
+  state.counters.bonus+=1;
+  pushEvent(state,{type:'bonus',x:object.x,y:object.y,name:object.name,score:BONUS.score});
+  return {blocked:false,killed:true,score:BONUS.score};
+ }
+ return {blocked:false,killed:false,score:0};
+}
+
+export function detonateBomb(state,bomb,{chain=0,seen=new Set(),intercepted=false}={}){
+ if(bomb.dead)return 0;
+ seen.add(bomb.id);
+ bomb.dead=true;
+ let points=0;
+ if(intercepted){
+  points=60*(chain+1);
+  state.score+=points;
+  state.counters.bombsIntercepted+=1;
+ }
+ pushEvent(state,{type:'bombBlast',x:bomb.x,y:bomb.y,radius:BOMB_BLAST,chain,points,intercepted});
+ for(const enemy of [...state.enemies]){
+  if(enemy.dead)continue;
+  if(Math.hypot(enemy.x-bomb.x,enemy.y-bomb.y)<=BOMB_BLAST+enemy.radius){
+   hitTarget(state,enemy,{x:bomb.x,y:bomb.y},{damage:BOMB_BLAST_DAMAGE,damageType:'blast',crit:false,blast:true});
+  }
+ }
+ for(const object of [...state.objects]){
+  if(object.dead||object.kind==='bonus'||object.kind==='plug')continue;
+  if(Math.hypot(object.x-bomb.x,object.y-bomb.y)>BOMB_BLAST+object.radius)continue;
+  if(object.kind==='bomb'){
+   if(!seen.has(object.id))detonateBomb(state,object,{chain:chain+1,seen,intercepted:true});
+  } else if(object.kind==='crate')openCrate(state,object);
+  else if(object.kind==='bolt')object.dead=true;
+ }
+ if(!intercepted)damageCover(state,bomb.damage||1,{source:'bomb'});
+ return points;
+}
+
+function pickCrateReward(random){
+ const rewards=CRATE.rewards;
+ const total=rewards.reduce((sum,[,weight])=>sum+weight,0);
+ let roll=random()*total;
+ for(const [id,weight] of rewards){
+  roll-=weight;
+  if(roll<=0)return id;
+ }
+ return rewards[0][0];
+}
+
+function openCrate(state,crate){
+ if(crate.dead)return {blocked:false,killed:false,score:0};
+ crate.dead=true;
+ const reward=pickCrateReward(state.random);
+ const entry=CRATE_REWARDS[reward]||CRATE_REWARDS.points;
+ state.counters.crates+=1;
+ if(reward==='trap'){
+  state.counters.traps+=1;
+  pushEvent(state,{type:'crate',reward,x:crate.x,y:crate.y,label:entry.label,color:entry.color,score:0,effect:'trap'});
+  damageCover(state,1,{source:'trap'});
+  return {blocked:false,killed:true,score:0};
+ }
+ let effect='';
+ if(reward==='ammo')effect=refillWeapon(state)?'refilled':'missed';
+ else if(reward==='repair'){
+  if(state.cover<BARRICADE_MAX){state.cover+=1;effect='repaired';}
+  else effect='missed';
+ } else if(reward==='freeze'){freezeAll(state,2600);effect='frozen';}
+ state.score+=entry.score;
+ pushEvent(state,{type:'crate',reward,x:crate.x,y:crate.y,label:entry.label,color:entry.color,
+  score:entry.score,effect});
+ return {blocked:false,killed:true,score:entry.score};
+}
+
+export function refillWeapon(state,{full=false}={}){
+ const def=state.weaponDef, ws=state.weaponState;
+ if(def.kind==='rounds'){
+  if(ws.reserve>=def.reserve&&ws.magazine>=def.magazine)return false;
+  ws.reserve=Math.min(def.reserve,ws.reserve+(full?def.magazine*2:def.magazine));
+  ws.reloadUntil=0;
+  return true;
+ }
+ if(def.kind==='freeze'){
+  if(ws.charges>=def.charges)return false;
+  ws.charges=Math.min(def.charges,ws.charges+(full?def.charges:2));
+  return true;
+ }
+ if(def.kind==='nuke'){
+  if(ws.charges>=1)return false;
+  ws.charges=1;
+  return true;
+ }
+ return false;
+}
+
+export function damageEnemy(state,enemy,options={}){
+ if(enemy.dead)return {blocked:false,killed:false,score:0};
+ const damageType=options.damageType||'impact';
+ const rule=ARMOUR_RULES[damageType]||ARMOUR_RULES.impact;
+ let amount=Math.max(0,options.damage??0);
+ if(options.crit)amount*=1.5;
+ const frozen=enemy.frozenUntil>state.time;
+ if(frozen)amount*=1.5;
+ let body=amount;
+ let blocked=false;
+ if(enemy.armour>0){
+  const armourDamage=amount*rule.toArmour*(options.armourBonus??1);
+  const spent=Math.min(enemy.armour,armourDamage);
+  enemy.armour=Math.round((enemy.armour-spent)*100)/100;
+  const spill=rule.toArmour>0?(armourDamage-spent)/rule.toArmour:0;
+  body=rule.toBody*amount+spill;
+  if(enemy.armour<=0){
+   enemy.armour=0;
+   pushEvent(state,{type:'armourBroken',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:enemy.name});
+  }
+  if(enemy.armour>0&&body<=0)blocked=true;
+ }
+ enemy.hp-=body;
+ pushEvent(state,{type:'enemyHit',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:enemy.name,
+  body:Math.round(body*100)/100,crit:!!options.crit,blocked,frozen,damageType,splash:!!options.splash});
+ if(enemy.hp<=1e-6)return killEnemy(state,enemy,{frozen});
+ return {blocked,killed:false,score:0};
+}
+
+export function killEnemy(state,enemy,{frozen=false,source='shot'}={}){
+ if(enemy.dead)return {blocked:false,killed:true,score:0};
+ enemy.dead=true;
+ const isBoss=enemy.kind==='boss';
+ state.kills+=1;
+ state.streak+=1;
+ state.bestStreak=Math.max(state.bestStreak,state.streak);
+ let points=Math.round(enemy.score*comboMultiplier(state)*(frozen?1.5:1));
+ if(source==='avalanche')points=Math.round(enemy.score*.5);
+ state.score+=points;
+ state.counters.enemies+=1;
+ const counter=TYPE_COUNTER[enemy.type];
+ if(counter)state.counters[counter]+=1;
+ if(isBoss){
+  state.counters.bosses+=1;
+  if(state.weapon==='slingshot')state.counters.slingshotBoss+=1;
+  pushEvent(state,{type:'bossDown',x:enemy.x,y:enemy.y,name:enemy.name,points});
+ }
+ if(frozen)state.counters.shattered+=1;
+ pushEvent(state,{type:'kill',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:enemy.name,boss:isBoss,points,frozen});
+ return {blocked:false,killed:true,score:points};
+}
+
+export function freezeEnemy(state,enemy,ms){
+ if(enemy.dead||ms<=0)return;
+ if(enemy.kind!=='enemy'&&enemy.kind!=='boss')return;
+ if(enemy.frozenUntil<=state.time)state.counters.frozen+=1;
+ enemy.frozenUntil=Math.max(enemy.frozenUntil,state.time+ms);
+ enemy.strikeAt=0;
+ enemy.pendingAttack=null;
+ enemy.armingUntil=0;
+ if(enemy.kind==='enemy')enemy.state='approach';
+ enemy.nextAttackAt=Math.max(enemy.nextAttackAt||0,enemy.frozenUntil+400);
+ pushEvent(state,{type:'frozen',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:enemy.name,until:enemy.frozenUntil});
+}
+function freezeArea(state,x,y,radius,ms){
+ for(const enemy of state.enemies){
+  if(enemy.dead||!onField(enemy))continue;
+  if(Math.hypot(enemy.x-x,enemy.y-y)<=radius+enemy.radius)freezeEnemy(state,enemy,ms);
+ }
+}
+function freezeAll(state,ms){
+ for(const enemy of state.enemies)if(onField(enemy))freezeEnemy(state,enemy,ms);
+}
+
+export function damageCover(state,amount,{source='enemy'}={}){
+ if(state.status!=='playing')return 0;
+ let remaining=Math.max(0,Math.round(amount));
+ if(remaining<=0)return 0;
+ const absorbed=Math.min(state.cover,remaining);
+ state.cover-=absorbed;
+ remaining-=absorbed;
+ const lost=Math.min(state.hearts,remaining);
+ state.hearts-=lost;
+ const total=absorbed+lost;
+ state.counters.damageTaken+=total;
+ pushEvent(state,{type:'damage',amount:total,absorbed,lost,source,cover:state.cover,hearts:state.hearts});
+ if(state.hearts<=0)finishRun(state,'defeat');
+ return total;
+}
+
+// The blast numbers always come from the Frost Nuke entry, whatever weapon the
+// run was started with, so crates and scripted events share one definition.
+export function detonateNuke(state){
+ const def=WEAPONS.nuke;
+ pushEvent(state,{type:'nuke',x:FIELD.width/2,y:FIELD.height*.42});
+ for(const enemy of [...state.enemies]){
+  if(enemy.dead)continue;
+  freezeEnemy(state,enemy,def.freezeMs||0);
+  const damage=enemy.kind==='boss'?(def.bossDamage??def.damage):def.damage;
+  hitTarget(state,enemy,{x:enemy.x,y:enemy.y},{damage,damageType:def.damageType,crit:false});
+ }
+ for(const object of [...state.objects]){
+  if(object.dead||object.kind==='bonus')continue;
+  if(object.kind==='crate')openCrate(state,object);
+  else if(object.kind==='plug'){object.hp=0;object.dead=true;stopAvalanche(state,object);}
+  else object.dead=true;
+ }
+}
+
+export function fire(state,{x=0,y=0,heldMs=0}={}){
+ if(state.status!=='playing')return {ok:false,reason:'finished'};
+ const def=state.weaponDef, ws=state.weaponState, now=state.time;
+ const pull={x:clamp(Number(x)||0,-52,52),y:clamp(Number(y)||0,0,150)};
+ if(def.kind==='nuke'){
+  const blocked=fireBlock(state);
+  if(blocked)return {ok:false,reason:blocked};
+  ws.charges-=1;
+  ws.readyAt=now+def.cooldownMs;
+  state.shots+=1;
+  state.counters.nukes+=1;
+  detonateNuke(state);
+  return {ok:true,nuke:true};
+ }
+ if(pull.y<MIN_PULL)return {ok:false,reason:'pull'};
+ if(def.kind==='rounds'&&ws.magazine<=0){
+  if(ws.reserve>0){startReload(state);return {ok:false,reason:'reloading'};}
+  return {ok:false,reason:'empty'};
+ }
+ const blocked=fireBlock(state);
+ if(blocked)return {ok:false,reason:blocked};
+ state.shots+=1;
+ ws.readyAt=now+def.cooldownMs;
+ if(def.kind==='rounds'){
+  ws.magazine-=1;
+  ws.nextTrickleAt=0;
+  if(ws.magazine<=0&&ws.reserve>0)startReload(state);
+ } else if(def.kind==='freeze'){
+  ws.charges-=1;
+  ws.nextTrickleAt=0;
+ } else if(def.kind==='rapid'){
+  ws.heat=Math.min(100,ws.heat+def.heatPerShot);
+  if(ws.heat>=100){
+   ws.overheatedUntil=now+def.overheatMs;
+   pushEvent(state,{type:'overheat',until:ws.overheatedUntil});
+  }
+ }
+ state.lastPull=pull;
+ if(def.kind==='fan'){
+  const results=[];
+  for(let i=0;i<def.shards;i++){
+   const offset=(i-(def.shards-1)/2)*def.spread;
+   results.push(resolveShot(state,{x:clamp(pull.x+offset,-52,52),y:pull.y},heldMs,{
+    damage:def.damage,damageType:def.damageType,armourBonus:def.armourBonus,radiusBoost:.85,
+   }));
+  }
+  const hit=results.find(result=>result.hit);
+  const landing=hit||results[Math.floor(results.length/2)]||results[0];
+  return {ok:true,hit:!!hit,points:landing?.points||[],killed:results.some(result=>result.killed)};
+ }
+ const power=def.charge?snowPower(heldMs):null;
+ const tier=power?power.kind:null;
+ const damage=typeof def.damage==='object'?def.damage[tier]:def.damage;
+ const splash=def.splash?(typeof def.splash==='object'?def.splash[tier]:def.splash):0;
+ const freezeMs=def.kind==='freeze'?def.freezeMs:(tier==='perfect'?1800:0);
+ const result=resolveShot(state,pull,heldMs,{
+  damage,damageType:def.damageType,radiusBoost:def.radiusBoost||1,splash,freezeMs,
+  freezeRadius:def.kind==='freeze'?def.freezeRadius:0,
+ });
+ return {ok:true,hit:result.hit,points:result.points,killed:result.killed};
+}
+
+export function canRetreat(state){
+ return state.status==='playing'&&state.config.endless&&state.wavesCleared>=state.config.minWaves;
+}
+export function retreat(state){
+ if(state.status!=='playing')return {ok:false,reason:'finished'};
+ if(!state.config.endless)return {ok:false,reason:'not-endless'};
+ if(state.wavesCleared<state.config.minWaves)return {ok:false,reason:'min-waves'};
+ state.retreated=true;
+ finishRun(state,'victory');
+ return {ok:true};
+}
+
+function finishRun(state,outcome){
+ if(state.status!=='playing')return;
+ state.status=outcome;
+ state.outcome=outcome;
+ state.endedAt=state.time;
+ pushEvent(state,{type:'end',outcome});
+}
+
+function randRange(random,[min,max]){
+ return min+random()*(max-min);
+}
+
+function spawnEnemy(state,type,lane,{bossDef=null,delay=0}={}){
+ const def=bossDef||ENEMIES[type];
+ if(!def)return null;
+ const boss=!!bossDef;
+ const config=state.config;
+ const laneIndex=((Math.floor(Number(lane)||0)%LANES.length)+LANES.length)%LANES.length;
+ const kind=def.kind;
+ const hp=Math.max(1,Math.round(def.hp*(boss?1:config.hpScale)));
+ const armour=boss?def.armour:Math.round((def.armour||0)*config.hpScale);
+ const enemy={
+  id:state.nextId++,kind:boss?'boss':'enemy',type:boss?def.id:type,def,
+  name:def.name,lane:laneIndex,x:laneX(laneIndex),y:-def.radius,radius:def.radius,
+  hp,maxHp:hp,armour,maxArmour:armour,
+  armourScale:boss?Math.max(1,armour/(def.phases[0].armour||1)):1,
+  speed:boss?def.phases[0].speed:Math.round(def.speed*(kind==='sniper'?1:config.speed)*100)/100,
+  score:def.score,damage:def.damage||1,
+  state:'approach',nextAttackAt:0,strikeAt:0,pendingAttack:null,armingUntil:0,
+  phaseIndex:0,attackIndex:0,frozenUntil:0,spawnedAt:state.time,
+  altitude:0,direction:1,standY:0,bobPhase:state.random()*Math.PI*2,
+  dropAt:0,dropFrom:0,dropTo:0,dropMs:0,
+ };
+ if(kind==='saucer'||kind==='drone'){
+  const range=typeof def.altitude==='number'?[def.altitude,def.altitude]
+   :Array.isArray(def.altitude)?def.altitude:[96,150];
+  enemy.altitude=range[0]+state.random()*Math.max(1,range[1]-range[0]);
+  enemy.direction=laneIndex<2?1:-1;
+  enemy.x=enemy.direction>0?-def.radius:FIELD.width+def.radius;
+  enemy.y=enemy.altitude;
+  enemy.nextAttackAt=state.time+1000+state.random()*900;
+ } else if(kind==='sniper'){
+  const range=Array.isArray(def.standY)?def.standY:[126,214];
+  enemy.standY=range[0]+state.random()*Math.max(1,range[1]-range[0]);
+  enemy.speed=56*Math.min(1.4,config.speed);
+ } else if(kind==='meteor'){
+  enemy.dropAt=state.time+delay;
+  enemy.dropFrom=-def.radius*1.5;
+  enemy.dropTo=STOP_Y+52;
+  enemy.dropMs=def.fallMs||3000;
+  enemy.y=enemy.dropFrom;
+  pushEvent(state,{type:'meteorSpawn',x:enemy.x,y:enemy.dropFrom,until:enemy.dropAt+enemy.dropMs});
+ }
+ if(boss)pushEvent(state,{type:'bossSpawn',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:def.name,title:def.title,hp:enemy.maxHp});
+ state.enemies.push(enemy);
+ return enemy;
+}
+
+function spawnBoss(state,lane=2){
+ const wave=state.wave;
+ const def=wave?.bossDef||state.config.boss;
+ if(!def)return null;
+ if(state.enemies.some(enemy=>enemy.kind==='boss'&&!enemy.dead))return null;
+ return spawnEnemy(state,'boss',lane,{bossDef:def});
+}
+
+function spawnBomb(state,{x,y,targetX,fallMs=2600,damage=1}){
+ const object={id:state.nextId++,kind:'bomb',shootable:true,
+  x,y,startX:x,startY:y,targetX:clamp(targetX,26,FIELD.width-26),targetY:STOP_Y+52,
+  dropAt:state.time,fallMs,radius:15,hp:1,damage};
+ state.objects.push(object);
+ return object;
+}
+
+function spawnBolt(state,{x,y,targetX,windupMs=900,travelMs=640}){
+ const object={id:state.nextId++,kind:'bolt',shootable:true,
+  x,y,startX:x,startY:y,targetX:clamp(targetX,26,FIELD.width-26),targetY:STOP_Y+52,
+  dropAt:state.time,launchAt:state.time+windupMs,travelMs,radius:12,hp:1,damage:1};
+ state.objects.push(object);
+ return object;
+}
+
+function spawnCrate(state){
+ const y=150+state.random()*160;
+ const object={id:state.nextId++,kind:'crate',shootable:true,
+  x:clamp(laneX(Math.floor(state.random()*LANES.length))+(state.random()-.5)*24,30,FIELD.width-30),
+  y,radius:CRATE.radius,hp:1,expiresAt:state.time+CRATE.ttlMs,spawnedAt:state.time};
+ state.cratesLeft-=1;
+ state.objects.push(object);
+ state.nextCrateAt=state.time+randRange(state.random,CRATE.everyMs);
+ pushEvent(state,{type:'crateSpawn',x:object.x,y:object.y,until:object.expiresAt});
+ return object;
+}
+
+function spawnBonus(state){
+ const targets=state.bonusTargets;
+ if(!targets.length)return null;
+ const person=targets[state.bonusIndex%targets.length];
+ state.bonusIndex+=1;
+ const direction=state.random()<.5?1:-1;
+ const baseY=78+state.random()*118;
+ const object={id:state.nextId++,kind:'bonus',shootable:true,
+  name:person.name||'Friend',userId:person.userId||person.id||null,radius:BONUS.radius,
+  x:direction>0?16:FIELD.width-16,baseY,y:baseY,direction,speed:BONUS.speed,
+  expiresAt:state.time+13000,phase:state.random()*Math.PI*2};
+ state.objects.push(object);
+ pushEvent(state,{type:'bonusSpawn',x:object.x,y:object.y,name:object.name});
+ return object;
+}
+
+export function triggerHazard(state,type,{source='schedule'}={}){
+ const def=HAZARDS[type];
+ if(!def||state.status!=='playing'||state.hazard)return false;
+ if(type==='blizzard'){
+  state.hazard={type:'blizzard',phase:'warn',wind:state.random()<.5?1:-1,source,
+   startedAt:state.time,activeAt:state.time+def.warnMs,endsAt:state.time+def.warnMs+def.durationMs};
+  pushEvent(state,{type:'hazard',hazard:'blizzard',stage:'warning',name:def.name,
+   until:state.hazard.activeAt,wind:state.hazard.wind,blurb:def.blurb});
+  return true;
+ }
+ if(type==='avalanche'){
+  const lane=Math.floor(state.random()*LANES.length);
+  const plug={id:state.nextId++,kind:'plug',shootable:true,lane,x:laneX(lane),y:92,radius:20,
+   hp:def.plugHp,maxHp:def.plugHp,avalancheAt:state.time+def.warnMs};
+  state.objects.push(plug);
+  state.hazard={type:'avalanche',phase:'warn',lane,plugId:plug.id,source,
+   startedAt:state.time,activeAt:plug.avalancheAt};
+  pushEvent(state,{type:'hazard',hazard:'avalanche',stage:'warning',name:def.name,lane,
+   x:plug.x,y:plug.y,until:plug.avalancheAt,plugId:plug.id,plugHp:plug.hp,blurb:def.blurb});
+  return true;
+ }
+ return false;
+}
+
+function stopAvalanche(state,plug){
+ const points=200;
+ state.score+=points;
+ if(state.hazard?.type==='avalanche')state.hazard=null;
+ pushEvent(state,{type:'avalancheStopped',x:plug.x,y:plug.y,lane:plug.lane,points});
+ return points;
+}
+
+function crashAvalanche(state,hazard){
+ const def=HAZARDS.avalanche;
+ const x=laneX(hazard.lane);
+ for(const object of [...state.objects]){
+  if(object.dead)continue;
+  if(object.kind==='plug'&&object.lane===hazard.lane)object.dead=true;
+  else if(object.kind==='crate'&&Math.abs(object.x-x)<40)openCrate(state,object);
+  else if(object.kind==='bomb'&&Math.abs(object.x-x)<40)detonateBomb(state,object,{intercepted:false});
+ }
+ for(const enemy of [...state.enemies]){
+  if(enemy.dead)continue;
+  if(Math.abs(enemy.x-x)<=36)killEnemy(state,enemy,{source:'avalanche',frozen:enemy.frozenUntil>state.time});
+ }
+ pushEvent(state,{type:'avalanche',x,y:STOP_Y,lane:hazard.lane,damage:def.damage});
+ state.hazard=null;
+ damageCover(state,def.damage,{source:'avalanche'});
+}
+
+function advanceHazards(state){
+ const now=state.time;
+ const hazard=state.hazard;
+ if(hazard){
+  if(hazard.type==='blizzard'){
+   if(hazard.phase==='warn'&&now>=hazard.activeAt){
+    hazard.phase='active';
+    pushEvent(state,{type:'hazard',hazard:'blizzard',stage:'active',name:HAZARDS.blizzard.name,
+     until:hazard.endsAt,wind:hazard.wind,blurb:HAZARDS.blizzard.blurb});
+   } else if(hazard.phase==='active'&&now>=hazard.endsAt){
+    pushEvent(state,{type:'hazard',hazard:'blizzard',stage:'over',name:HAZARDS.blizzard.name});
+    state.hazard=null;
+   }
+  } else if(hazard.type==='avalanche'&&now>=hazard.activeAt){
+   crashAvalanche(state,hazard);
+  }
+  return;
+ }
+ for(const type of state.config.hazards){
+  const due=state.hazardAt[type];
+  if(due===undefined||now<due)continue;
+  if(triggerHazard(state,type,{source:'schedule'})){
+   state.hazardAt[type]=now+randRange(state.random,HAZARDS[type].everyMs);
+  }
+  break;
+ }
+}
+
+function advanceObjects(state,dt){
+ const now=state.time;
+ for(const object of state.objects){
+  if(object.dead)continue;
+  if(object.kind==='bomb'){
+   const p=clamp((now-object.dropAt)/object.fallMs,0,1);
+   object.x=object.startX+(object.targetX-object.startX)*p;
+   object.y=object.startY+(object.targetY-object.startY)*p;
+   if(p>=1)detonateBomb(state,object,{intercepted:false});
+  } else if(object.kind==='bolt'){
+   if(now<object.launchAt){
+    object.y=object.startY+Math.sin((now-object.dropAt)/120)*2;
+   } else {
+    const p=clamp((now-object.launchAt)/object.travelMs,0,1);
+    object.x=object.startX+(object.targetX-object.startX)*p;
+    object.y=object.startY+(object.targetY-object.startY)*p;
+    if(p>=1){
+     object.dead=true;
+     pushEvent(state,{type:'impact',kind:'bolt',x:object.x,y:object.y,damage:object.damage});
+     damageCover(state,object.damage,{source:'bolt'});
+    }
+   }
+  } else if(object.kind==='crate'){
+   if(object.expiresAt&&now>=object.expiresAt){
+    object.dead=true;
+    pushEvent(state,{type:'crateLost',x:object.x,y:object.y});
+   }
+  } else if(object.kind==='bonus'){
+   object.x+=object.direction*object.speed*dt/1000;
+   object.y=object.baseY+Math.sin(now/700+object.phase)*8;
+   if(object.x<10||object.x>FIELD.width-10||now>=object.expiresAt){
+    object.dead=true;
+    pushEvent(state,{type:'bonusLost',x:object.x,y:object.y,name:object.name});
+   }
+  }
+ }
+ if(state.objects.some(object=>object.dead))state.objects=state.objects.filter(object=>!object.dead);
+ if(state.enemies.some(enemy=>enemy.dead))state.enemies=state.enemies.filter(enemy=>!enemy.dead);
+}
+
+const walkerStop=enemy=>enemy.def.kind==='bomber'?STOP_Y-22:enemy.kind==='boss'?STOP_Y-18:STOP_Y;
+
+export function advanceEnemy(state,enemy,dt){
+ const now=state.time;
+ if(enemy.frozenUntil>now){
+  enemy.state='frozen';
+  return;
+ }
+ if(enemy.state==='frozen')enemy.state='approach';
+ const kind=enemy.def.kind;
+ if(kind==='meteor'){
+  advanceMeteor(state,enemy);
+  return;
+ }
+ if(kind==='saucer'||kind==='drone')moveFlyer(state,enemy,dt);
+ else if(kind==='sniper')moveSniper(state,enemy,dt);
+ else moveWalker(state,enemy,dt);
+ if(enemy.kind==='boss')advanceBoss(state,enemy);
+ else if(kind==='bomber')advanceBomber(state,enemy);
+ else if(kind==='sniper')advanceSniper(state,enemy);
+ else if(kind==='saucer')advanceSaucer(state,enemy);
+ else if(kind==='drone')advanceDrone(state,enemy);
+ else advanceWalkerAttack(state,enemy);
+}
+
+function advanceMeteor(state,enemy){
+ const p=clamp((state.time-enemy.dropAt)/enemy.dropMs,0,1);
+ enemy.x=laneX(enemy.lane);
+ enemy.y=enemy.dropFrom+(enemy.dropTo-enemy.dropFrom)*p;
+ if(p<1)return;
+ enemy.dead=true;
+ pushEvent(state,{type:'meteorImpact',x:enemy.x,y:enemy.y,damage:enemy.damage});
+ damageCover(state,enemy.damage,{source:'meteor'});
+}
+
+function moveWalker(state,enemy,dt){
+ if(enemy.state==='windup'||enemy.state==='arming')return;
+ const stop=walkerStop(enemy);
+ if(enemy.y>=stop)return;
+ const slow=state.hazard?.type==='blizzard'&&state.hazard.phase==='active'?HAZARDS.blizzard.slow:1;
+ enemy.y=Math.min(stop,enemy.y+enemy.speed*slow*dt/1000);
+ enemy.x=clamp(laneX(enemy.lane)+Math.sin((state.time+enemy.bobPhase*700)/540)*5,12,FIELD.width-12);
+}
+
+function moveSniper(state,enemy,dt){
+ if(enemy.state==='windup')return;
+ if(enemy.y<enemy.standY)enemy.y=Math.min(enemy.standY,enemy.y+enemy.speed*dt/1000);
+ enemy.x=clamp(laneX(enemy.lane)+Math.sin((state.time+enemy.bobPhase*700)/700)*4,12,FIELD.width-12);
+}
+
+function moveFlyer(state,enemy,dt){
+ const margin=30;
+ enemy.x+=enemy.direction*enemy.speed*dt/1000;
+ if(enemy.x>FIELD.width-margin){enemy.x=FIELD.width-margin;enemy.direction=-1;}
+ if(enemy.x<margin){enemy.x=margin;enemy.direction=1;}
+ const t=state.time/1000;
+ const bob=Math.sin(t*1.7+enemy.bobPhase)*9;
+ const weave=enemy.def.kind==='drone'?Math.sin(t*2.6+enemy.bobPhase)*7:0;
+ enemy.y=clamp(enemy.altitude+bob+weave,48,STOP_Y-60);
+}
+
+function advanceWalkerAttack(state,enemy){
+ const now=state.time;
+ if(enemy.state==='windup'){
+  if(now<enemy.strikeAt)return;
+  const attack=enemy.pendingAttack;
+  enemy.pendingAttack=null;
+  enemy.state='approach';
+  const damage=attack?.damage??enemy.damage;
+  enemy.nextAttackAt=now+Math.max(900,(enemy.def.intervalMs||2400)*.85);
+  pushEvent(state,{type:'strike',enemyId:enemy.id,x:enemy.x,y:enemy.y,damage,name:enemy.name});
+  damageCover(state,damage,{source:enemy.type});
+  return;
+ }
+ if(enemy.y<STOP_Y-1)return;
+ if(!enemy.nextAttackAt)enemy.nextAttackAt=now+520+state.random()*420;
+ if(now<enemy.nextAttackAt)return;
+ enemy.state='windup';
+ enemy.strikeAt=now+(enemy.def.windupMs||900);
+ enemy.pendingAttack={damage:enemy.damage};
+ pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:enemy.def.kind,x:enemy.x,y:enemy.y,
+  until:enemy.strikeAt,name:enemy.name,damage:enemy.damage});
+}
+
+function advanceBomber(state,enemy){
+ const now=state.time;
+ if(enemy.state==='arming'){
+  if(now<enemy.armingUntil)return;
+  enemy.dead=true;
+  pushEvent(state,{type:'bomberBlast',x:enemy.x,y:enemy.y,damage:enemy.damage});
+  damageCover(state,enemy.damage,{source:'bomber'});
+  return;
+ }
+ if(enemy.y+enemy.radius*1.4>=STOP_Y-10){
+  enemy.state='arming';
+  enemy.armingUntil=now+(enemy.def.fuseMs||520);
+  pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'bomber',x:enemy.x,y:enemy.y,
+   until:enemy.armingUntil,name:enemy.name,damage:enemy.damage});
+ }
+}
+
+function advanceSniper(state,enemy){
+ const now=state.time;
+ if(enemy.state==='windup'){
+  if(now<enemy.strikeAt)return;
+  enemy.state='aiming';
+  enemy.pendingAttack=null;
+  enemy.nextAttackAt=now+(enemy.def.intervalMs||4800);
+  pushEvent(state,{type:'strike',enemyId:enemy.id,x:enemy.x,y:enemy.y,damage:enemy.damage,
+   name:enemy.name,sniper:true});
+  damageCover(state,enemy.damage,{source:'sniper'});
+  return;
+ }
+ if(enemy.y<enemy.standY-1)return;
+ if(!enemy.nextAttackAt)enemy.nextAttackAt=now+800+state.random()*600;
+ if(now<enemy.nextAttackAt)return;
+ enemy.state='windup';
+ enemy.strikeAt=now+(enemy.def.windupMs||1700);
+ enemy.pendingAttack={damage:enemy.damage};
+ pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'sniper',x:enemy.x,y:enemy.y,
+  until:enemy.strikeAt,name:enemy.name,damage:enemy.damage});
+}
+
+function advanceSaucer(state,enemy){
+ const now=state.time;
+ if(now<enemy.nextAttackAt)return;
+ if(enemy.x<28||enemy.x>FIELD.width-28)return;
+ spawnBomb(state,{x:enemy.x,y:enemy.y+enemy.radius*.55,targetX:laneX(enemy.lane)+(state.random()-.5)*30,
+  fallMs:enemy.def.bombMs||3400,damage:enemy.damage});
+ pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'saucer',x:enemy.x,y:enemy.y,
+  until:now+260,name:enemy.name});
+ enemy.nextAttackAt=now+(enemy.def.intervalMs||4300);
+}
+
+function advanceDrone(state,enemy){
+ const now=state.time;
+ if(enemy.state==='windup'){
+  if(now<enemy.strikeAt)return;
+  enemy.state='approach';
+  enemy.nextAttackAt=now+(enemy.def.intervalMs||3900);
+  return;
+ }
+ if(now<enemy.nextAttackAt)return;
+ if(enemy.x<28||enemy.x>FIELD.width-28)return;
+ const windup=enemy.def.windupMs||1000;
+ const count=enemy.def.volley||2;
+ for(let i=0;i<count;i++){
+  spawnBolt(state,{x:enemy.x,y:enemy.y+enemy.radius*.6,
+   targetX:laneX(Math.floor(state.random()*LANES.length)),windupMs:windup+i*150,travelMs:640});
+ }
+ enemy.state='windup';
+ enemy.strikeAt=now+windup;
+ pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'drone',x:enemy.x,y:enemy.y,
+  until:enemy.strikeAt,name:enemy.name});
+}
+
+function advanceBoss(state,enemy){
+ const now=state.time;
+ const def=enemy.def;
+ const phases=def.phases;
+ while(enemy.phaseIndex<phases.length-1&&enemy.hp/enemy.maxHp<=phases[enemy.phaseIndex+1].at){
+  enemy.phaseIndex+=1;
+  const phase=phases[enemy.phaseIndex];
+  const armour=Math.round(phase.armour*enemy.armourScale);
+  enemy.armour=Math.max(enemy.armour,armour);
+  enemy.maxArmour=Math.max(enemy.maxArmour,enemy.armour);
+  enemy.speed=phase.speed;
+  enemy.attackIndex=0;
+  enemy.nextAttackAt=now+900;
+  enemy.state='approach';
+  enemy.pendingAttack=null;
+  pushEvent(state,{type:'bossPhase',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:def.name,phase:enemy.phaseIndex+1});
+ }
+ if(enemy.state==='windup'){
+  if(now<enemy.strikeAt)return;
+  const attack=enemy.pendingAttack;
+  enemy.pendingAttack=null;
+  enemy.state='approach';
+  if(attack){
+   const damage=attack.damage??1;
+   pushEvent(state,{type:'strike',enemyId:enemy.id,x:enemy.x,y:enemy.y,damage,name:def.name,boss:true});
+   damageCover(state,damage,{source:'boss'});
+  }
+  return;
+ }
+ if(!enemy.nextAttackAt)enemy.nextAttackAt=now+1500;
+ if(now<enemy.nextAttackAt)return;
+ const phase=phases[enemy.phaseIndex];
+ const attack=phase.attacks[enemy.attackIndex%phase.attacks.length];
+ enemy.attackIndex+=1;
+ enemy.nextAttackAt=now+phase.intervalMs;
+ executeBossAttack(state,enemy,attack);
+}
+
+function executeBossAttack(state,enemy,attack){
+ const now=state.time;
+ if(attack.type==='summon'){
+  const count=Math.max(1,attack.count||1);
+  for(let i=0;i<count;i++)spawnEnemy(state,attack.enemy||'spider',Math.floor(state.random()*LANES.length));
+  pushEvent(state,{type:'summon',enemyId:enemy.id,x:enemy.x,y:enemy.y,spawn:attack.enemy||'spider',count});
+ } else if(attack.type==='strike'){
+  enemy.state='windup';
+  enemy.strikeAt=now+(attack.windupMs||1000);
+  enemy.pendingAttack={damage:attack.damage??1};
+  pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'boss',x:enemy.x,y:enemy.y,
+   until:enemy.strikeAt,name:enemy.name,damage:attack.damage??1});
+ } else if(attack.type==='bombs'){
+  const count=Math.max(1,attack.count||1);
+  for(let i=0;i<count;i++){
+   spawnBomb(state,{x:enemy.x+(state.random()-.5)*90,y:enemy.y,targetX:laneX(Math.floor(state.random()*LANES.length)),
+    fallMs:(attack.fallMs||2600)+i*220,damage:1});
+  }
+  pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'saucer',x:enemy.x,y:enemy.y,until:now+240,name:enemy.name});
+ } else if(attack.type==='volley'){
+  const count=Math.max(1,attack.count||1);
+  const windup=attack.windupMs||900;
+  for(let i=0;i<count;i++){
+   spawnBolt(state,{x:enemy.x,y:enemy.y+enemy.radius*.5,targetX:laneX(Math.floor(state.random()*LANES.length)),
+    windupMs:windup+i*150,travelMs:640});
+  }
+  pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'drone',x:enemy.x,y:enemy.y,
+   until:now+windup,name:enemy.name});
+ } else if(attack.type==='meteor'){
+  const count=Math.max(1,attack.count||1);
+  for(let i=0;i<count;i++){
+   spawnEnemy(state,'meteor',Math.floor(state.random()*LANES.length),{delay:i*430});
+  }
+  pushEvent(state,{type:'summon',enemyId:enemy.id,x:enemy.x,y:enemy.y,spawn:'meteor',count});
+ } else if(attack.type==='hazard'){
+  triggerHazard(state,attack.hazard,{source:'boss'});
+ }
+}
+
+// Limited-ammo weapons restock a little at the start of every wave so a run
+// never stalls with an empty barrel and no way to earn rounds back. How much
+// each weapon gets is data (WEAPONS[id].waveResupply).
+function waveResupply(state){
+ const def=state.weaponDef,ws=state.weaponState,amount=def.waveResupply||0;
+ if(amount<=0)return;
+ if(def.kind==='rounds'){
+  const before=ws.reserve;
+  ws.reserve=Math.min(def.reserve,ws.reserve+amount);
+  if(ws.reserve>before)pushEvent(state,{type:'resupply',kind:'rounds',amount:ws.reserve-before});
+ } else if(def.kind==='freeze'){
+  const before=ws.charges;
+  ws.charges=Math.min(def.charges,ws.charges+amount);
+  if(ws.charges>before)pushEvent(state,{type:'resupply',kind:'freeze',amount:ws.charges-before});
+ } else if(ws.charges<1){
+  ws.charges=1;
+  pushEvent(state,{type:'resupply',kind:def.kind,amount:1});
+ }
+}
+
+function startWave(state){
+ const index=state.waveIndex+1;
+ const wave=state.config.endless?buildWave(state.level,index,state.random,state.config):state.waves[index];
+ if(!wave){finishRun(state,'victory');return;}
+ state.waveIndex=index;
+ state.wave=wave;
+ waveResupply(state);
+ state.waveActive=true;
+ state.waveStartedAt=state.time;
+ state.waveQueue=wave.enemies
+  .map(entry=>({type:entry.type,lane:entry.lane,spawnAt:state.time+entry.at,boss:entry.type==='boss'}))
+  .sort((a,b)=>a.spawnAt-b.spawnAt);
+ state.nextWaveAt=Infinity;
+ pushEvent(state,{type:'waveStart',wave:index+1,total:state.config.waveCount??null,boss:!!wave.boss,
+  bossName:wave.bossDef?.name||null,size:wave.enemies.length});
+}
+
+function advanceWaves(state){
+ const now=state.time;
+ if(state.waveActive){
+  while(state.waveQueue.length&&state.waveQueue[0].spawnAt<=now){
+   const entry=state.waveQueue.shift();
+   if(entry.boss)spawnBoss(state,entry.lane);
+   else spawnEnemy(state,entry.type,entry.lane);
+  }
+  const waiting=state.enemies.some(enemy=>!enemy.dead&&enemy.kind!=='meteor');
+  if(!state.waveQueue.length&&!waiting){
+   state.waveActive=false;
+   state.wavesCleared+=1;
+   state.counters.waves=state.wavesCleared;
+   const bonus=40+20*Math.min(10,state.waveIndex);
+   state.score+=bonus;
+   pushEvent(state,{type:'waveClear',wave:state.waveIndex+1,bonus});
+   if(!state.config.endless&&state.waveIndex+1>=(state.config.waveCount??0)){
+    finishRun(state,'victory');
+    return;
+   }
+   state.nextWaveAt=now+(state.config.endless?3000:1500);
+  }
+  return;
+ }
+ if(now<state.nextWaveAt)return;
+ if(!state.config.endless&&state.waveIndex+1>=(state.config.waveCount??0)){
+  finishRun(state,'victory');
+  return;
+ }
+ startWave(state);
+}
+
+// Meteors are an occasional pressure tax: one at a time, spaced widely enough
+// that a limited-ammo weapon can still answer it and the wave in front of it.
+function advanceMeteors(state){
+ const config=state.config;
+ if(!config.meteors)return;
+ if(state.time<state.nextMeteorAt)return;
+ const active=state.enemies.filter(enemy=>enemy.kind==='enemy'&&enemy.type==='meteor'&&!enemy.dead).length;
+ if(active<1)spawnEnemy(state,'meteor',Math.floor(state.random()*LANES.length));
+ const every=Math.max(4200,7200-config.meteors*680);
+ state.nextMeteorAt=state.time+every*(.8+state.random()*.5);
+}
+
+function advanceRewards(state){
+ const now=state.time;
+ if(state.cratesLeft>0&&now>=state.nextCrateAt)spawnCrate(state);
+ if(state.bonusTargets.length&&now>=state.nextBonusAt){
+  spawnBonus(state);
+  state.nextBonusAt=now+BONUS.everyMs*(.85+state.random()*.4);
+ }
+}
+
+function advanceWeapon(state,dt){
+ const def=state.weaponDef,ws=state.weaponState,now=state.time;
+ if(def.kind==='rounds'){
+  if(ws.reloadUntil&&now>=ws.reloadUntil){
+   const take=Math.min(def.magazine-ws.magazine,ws.reserve);
+   ws.magazine+=take;
+   ws.reserve-=take;
+   ws.reloadUntil=0;
+   pushEvent(state,{type:'reloaded',magazine:ws.magazine,reserve:ws.reserve});
+  }
+ } else if(def.kind==='rapid'){
+  if(ws.overheatedUntil){
+   if(now>=ws.overheatedUntil){
+    ws.overheatedUntil=0;
+    ws.heat=0;
+    pushEvent(state,{type:'vented'});
+   }
+  } else if(ws.heat>0){
+   ws.heat=Math.max(0,ws.heat-def.coolPerSecond*dt/1000);
+  }
+ }
+ if(def.trickleMs){
+  const dry=def.kind==='rounds'?(ws.magazine+ws.reserve<=0):ws.charges<=0;
+  if(dry){
+   if(!ws.nextTrickleAt)ws.nextTrickleAt=now+def.trickleMs;
+   else if(now>=ws.nextTrickleAt){
+    if(def.kind==='rounds')ws.reserve+=1;
+    else ws.charges+=1;
+    ws.nextTrickleAt=0;
+    pushEvent(state,{type:'ammoDrop',kind:def.kind});
+   }
+  } else ws.nextTrickleAt=0;
+ }
+}
+
+function advance(state,dt){
+ state.time+=dt;
+ advanceWeapon(state,dt);
+ advanceHazards(state);
+ advanceRewards(state);
+ advanceMeteors(state);
+ advanceWaves(state);
+ if(state.status!=='playing')return;
+ for(const enemy of state.enemies){
+  if(enemy.dead)continue;
+  advanceEnemy(state,enemy,dt);
+ }
+ advanceObjects(state,dt);
+}
+
+export function tick(state,dtMs){
+ let remaining=clamp(Number(dtMs)||0,0,60000);
+ while(remaining>0&&state.status==='playing'){
+  const step=Math.min(remaining,40);
+  advance(state,step);
+  remaining-=step;
+ }
+ return state;
+}
+
+export function runSummary(state){
+ const victory=state.status==='victory';
+ const config=state.config;
+ let stars=0;
+ if(victory){
+  if(config.endless){
+   const waves=state.wavesCleared;
+   stars=waves>=config.starWaves[2]?3:waves>=config.starWaves[1]?2:1;
+  } else {
+   const thresholds=config.starScores||[0,0];
+   stars=state.score>=thresholds[1]?3:state.score>=thresholds[0]?2:1;
+  }
+ }
+ const counters={...state.counters};
+ counters.waves=state.wavesCleared;
+ counters.won=victory?1:0;
+ counters.score=state.score;
+ counters.bestScore=state.score;
+ counters.streak=state.bestStreak;
+ counters.flawless=victory&&state.counters.damageTaken===0?1:0;
+ counters.endlessWaves=config.endless?state.wavesCleared:0;
+ return {
+  id:state.runId, level:state.level, tier:config.tier, tierName:config.tierName, endless:config.endless,
+  weapon:state.weapon, victory, outcome:state.outcome, retreated:!!state.retreated, stars,
+  score:state.score, waves:state.wavesCleared, waveCount:config.waveCount??null,
+  durationMs:Math.round(state.time), heartsLeft:state.hearts, coverLeft:state.cover,
+  shots:state.shots, hits:state.hits, enemiesDefeated:state.kills,
+  accuracy:state.shots?clamp(state.hits/state.shots,0,1):0,
+  longestStreak:state.bestStreak, counters, playedAt:state.playedAt,
+  xp:runXp({score:state.score,waves:state.wavesCleared,stars,victory}),
+ };
+}
+
+export {spawnEnemy,spawnBomb,spawnBolt,spawnCrate,spawnBonus};

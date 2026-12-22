@@ -167,3 +167,21 @@ it('locks paging and new launches through flight and pending online scoring',asy
  expect(ball).toHaveAttribute('aria-disabled','false');
  expect(screen.getByText(/Not scored/)).toBeInTheDocument();
 });
+
+it('opens Frost Siege, starts an unlocked level and returns to Snowball',async()=>{
+ vi.stubGlobal('matchMedia',()=>({matches:true,addEventListener(){},removeEventListener(){}}));
+ vi.stubGlobal('ResizeObserver',class{observe(){} disconnect(){}});
+ HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ HTMLDialogElement.prototype.close=function(){this.open=false;};
+ vi.spyOn(Element.prototype,'clientWidth','get').mockReturnValue(390);
+ vi.spyOn(Element.prototype,'clientHeight','get').mockReturnValue(650);
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(null);
+ render(<SnowballGame owner="frost-test" people={[]} photos={{}} onClose={()=>{}}/>);
+ await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Frost'})));
+ expect(screen.getByRole('button',{name:/Level 2 locked/})).toBeDisabled();
+ fireEvent.click(screen.getByRole('button',{name:'Level 1'}));
+ fireEvent.click(screen.getByRole('button',{name:'Pause'}));
+ fireEvent.click(screen.getByRole('button',{name:'Quit level'}));
+ fireEvent.click(screen.getByRole('button',{name:'Back to games'}));
+ expect(screen.getByRole('button',{name:'Frost'})).toBeEnabled();
+});

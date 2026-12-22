@@ -1,18 +1,10 @@
 import {snowLanding} from './forestEffects.js';
 import {forestPose} from './snowDefense.js';
-// Work in CSS pixels. Scale launch velocity and gravity to the available field
-// so the same pull reaches the top on both a small phone and a tall one.
-export const frameMs=11;
-export const maxChargeMs=3600;
+import {arcMotion,arcPoint,arcStart,ballScale,frameMs,maxChargeMs,snowPower} from '../../supabase/functions/_shared/frostSiege/trajectory.js';
+// Work in CSS pixels. Physics lives in trajectory.js so Frost Siege replays
+// draw exactly the same arcs as the slingshot.
+export {ballScale,frameMs,maxChargeMs,snowPower};
 const snow={kind:'snow',frameMs,radius:13,points:10};
-const ice={kind:'ice',frameMs:8,radius:21,points:20};
-const perfect={...ice,kind:'perfect',points:30};
-
-export function snowPower(heldMs){
- const charge=Math.max(0,Math.min(1,heldMs/maxChargeMs));
- const tier=heldMs<1000?snow:heldMs<2400?ice:perfect;
- return {...tier,charge,frameMs:frameMs-5*charge};
-}
 
 // Use the same pull for the rubber band, guide and collision simulation.
 // Lateral movement leaves the pull strength unchanged.
@@ -74,10 +66,6 @@ export function targetPosition(target,ms){
  return {x:target.x+target.drift*Math.sin(t),y:target.y+target.bob*Math.sin(t*1.4)};
 }
 
-export function ballScale(y,height){
- return .44+.56*Math.min(1,Math.max(0,y/Math.max(1,height-108)));
-}
-
 // A wall of ice spans the lower edge of each avatar. Only a ball coming
 // down onto the exposed upper half can bypass it.
 function impactAt(target,x,y,ms,radius,falling){
@@ -95,17 +83,11 @@ function impactAt(target,x,y,ms,radius,falling){
 }
 
 export function snowPath({width,height},pull,targets,startMs=0,power=snow){
- const start={x:width/2,y:height-108};
+ const start=arcStart({width,height});
+ const motion=arcMotion(start,height,pull);
  const points=[];
- // One trajectory at every strength. Keep the apex on screen so a missed
- // shot can come back down through the moving targets.
- const speed=pull.y/67;
- const crestFactor=height/(4*Math.max(1,start.y-14));
- const gravity=Math.max(Math.min(.42,(78/67)**2*crestFactor),speed*speed*crestFactor);
  for(let frame=0;frame<=190;frame++){
-  const t=frame/60;
-  const x=start.x-pull.x*5*t;
-  const y=start.y+height*(gravity*t*t-speed*t);
+  const {x,y}=arcPoint(start,height,pull,motion,frame);
   const falling=targets.length>0&&frame>0&&y>points.at(-1).y;
   points.push({x,y});
   const radius=targets.length?power.radius*ballScale(y,height):0;

@@ -1,0 +1,189 @@
+import {expect,it} from 'vitest';
+import {emptyProfile} from './frostSiegeProfile.js';
+import {
+ adoptCloud,flushOutbox,loadProfile,normalizeProfile,offlineError,pendingRuns,recordRun,saveProfile,
+ storageKey,syncProfile,reconcileSync,
+} from './frostSiegeStore.js';
+
+const NOW=new Date('2026-12-21T10:00:00.000Z');
+
+function summaryFor(id,overrides={}){
+ return {id,level:1,weapon:'slingshot',victory:true,stars:2,score:600,waves:3,durationMs:30000,
+  shots:12,hits:9,enemiesDefeated:10,longestStreak:4,accuracy:.75,endless:false,counters:{},...overrides};
+}
+
+function payloadFor(id){
+ return {v:1,id,level:1,weapon:'slingshot',seed:11,steps:40,people:[],inputs:[{step:3,x:0,y:60,heldMs:0}]};
+}
+
+function fakeApi({online=true,reject}={}){
+ const submitted=[];
+ let xp=0;
+ const cloud=()=>({profile:{revision:submitted.length,xp,highestLevel:0,levels:{}},periods:{}});
+ return {
+  submitted,
+  async submitRun(payload){
+   if(!online)throw offlineError();
+   if(reject?.(payload)){
+    const error=new Error('Run rejected by the server.');
+    error.status=400;error.rejected=true;
+    throw error;
+   }
+   submitted.push(payload);
+   xp+=90;
+   return cloud();
+  },
+  async fetchProfile(){
+   if(!online)throw offlineError();
+   return cloud();
+  },
+ };
+}
+
+function queued(ids,profile=emptyProfile()){
+ let current=profile;
+ for(const id of ids)current=recordRun(current,{summary:summaryFor(id),payload:payloadFor(id),now:NOW}).profile;
+ return current;
+}
+
+it('queues finished runs in order and ignores duplicate ids',()=>{
+ const profile=queued(['fs-run-1','fs-run-2']);
+ expect(pendingRuns(profile)).toBe(2);
+ expect(profile.outbox.map(entry=>entry.payload.id)).toEqual(['fs-run-1','fs-run-2']);
+ expect(profile.outbox[0].queuedAt).toBe(NOW.toISOString());
+ const again=recordRun(profile,{summary:summaryFor('fs-run-1'),payload:payloadFor('fs-run-1'),now:NOW}).profile;
+ expect(again.outbox.map(entry=>entry.payload.id)).toEqual(['fs-run-2','fs-run-1']);
+ expect(again.levels['1'].plays).toBe(3);
+});
+
+it('flushes the queue, adopts the server profile and empties the outbox',async()=>{
+ const api=fakeApi();
+ const profile=queued(['fs-run-1','fs-run-2']);
+ const outcome=await flushOutbox({profile,api,now:NOW});
+ expect(api.submitted.map(payload=>payload.id)).toEqual(['fs-run-1','fs-run-2']);
+ expect(outcome.sent).toBe(2);
+ expect(outcome.errors).toEqual([]);
+ expect(outcome.profile.outbox).toEqual([]);
+ expect(outcome.profile.xp).toBe(180);
+ expect(outcome.profile.revision).toBe(2);
+});
+
+it('keeps queued runs when the device is offline',async()=>{
+ const api=fakeApi({online:false});
+ const profile=queued(['fs-run-1']);
+ const outcome=await flushOutbox({profile,api,now:NOW});
+ expect(outcome.sent).toBe(0);
+ expect(outcome.errors).toHaveLength(1);
+ expect(outcome.errors[0]).toMatch(/offline/i);
+ expect(outcome.profile.outbox.map(entry=>entry.payload.id)).toEqual(['fs-run-1']);
+ await expect(syncProfile({profile,api,now:NOW})).rejects.toMatchObject({offline:true});
+});
+
+it('drops a rejected run but still submits the ones behind it',async()=>{
+ const api=fakeApi({reject:payload=>payload.id==='fs-run-1'});
+ const profile=queued(['fs-run-1','fs-run-2']);
+ const outcome=await flushOutbox({profile,api,now:NOW});
+ expect(api.submitted.map(payload=>payload.id)).toEqual(['fs-run-2']);
+ expect(outcome.sent).toBe(1);
+ expect(outcome.errors).toEqual(['Run rejected by the server.']);
+ expect(outcome.profile.outbox).toEqual([]);
+});
+
+it('stops flushing on a sign-in error so nothing is lost',async()=>{
+ const api={submitted:[],async submitRun(){const error=new Error('Sign in to sync.');error.auth=true;throw error;}};
+ const profile=queued(['fs-run-1','fs-run-2']);
+ const outcome=await flushOutbox({profile,api,now:NOW});
+ expect(outcome.sent).toBe(0);
+ expect(outcome.profile.outbox).toHaveLength(2);
+});
+
+it('syncs by flushing the outbox, then adopting the authoritative server profile',async()=>{
+ const api=fakeApi();
+ api.fetchProfile=async()=>({
+  profile:{revision:3,xp:900,highestLevel:1,levels:{'1':{cleared:true,stars:2,bestScore:900}},counters:{shot:1}},
+  periods:{daily:{period:'2026-12-21',counters:{spiders:3},awarded:[]}},
+ });
+ const profile={...queued(['fs-run-1','fs-run-2']),weapon:'rifle',settings:{sound:false,haptics:true}};
+ const outcome=await syncProfile({profile,api,now:NOW});
+ expect(api.submitted.map(payload=>payload.id)).toEqual(['fs-run-1','fs-run-2']);
+ expect(outcome.sent).toBe(2);
+ expect(outcome.profile).toMatchObject({revision:3,xp:900,highestLevel:1,weapon:'rifle',settings:{sound:false,haptics:true}});
+ // A cloud profile that outranks the equipped weapon unlocks it; a stale rank keeps the fallback.
+ expect(adoptCloud({profile:{revision:1,xp:10,levels:{}}},{...emptyProfile(),weapon:'rifle'}).weapon).toBe('slingshot');
+ expect(outcome.profile.outbox).toEqual([]);
+ expect(outcome.profile.levels['1']).toMatchObject({cleared:true,stars:2,bestScore:900});
+ expect(outcome.profile.periods.daily.counters.spiders).toBe(3);
+});
+
+
+it('round-trips through storage and repairs malformed profiles',()=>{
+ const store=new Map();
+ const storage={getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)};
+ expect(saveProfile(queued(['fs-run-1'],emptyProfile()),'u1',storage)).toBe(true);
+ const loaded=loadProfile('u1',storage);
+ expect(loaded.outbox).toHaveLength(1);
+ expect(loaded.outbox[0].payload.id).toBe('fs-run-1');
+ expect(storageKey('u1')).toBe('letm3go:frost-siege:v1:u1');
+ expect(loadProfile('missing',storage).xp).toBe(0);
+
+ storage.setItem(storageKey('broken'),'{not json');
+ expect(loadProfile('broken',storage)).toMatchObject(emptyProfile());
+
+ const repaired=normalizeProfile({xp:-50,weapon:'laser',levels:{'1':{cleared:true,stars:99},bad:null},
+  outbox:[{payload:{id:''}},{payload:payloadFor('fs-ok-1')},{payload:payloadFor('fs-ok-1')}],settings:{sound:false}});
+ expect(repaired.xp).toBe(0);
+ expect(repaired.weapon).toBe('slingshot');
+ expect(repaired.levels['1']).toMatchObject({cleared:true,stars:3});
+ expect(repaired.outbox.map(entry=>entry.payload.id)).toEqual(['fs-ok-1']);
+ expect(repaired.settings).toEqual({sound:false,haptics:true});
+});
+
+it('merges a cloud profile without losing local settings or queue',()=>{
+ const local={...queued(['fs-run-1']),weapon:'rifle',settings:{sound:false,haptics:true},achievements:{first_snow:NOW.toISOString()}};
+ const merged=adoptCloud({profile:{revision:4,xp:900,highestLevel:2,
+  levels:{'1':{cleared:true,stars:3,bestScore:700},'2':{cleared:false,stars:0}},counters:{shots:40,hits:30}},
+  periods:{daily:{period:'2026-12-21',counters:{spiders:4},awarded:[]}}},local);
+ expect(merged).toMatchObject({revision:4,xp:900,highestLevel:2,weapon:'rifle',settings:{sound:false,haptics:true}});
+ expect(merged.levels['1']).toMatchObject({cleared:true,stars:3,bestScore:700});
+ expect(merged.periods.daily).toMatchObject({period:'2026-12-21'});
+ expect(merged.periods.daily.counters.spiders).toBe(4);
+ expect(merged.outbox).toHaveLength(1);
+ expect(merged.achievements.first_snow).toBe(NOW.toISOString());
+});
+
+
+
+it.each([409,429,503,0])('keeps the entire queue after a transient HTTP %i failure',async status=>{
+ const {translateFunctionError}=await import('./frostSiegeApi.js');
+ const error=await translateFunctionError({context:{status}});
+ const profile=queued(['fs-run-1','fs-run-2']);
+ const outcome=await flushOutbox({profile,api:{async submitRun(){throw error;}}});
+ expect(outcome.profile.outbox).toEqual(profile.outbox);
+ expect(outcome.rejected).toEqual([]);
+});
+
+it('preserves new runs and preferences changed during a pending sync',async()=>{
+ const profile=queued(['fs-run-1']);
+ const api=fakeApi();
+ api.fetchProfile=async()=>({profile:{revision:1,xp:900,counters:{runs:1}}});
+ const pending=syncProfile({profile,api,now:NOW});
+ const local={...queued(['fs-run-2'],profile),weapon:'rifle',settings:{sound:false,haptics:true}};
+ const merged=reconcileSync(local,await pending,NOW);
+ expect(merged.outbox.map(entry=>entry.id)).toEqual(['fs-run-2']);
+ expect(merged.counters.runs).toBe(2);
+ expect(merged.recent).toEqual(local.recent);
+ expect(merged.weapon).toBe('rifle');
+ expect(merged.settings).toEqual(local.settings);
+});
+
+it('keeps offline runs beyond one sync batch in their original order',async()=>{
+ const ids=Array.from({length:26},(_,i)=>'fs-run-'+i);
+ const profile=normalizeProfile(queued(ids));
+ expect(profile.outbox.map(entry=>entry.id)).toEqual(ids);
+ const api=fakeApi();
+ const first=await syncProfile({profile,api,now:NOW});
+ expect(first.profile.outbox.map(entry=>entry.id)).toEqual(ids.slice(24));
+ const last=await syncProfile({profile:first.profile,api,now:NOW});
+ expect(last.profile.outbox).toEqual([]);
+ expect(api.submitted.map(entry=>entry.id)).toEqual(ids);
+});

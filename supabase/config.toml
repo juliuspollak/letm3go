@@ -93,3 +93,8 @@ entrypoint = "./functions/tesla-recording/index.ts"
 [functions.send-push-notifications]
 verify_jwt = false
 entrypoint = "./functions/send-push-notifications/index.ts"
+
+# Validates the caller with auth.getUser() before replay or service-role writes.
+[functions.frost-siege]
+verify_jwt = false
+entrypoint = "./functions/frost-siege/index.ts"
