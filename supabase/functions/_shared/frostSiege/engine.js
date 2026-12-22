@@ -25,7 +25,7 @@ const MIN_PULL=14;
 
 let fallbackId=0;
 
-export function createRun({level=1,weapon='slingshot',seed=Date.now(),people=[],playedAt,id}={}){
+export function createRun({version=2,level=1,weapon='slingshot',seed=Date.now(),people=[],playedAt,id}={}){
  const random=seededRandom(seed);
  const plan=levelPlan(level,random);
  const config=plan.config;
@@ -36,7 +36,7 @@ export function createRun({level=1,weapon='slingshot',seed=Date.now(),people=[],
   // The fallback id uses Math.random so the seeded stream stays untouched: a
   // replay that supplies the id must draw the exact same random sequence.
   runId:id||`fs-${config.level}-${fallbackId}-${Math.floor(Math.random()*0xffffffff).toString(36)}`,
-  seed, level:config.level, config, startWeapon:def.id, weapon:def.id, weaponDef:def,
+  version,seed, level:config.level, config, startWeapon:def.id, weapon:def.id, weaponDef:def,
   random, time:0, playedAt:playedAt||new Date().toISOString(),
   status:'playing', outcome:null, retreated:false,
   hearts:config.hearts, cover:config.cover,
@@ -55,7 +55,7 @@ export function createRun({level=1,weapon='slingshot',seed=Date.now(),people=[],
 }
 
 export function equipWeapon(state,id){
- if(!Object.hasOwn(WEAPONS,id)||state.weapon===id||state.status!=='playing'||state.time<state.switchAt)return false;
+ if(!Object.prototype.hasOwnProperty.call(WEAPONS,id)||state.weapon===id||state.status!=='playing'||state.time<state.switchAt)return false;
  state.inventory[state.weapon]=state.weaponState;
  state.weapon=id;
  state.weaponDef=WEAPONS[id];
@@ -125,7 +125,7 @@ export function weaponStatus(state){
   label=ws.overheatedUntil&&now<ws.overheatedUntil?'Venting…':`Heat ${Math.round(ws.heat)}%`;
  } else if(def.kind==='fan'){
   const wait=Math.max(0,ws.readyAt-now);
-  ammo=wait>0?1-wait/def.cooldownMs:1;
+  ammo=wait>0?1-wait/(state.version===1?740:def.cooldownMs):1;
   label=wait>0?'Re-cocking…':'Ready';
  } else if(def.charge){
   label='Hold to charge';
@@ -512,7 +512,7 @@ export function fire(state,{x=0,y=0,heldMs=0,direct=false}={}){
  const blocked=fireBlock(state);
  if(blocked)return {ok:false,reason:blocked};
  state.shots+=1;
- ws.readyAt=now+def.cooldownMs;
+ ws.readyAt=now+(state.version===1&&def.kind==='fan'?740:def.cooldownMs);
  if(def.kind==='rounds'){
   ws.magazine-=1;
   ws.nextTrickleAt=0;
@@ -955,7 +955,8 @@ function advanceBoss(state,enemy){
  while(enemy.phaseIndex<phases.length-1&&enemy.hp/enemy.maxHp<=phases[enemy.phaseIndex+1].at){
   enemy.phaseIndex+=1;
   const phase=phases[enemy.phaseIndex];
-  const armour=Math.round(phase.armour*enemy.armourScale);
+  const regen=state.version>=2&&enemy.type==='storm_hydra' ? .65 : 1;
+  const armour=Math.round(phase.armour*enemy.armourScale*regen);
   enemy.armour=Math.max(enemy.armour,armour);
   enemy.maxArmour=Math.max(enemy.maxArmour,enemy.armour);
   enemy.speed=phase.speed;
@@ -982,7 +983,8 @@ function advanceBoss(state,enemy){
  const phase=phases[enemy.phaseIndex];
  const attack=phase.attacks[enemy.attackIndex%phase.attacks.length];
  enemy.attackIndex+=1;
- enemy.nextAttackAt=now+phase.intervalMs;
+ // Leave a recovery window between late-game attacks on touch screens.
+ enemy.nextAttackAt=now+phase.intervalMs+(state.version>=2&&state.level>=15?420:0);
  executeBossAttack(state,enemy,attack);
 }
 
@@ -1030,6 +1032,13 @@ function executeBossAttack(state,enemy,attack){
 // each weapon gets is data (WEAPONS[id].waveResupply).
 function waveResupply(state){
  const def=state.weaponDef,ws=state.weaponState,amount=def.waveResupply||0;
+ if(state.version>=2&&state.inventory.rifle&&def.id!=='rifle'){
+  const rifle=state.inventory.rifle;
+  rifle.reserve=Math.min(WEAPONS.rifle.reserve,rifle.reserve+WEAPONS.rifle.waveResupply);
+ }
+ if(state.version>=2&&state.inventory.cryo&&def.id!=='cryo'){
+  state.inventory.cryo.charges=WEAPONS.cryo.charges;
+ }
  if(amount<=0)return;
  if(def.kind==='rounds'){
   const before=ws.reserve;
@@ -1123,8 +1132,8 @@ function advanceRewards(state){
  }
 }
 
-function advanceWeapon(state,dt){
- const def=state.weaponDef,ws=state.weaponState,now=state.time;
+function advanceWeapon(state,dt,def=state.weaponDef,ws=state.weaponState){
+ const now=state.time;
  if(def.kind==='rounds'){
   if(ws.reloadUntil&&now>=ws.reloadUntil){
    const take=Math.min(def.magazine-ws.magazine,ws.reserve);
@@ -1161,6 +1170,11 @@ function advanceWeapon(state,dt){
 function advance(state,dt){
  state.time+=dt;
  advanceWeapon(state,dt);
+ if(state.version>=2){
+  for(const [id,ws] of Object.entries(state.inventory)){
+   if(ws!==state.weaponState&&id!=='nuke')advanceWeapon(state,dt,WEAPONS[id],ws);
+  }
+ }
  advanceHazards(state);
  advanceRewards(state);
  advanceMeteors(state);

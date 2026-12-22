@@ -66,6 +66,22 @@ try{
  sql(auth+`select * from public.create_household('Concurrency');select public.set_auto_share(true);select public.set_my_live_location(true,-34.9,151,5,10,now(),'driving');`);
  token=sql(auth+'select publish_token from public.issue_my_live_location_token();').split('\n').at(-1);
  await test('real PostgreSQL person-day concurrency',{timeout:120000},async t=>{
+  if(!process.env.LETM3GO_MIGRATION_THROUGH)await t.test('simultaneous Frost syncs cannot over-allocate or mix device tickets',async()=>{
+   const a=new Session('frost-first'),b=new Session('frost-waiter');
+   const reserve=device=>auth+`select frost_sync('${device}')->'tickets';`;
+   const tickets=output=>JSON.parse(output.split('\n').at(-1));
+   try{
+    const first=tickets(await a.run('begin;'+reserve(owner)));
+    const pending=b.run(reserve(owner));
+    await blocked('frost-waiter');
+    await a.run('commit;');
+    assert.deepEqual(tickets(await pending),first);
+    const other=tickets(await b.run(reserve(mate)));
+    assert.equal(first.length,64);
+    assert.equal(other.length,64);
+    assert.equal(new Set([...first,...other].map(t=>t.id)).size,128);
+   }finally{a.close();b.close();}
+  });
   const finishedBody=(id,n)=>`jsonb_build_object('id','${id}','title','Drive','activity','Driving',
    'recording_mode','automatic','started_at',date_trunc('minute',now())-interval '2 hours',
    'ended_at',date_trunc('minute',now())-interval '${40-n} minutes','duration_seconds',60,'distance_meters',100,

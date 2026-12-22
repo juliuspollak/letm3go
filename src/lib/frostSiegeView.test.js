@@ -15,6 +15,8 @@ function recorder(){
   textAlign:'',textBaseline:'',
   save(){calls.push(['save']);},
   restore(){calls.push(['restore']);},
+  scale(x,y){calls.push(['scale',x,y]);},
+  quadraticCurveTo(...args){calls.push(['quadraticCurveTo',...args]);},
   translate(x,y){calls.push(['translate',x,y]);},
   beginPath(){calls.push(['beginPath']);},
   closePath(){calls.push(['closePath']);},

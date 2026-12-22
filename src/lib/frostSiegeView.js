@@ -320,7 +320,8 @@ export function drawEnemy(ctx,enemy,time,models,still=false){
  ctx.translate(enemy.x,enemy.y+(still?0:bob));
  ctx.fillStyle='#08152f66';ctx.beginPath();ctx.ellipse(0,radius*.87,radius*1.18,radius*.34,0,0,TAU);ctx.fill();
  const attacking=windup||arming;
- const model=kind!=='meteor'&&models&&['walker','bomber','sniper','boss'].includes(kind)?
+ const boss=enemy.kind==='boss'&&models?.air?.(enemy.type,still||frozen?0:time);
+ const model=!boss&&kind!=='meteor'&&models&&['walker','bomber','sniper','boss'].includes(kind)?
   models.crawler('walk'+Number(attacking)+Number(frozen)*2,time,still||frozen?0:time,still||frozen?0:time%650,1,attacking?.85:0,0,false,still||frozen):null;
  if(windup||arming){
   const until=arming?enemy.armingUntil:enemy.strikeAt;
@@ -338,12 +339,8 @@ export function drawEnemy(ctx,enemy,time,models,still=false){
   ctx.fillStyle='rgba(255,140,140,.9)';
   ctx.fillRect(-radius,-radius-8,radius*2*left,2.4);
  }
- const craft=['meteor','drone','saucer'].includes(kind)&&models?.air?.(kind,still||frozen?0:time);
+ const craft=boss||['meteor','drone','saucer'].includes(kind)&&models?.air?.(kind,still||frozen?0:time);
  if(craft){
-  if(enemy.type==='sky_fortress'){
-   const pod=models.air('drone',still?0:time);
-   if(pod)for(const side of [-1,1])ctx.drawImage(pod,side*radius*1.18-20,0,40,40);
-  }
   const size=radius*(enemy.kind==='boss'?3.7:2.9);
   if(kind==='meteor'||windup){
    const trail=ctx.createLinearGradient(0,-radius*3,0,radius);
@@ -369,17 +366,7 @@ export function drawEnemy(ctx,enemy,time,models,still=false){
  }else if(model){
   const r=radius*(enemy.kind==='boss'?2.1:1.8);
   ctx.save();
-  ctx.filter=frozen?'brightness(1.7) saturate(.5)':enemy.type==='bomber'?'hue-rotate(145deg) saturate(2)':enemy.type==='stalker'?'hue-rotate(55deg)':enemy.type==='frost_queen'?'hue-rotate(300deg)':enemy.type==='glacier_titan'?'contrast(1.3) saturate(.55)':enemy.type==='storm_hydra'?'hue-rotate(50deg) saturate(1.1)':'none';
-  if(enemy.type==='storm_hydra'){
-   for(const side of [-1,1]){
-    const h=radius*(.6+(still?0:.16*Math.sin(time/330+side)));
-    ctx.drawImage(model,side*radius*.91-r*.58,-r*.58-h,r*1.16,r*1.16);
-   }
-  }
-  if(enemy.type==='glacier_titan'){
-   const armour=models.air('meteor',still?0:time*.18);
-   if(armour)for(const side of [-1,1])ctx.drawImage(armour,side*radius*.98-r*.5,-r*.84,r,r);
-  }
+  ctx.filter=frozen?'brightness(1.7) saturate(.5)':enemy.type==='bomber'?'hue-rotate(145deg) saturate(2)':enemy.type==='stalker'?'hue-rotate(55deg)':'none';
   ctx.drawImage(model,-r,-r,r*2,r*2);ctx.restore();
   if(enemy.type==='frost_queen'||(enemy.armour>0&&enemy.kind!=='boss')){
    const steel=ctx.createLinearGradient(-r,0,r,0);
@@ -756,6 +743,51 @@ export function drawFx(ctx,fx){
 
 // Full frame. Every layer reads the simulation state, so a replay and a live run
 // produce the same picture for the same tick.
+// Distant scenery stays above the barricade and behind every target.
+function drawHorizon(ctx,tier){
+ if(tier===1)return;
+ ctx.save();
+ const fog=ctx.createLinearGradient(0,58,0,187);
+ fog.addColorStop(0,'#142744db');fog.addColorStop(.7,'#234267bd');fog.addColorStop(1,'#7bbaff00');
+ for(const sign of [-1,1]){
+  ctx.save();ctx.translate(sign===1?0:360,0);ctx.scale(sign,1);
+  if(tier===2){
+   // Frost-covered watchtowers with warm slit windows.
+   for(const [x,y,w] of [[65,98,21],[24,65,32],[110,119,13]]){
+    ctx.fillStyle=fog;ctx.fillRect(x,y,w,184-y);
+    ctx.fillStyle='#bddbffbf';ctx.fillRect(x-3,y,w+6,3);
+    for(let j=0;j<3;j++){
+     ctx.fillStyle='#274668';ctx.fillRect(x+j*w*.4,y-8,w*.23,8);
+     ctx.fillStyle='#ffce86ba';ctx.fillRect(x+w*.45,y+9+j*13,2,6);
+    }
+   }
+  }else if(tier===3){
+   // Broken aqueduct spanning the valley.
+   ctx.fillStyle=fog;ctx.fillRect(0,92,121,12);
+   ctx.fillStyle='#d6fbffad';ctx.fillRect(0,91,121,3);
+   for(let x=10;x<120;x+=49){
+    ctx.fillStyle=fog;ctx.beginPath();ctx.moveTo(x-19,102);
+    ctx.lineTo(x+30,102);ctx.quadraticCurveTo(x+11,108,x+11,138);
+    ctx.lineTo(x+11,185);ctx.lineTo(x,185);ctx.lineTo(x,138);
+    ctx.quadraticCurveTo(x,108,x-19,102);ctx.fill();
+   }
+  }else{
+   // Fractured ice cliffs and suspended storm crystals.
+   for(let i=0;i<7;i++){
+    const x=i*14,y=40+i*12+Math.sin(i*4+sign)*17;
+    const foot=tier===5?y+37:183;
+    ctx.fillStyle=fog;ctx.beginPath();ctx.moveTo(x-22,foot);
+    ctx.lineTo(x+14,y);ctx.lineTo(x+30,foot);ctx.fill();
+    ctx.fillStyle=tier===5?'#e3afff99':'#d8ffff99';
+    ctx.beginPath();ctx.moveTo(x+14,y);ctx.lineTo(x+23,foot);
+    ctx.lineTo(x+32,foot);ctx.fill();
+   }
+  }
+  ctx.restore();
+ }
+ ctx.restore();
+}
+
 export function drawScene(ctx,state,{sprites={},pull=null,heldMs=0,fx=null,reduced=false,shotAt=-1000}={}){
  const time=state.time;
  ctx.save();
@@ -765,6 +797,7 @@ export function drawScene(ctx,state,{sprites={},pull=null,heldMs=0,fx=null,reduc
  const light=ctx.createLinearGradient(0,0,0,370);
  light.addColorStop(0,'#35568000');light.addColorStop(.19,['','#2477c026','#f6845366','#3afbd155','#cfeaffaa','#a23afd88'][tier]);
  light.addColorStop(1,'#3e80ca00');ctx.fillStyle=light;ctx.fillRect(0,0,360,370);
+ drawHorizon(ctx,tier);
  if(tier>=3){
   for(let i=0;i<80;i++){
    const x=i*5,y=39+25*Math.sin(i/17+(reduced?0:time/7000));

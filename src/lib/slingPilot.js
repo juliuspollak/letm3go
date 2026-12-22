@@ -119,5 +119,5 @@ export function createPilot(canvas,repaint,mount){
   }
   poseEquipment?.(weapon,time,x,kick);
   renderer.render(scene,camera);
- },dispose(){disposed=true;resources.forEach(r=>r.dispose());renderer.dispose();renderer.forceContextLoss();}};
+ },dispose(){disposed=true;resources.forEach(r=>r.dispose());renderer.dispose();if(!renderer.getContext().isContextLost())renderer.forceContextLoss();}};
 }

@@ -1,6 +1,6 @@
 import {it,expect} from 'vitest';
 import {
- createRun,fire,fireBlock,weaponStatus,aimPath,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
+ createRun,equipWeapon,fire,fireBlock,weaponStatus,aimPath,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
  damageCover,detonateBomb,triggerHazard,advanceEnemy,tick,runSummary,retreat,canRetreat,
  eventsSince,spawnEnemy,spawnBomb,spawnCrate,spawnBonus,
 } from './frostSiegeEngine.js';
@@ -697,4 +697,25 @@ it('rotates missions deterministically and ranks by xp',()=>{
  expect(sharpshooter.value({shots:99,accuracy:1})).toBe(0);
  expect(sharpshooter.value({shots:100,accuracy:.8})).toBe(1);
  expect(ACHIEVEMENTS.every(entry=>typeof entry.value==='function'&&entry.goal>0)).toBe(true);
+});
+
+it('keeps ticketed v1 timing while v2 cools and resupplies stowed weapons',()=>{
+ for(const version of [1,2]){
+  const state=createRun({version,level:12,weapon:'breaker',seed:4});
+  state.nextWaveAt=1800;
+  fire(state,{x:0,y:80});
+  tick(state,800);
+  expect(fireBlock(state)).toBe(version===1?null:'cooldown');
+  expect(equipWeapon(state,'cryo')).toBe(true);
+  tick(state,400);
+  state.weaponState.charges=3;
+  expect(equipWeapon(state,'avalanche')).toBe(true);
+  tick(state,400);
+  state.weaponState.heat=80;
+  expect(equipWeapon(state,'slingshot')).toBe(true);
+
+  tick(state,400);
+  expect(state.inventory.cryo.charges).toBe(version===2?14:3);
+  expect(state.inventory.avalanche.heat<80).toBe(version===2);
+ }
 });

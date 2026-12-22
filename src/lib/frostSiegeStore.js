@@ -13,8 +13,6 @@ export function storageKey(owner){return `${STORAGE_PREFIX}${owner||'guest'}`;}
 function browserStorage(){
  try{
   if(typeof localStorage==='undefined')return null;
-  const probe='__frost_probe__';
-  localStorage.setItem(probe,'1');localStorage.removeItem(probe);
   return localStorage;
  }catch{return null;}
 }
@@ -62,7 +60,7 @@ function sanitizeOutbox(raw){
   const payload=entry.payload;
   if(!payload||typeof payload!=='object'||typeof payload.id!=='string'||!payload.id)continue;
   if(list.some(other=>other.payload.id===payload.id))continue;
-  list.push({id:payload.id,payload,summary:entry.summary&&typeof entry.summary==='object'?entry.summary:null,
+  list.push({id:payload.id,payload,held:entry.held===true,summary:entry.summary&&typeof entry.summary==='object'?entry.summary:null,
    queuedAt:iso(entry.queuedAt)||new Date(0).toISOString()});
  }
  return list;
@@ -77,7 +75,8 @@ export function normalizeProfile(raw){
   if(stamp&&id.length<=40)achievements[id]=stamp;
  }
  return {
-  ...base,v:PROFILE_VERSION,
+  ...base,v:PROFILE_VERSION,confirmed:raw.confirmed||null,device:raw.device||null,
+  heldIds:raw.heldIds||[],reservation:raw.reservation||null,retired:raw.retired||[],
   revision:int(raw.revision,0,1e9),
   xp:int(raw.xp,0,2e9),
   highestLevel:int(raw.highestLevel,0,MAX_LEVEL),
@@ -112,7 +111,21 @@ export function recordRun(profile,{summary,payload,now=new Date()}={}){
  if(!payload||typeof payload!=='object')return {profile:applied.profile,events:applied.events};
  const entry={id:payload.id,payload,summary,queuedAt:new Date(now).toISOString()};
  const outbox=[...applied.profile.outbox.filter(row=>row.id!==entry.id),entry];
- return {profile:{...applied.profile,outbox},events:applied.events};
+ return {profile:{...applied.profile,outbox,reservation:null,
+  confirmed:profile.confirmed||(!profile.outbox.length?snapshot(profile):null)},events:applied.events};
+}
+
+// An abandoned attempt reuses its existing seed. Only a finished run
+// advances the queue. Offline expiry cannot remove a completed log.
+export function nextTicket(profile,device,now=Date.now()){
+ const blocked=new Set([...profile.outbox.map(e=>e.id),...(profile.retired||[])]);
+ return [profile.reservation,...(profile.tickets||[])].find(t=>t?.id&&!blocked.has(t.id)
+  &&(!t.device||t.device===device)&&(!t.expires||Date.parse(t.expires)>now));
+}
+
+function snapshot(profile){
+ const {revision,xp,highestLevel,levels,counters,arsenal,combo,achievements,periods}=profile;
+ return {profile:{revision,xp,highestLevel,levels,counters,arsenal,combo,achievements},periods};
 }
 
 export function pendingRuns(profile){return (profile?.outbox||[]).length;}
@@ -143,7 +156,7 @@ export function rebuildFromOutbox(profile,{now=new Date()}={}){
  if(!pending.length)return profile;
  let next={...profile,outbox:[]};
  for(const entry of pending){
-  if(!entry.summary)continue;
+  if(entry.held||!entry.summary)continue;
   try{next=applyRun(next,entry.summary,{now:entry.payload.completedAt||entry.queuedAt||now}).profile;}
   catch{/* keep the queue even when one summary cannot be replayed */}
  }
@@ -164,45 +177,77 @@ export function offlineError(message='You are offline. Progress will sync when y
 // the queue survives to the next attempt.
 export async function flushOutbox({profile,api,now=new Date(),limit=SYNC_BATCH_SIZE}={}){
  let sent=0,cloud=null;
- const errors=[],resolved=[],rejected=[],rewards={};
+ const errors=[],resolved=[],rejected=[],held=[],rewards={};
  for(const entry of profile.outbox){
-  if(resolved.length>=limit)break;
+  if(entry.held)continue;
+  if(resolved.length+held.length>=limit)break;
   try{
    cloud=await api.submitRun(entry.payload);
    rewards[entry.id]=cloud.rewards;
    sent+=1;
   }catch(error){
    errors.push(error?.message||'Run could not be saved.');
+   if(error?.held){held.push(entry.id);continue;}
    if(!error?.rejected)break;
    rejected.push(entry.id);
   }
   resolved.push(entry.id);
  }
- const result={sent,errors,resolved,rejected,cloud,rewards};
+ const result={sent,errors,resolved,rejected,held,cloud,rewards};
  return {...result,profile:reconcileSync(profile,result,now)};
 }
 
 // Only remove IDs resolved by this request. A new run, weapon selection or
 // settings change may have been saved locally while the request was in flight.
-export function reconcileSync(local,{cloud,resolved,rejected=[]},now=new Date()){
- const outbox=local.outbox.filter(entry=>!resolved.includes(entry.id)&&!cloud?.accepted?.includes(entry.id));
- if(!cloud)return {...local,outbox};
- const confirmedRecent=local.recent.filter(r=>!rejected.includes(r.id));
- const base=adoptCloud(cloud,{...local,outbox,recent:confirmedRecent});
+export function reconcileSync(local,{cloud,resolved=[],rejected=[],held=[]},now=new Date()){
+ if(cloud?.device&&local.device&&cloud.device!==local.device)return local;
+ const acknowledged=new Set([...(cloud?.accepted||[]),...resolved]);
+ const outbox=local.outbox.filter(entry=>!acknowledged.has(entry.id))
+  .map(entry=>held.includes(entry.id)?{...entry,held:true}:entry);
+ // A stale response can acknowledge its own posts but cannot roll back the
+ // last confirmed revision, replace reservations, or undo another device.
+ const current=cloud&&(cloud.profile?.revision??0)>=local.revision?cloud:null;
+ const confirmed=current||local.confirmed;
+ if(!confirmed&&!acknowledged.size&&!held.length)return local;
+ const recent=local.recent.filter(r=>!rejected.includes(r.id)&&!held.includes(r.id));
+ const base=adoptCloud(confirmed||snapshot(emptyProfile()),{...local,outbox,recent});
+ const pending=new Set(outbox.map(e=>e.id));
+ const retired=new Set([...(local.retired||[]),...acknowledged]);
+ const tickets=base.tickets.filter(t=>!pending.has(t.id)&&!retired.has(t.id));
+ const reservation=local.reservation;
+ const valid=reservation&&!pending.has(reservation.id)&&!retired.has(reservation.id)
+  &&(!current?.tickets||tickets.some(t=>t.id===reservation.id));
  const next=rebuildFromOutbox(base,{now});
- return {...next,weapon:weaponUnlocked(next,local.weapon)?local.weapon:'slingshot'};
+ return {...next,tickets,device:local.device||current?.device,reservation:valid?reservation:null,
+  retired:[...retired].slice(-128),confirmed:snapshot(base),
+  weapon:weaponUnlocked(next,local.weapon)?local.weapon:'slingshot'};
 }
 
 export async function syncProfile({profile,api,now=new Date()}){
+ // Legacy saves held only a provisional total. Establish its verified
+ // baseline before processing any rejection or incompatible replay.
+ let accepted=[];
+ if(profile.outbox.length&&!profile.confirmed){
+  const initial=await api.fetchProfile(profile.outbox.map(e=>e.id));
+  profile=reconcileSync(profile,{cloud:initial},now);
+  accepted=initial.accepted||[];
+ }
  const pushed=await flushOutbox({profile,api,now});
+ pushed.resolved.push(...accepted);
  let cloud;
  try{cloud=await api.fetchProfile(profile.outbox.map(e=>e.id));}
  catch(error){
   // An acknowledged post is authoritative even when the following read fails.
-  if(!pushed.cloud)throw error;
+  if(!pushed.cloud){
+   if(pushed.rejected.length||pushed.held.length||accepted.length){
+    return {...pushed,cloud:profile.confirmed};
+   }
+   throw error;
+  }
   cloud={...pushed.cloud,tickets:(profile.tickets||[]).filter(t=>!pushed.resolved.includes(t.id))};
   pushed.errors.push(error.message);
  }
+ if((pushed.cloud?.profile?.revision||0)>(cloud?.profile?.revision||0))cloud=pushed.cloud;
  const result={...pushed,cloud};
  return {...result,profile:reconcileSync(profile,result,now)};
 }

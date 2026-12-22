@@ -3,15 +3,35 @@ import {winterGrain} from './winterMaterial.js';
 import {createPilot} from './slingPilot.js';
 import {createCrawler} from './frostCrawler.js';
 
-// Two shared WebGL contexts, independent of enemy count. Cache animation frames
+// Three shared WebGL contexts, independent of enemy count. Cache animation frames
 // in 2D surfaces because a WebGL drawing buffer is discarded after compositing.
 export function createModels(){
  const models=[],frames=new Map();
  function model(factory){
   const canvas=document.createElement('canvas');
-  const instance=factory(canvas,()=>frames.clear());
-  models.push(instance);
+  let instance=factory(canvas,()=>frames.clear());
+  let lost=false;
+  function suspend(event){
+   event.preventDefault();lost=true;frames.clear();
+   // Dispose while the old context is lost. Resources from it cannot be
+   // deleted through the restored context. Rebuild only on the next draw.
+   const old=instance;instance=null;
+   old?.dispose();
+  }
+  function restore(){lost=false;frames.clear();}
+  canvas.addEventListener('webglcontextlost',suspend);
+  canvas.addEventListener('webglcontextrestored',restore);
+  models.push({dispose(){
+   canvas.removeEventListener('webglcontextlost',suspend);
+   canvas.removeEventListener('webglcontextrestored',restore);
+   instance?.dispose();
+  }});
   return (key,time,...args)=>{
+   if(lost)return null;
+   if(!instance){
+    try{instance=factory(canvas,()=>frames.clear());}
+    catch{lost=true;return null;}
+   }
    let frame=frames.get(key);
    if(!frame){
     const copy=document.createElement('canvas');
@@ -164,7 +184,66 @@ function createAirWing(canvas){
   const shard=piece(meteor,new ConeGeometry(.28,.97,5),i%2?ice:steel,.75*Math.cos(a),.67*Math.sin(a),.3);
   shard.rotation.z=a-Math.PI/2;
  }
+ // Each boss has a separate articulated rig on the shared render surface.
+ const limbs=[],necks=[],wings=[],guns=[];
+ for(const id of ['glacier_titan','storm_hydra','frost_queen','sky_fortress']){
+  const root=groups[id]=new Group();
+  scene.add(root);
+ }
+ const {glacier_titan:titan,storm_hydra:hydra,frost_queen:queen,sky_fortress:fort}=groups;
+ function facet(parent,mat,x,y,z,w,h,d){
+  const mesh=piece(parent,new DodecahedronGeometry(1),mat,x,y,z);
+  mesh.scale.set(w,h,d);return mesh;
+ }
+ function joint(parent,x,y,z){
+  const pivot=new Group();pivot.position.set(x,y,z);parent.add(pivot);return pivot;
+ }
+ function horn(parent,x,y,z,length,angle){
+  piece(parent,new ConeGeometry(length*.21,length,5),ice,x,y,z).rotation.z=angle;
+ }
+ facet(titan,dark,0,0,0,.82,.92,.55);
+ facet(titan,ice,0,.78,0,.48,.5,.42);
+ piece(titan,new BoxGeometry(.59,.11,.12),beacon,0,.81,.36);
+ facet(hydra,dark,0,-.72,0,1.15,.55,.58);
+ for(let i=-1;i<=1;i++){
+  const neck=joint(hydra,i*.47,-.8,0);necks.push(neck);
+  const h=i?1.45:1.81;
+  facet(neck,steel,0,h*.5,0,.18,h*.73,.26);
+  facet(neck,dark,0,h,.1,.44,.39,.46);
+  facet(neck,ice,0,h-.18,.48,.32,.12,.38);
+  for(const side of [-1,1]){
+   horn(neck,side*.24,h+.29,0,.46,-side*.48);
+   horn(neck,side*.18,h-.22,.67,.26,Math.PI);
+   facet(neck,beacon,side*.17,h+.1,.49,.125,.097,.1);
+  }
+ }
+ facet(queen,dark,0,0,0,.46,1.1,.52);
+ facet(queen,light,0,.5,.42,.31,.35,.25);
+ facet(fort,steel,0,0,0,1.46,.47,.66);
+ for(const side of [-1,1]){
+  const arm=joint(titan,side*.86,.37,0);limbs.push(arm);
+  facet(arm,steel,0,0,0,.54,.53,.61);
+  facet(arm,ice,0,-.76,.28,.47,.65,.54);
+  facet(titan,steel,side*.42,-.92,0,.4,.5,.48);
+  horn(arm,side*.21,.52,0,.83,-side*.36);
+  const wing=joint(queen,side*.24,.12,0);wings.push(wing);
+  for(let i=0;i<5;i++){
+   horn(wing,side*.61,.35-i*.27,0,1.38-i*.1,-side*(.85+i*.34));
+   horn(queen,side*.1*i,.94-i*.086,0,.82-i*.07,-side*i*.21);
+  }
+  const turret=joint(fort,side*.86,0,.34);guns.push(turret);
+  facet(turret,dark,0,0,0,.47,.47,.7);
+  piece(turret,new CylinderGeometry(.19,.23,.93,8),steel,0,-.48,.29);
+  piece(turret,new CylinderGeometry(.24,.24,.13,8),beacon,0,-.92,.29);
+  for(let i=0;i<3;i++)piece(fort,new BoxGeometry(.19,.48+i*.23,.38),dark,side*(.68-i*.23),.34,.04);
+ }
+ for(const root of [queen,titan,fort])facet(root,beacon,0,.03,.56,.22,.25,.2);
  return {draw(kind,time){
+  const beat=Math.sin(time/310);
+  if(kind==='storm_hydra')necks.forEach((n,i)=>n.rotation.z=(1-i)*.43+Math.sin(time/260+i)*.13);
+  if(kind==='glacier_titan')limbs.forEach((arm,i)=>arm.rotation.x=-.42+(i?1:-1)*beat*.63);
+  if(kind==='frost_queen')wings.forEach((wing,i)=>wing.rotation.y=(i?1:-1)*Math.sin(time/130)*.76);
+  if(kind==='sky_fortress')guns.forEach((gun,i)=>gun.rotation.z=(i?1:-1)*beat*.4);
   for(const [id,group] of Object.entries(groups))group.visible=id===kind;
   saucer.rotation.set(Math.sin(time/500)*.17,time/850,.14);
   drone.rotation.z=.16*Math.sin(time/350);
@@ -172,6 +251,6 @@ function createAirWing(canvas){
   meteor.rotation.set(time/930,time/480,time/750);renderer.render(scene,camera);
  },dispose(){
   for(const r of [...geos,steel,ice,dark,beacon,light])r.dispose();
-  renderer.dispose();renderer.forceContextLoss();
+  renderer.dispose();if(!renderer.getContext().isContextLost())renderer.forceContextLoss();
  }};
 }

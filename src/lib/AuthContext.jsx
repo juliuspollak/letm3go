@@ -1,3 +1,4 @@
+import {removeFrostStorage} from './frostSiegeStorage.js';
 import {socialCache} from './socialCache.js';
 import { isDiscardedRefresh } from './authMessages.js';
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
@@ -150,7 +151,10 @@ export function AuthProvider({children}){
   explicitLogout.current=true;++generation.current;setPrivateMediaOwner(null);setIdentity(old=>({...old,status:'deleting'}));
   try{await accountStore.prepareDelete();await stopAccountPush();
    const {data,error}=await supabase.functions.invoke('account',{body:{action:'delete',confirmation:'DELETE'}});if(error||data?.deleted!==true)throw new Error('Deletion could not be confirmed. Please reconnect, sign in again and retry.');
-   await accountStore.deleteLocal();await signOut();
+   const owner=identity.session?.user.id;
+   try{
+    if(owner)await removeFrostStorage(owner);
+   }finally{await accountStore.deleteLocal();await signOut();}
   }catch(err){explicitLogout.current=false;await reconcile(latestSession.current);setError(err.message);throw err;}
  }
  const beginSignIn=async()=>{supabase?.auth.stopAutoRefresh();await accountStore.beginSignIn();explicitLogout.current=false;setError('');supabase?.auth.startAutoRefresh();};

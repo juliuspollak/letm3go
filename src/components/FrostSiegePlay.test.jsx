@@ -8,7 +8,8 @@ afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
 it('cancels interrupted gestures and saves a terminal tick without waiting for an animation',()=>{
  let frame,stamp=1000;
  vi.stubGlobal('requestAnimationFrame',fn=>{frame=fn;return 1;});
- vi.stubGlobal('cancelAnimationFrame',()=>{});
+ const cancel=vi.fn();
+ vi.stubGlobal('cancelAnimationFrame',cancel);
  vi.stubGlobal('matchMedia',()=>({matches:true}));
  vi.stubGlobal('PointerEvent',MouseEvent);
  const noop=()=>{};
@@ -25,7 +26,10 @@ it('cancels interrupted gestures and saves a terminal tick without waiting for a
  fireEvent.pointerMove(canvas,{clientX:180,clientY:420});
  frames(15);
  fireEvent.blur(window);
+ expect(cancel).toHaveBeenCalledWith(1);
+ const stopped=frame;
  frames(30);
+ expect(frame).toBe(stopped);
  fireEvent.click(screen.getByRole('button',{name:'Resume'}));
  fireEvent.pointerUp(canvas,{clientX:180,clientY:420});
  fireEvent.pointerDown(canvas,{clientX:180,clientY:300});

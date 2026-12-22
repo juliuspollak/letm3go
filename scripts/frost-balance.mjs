@@ -22,7 +22,7 @@ function aim(x,y){
  return cache.get(key);
 }
 function simulate(level,weapon,seed,delay,error){
- const state=createRun({level,weapon,seed}),random=seededRandom(seed+42);
+ const state=createRun({level,weapon:weapon==='mixed'?'breaker':weapon,seed}),random=seededRandom(seed+42);
  let ready=0;
  while(state.status==='playing'){
   if(canRetreat(state)){retreat(state);break;}
@@ -30,7 +30,14 @@ function simulate(level,weapon,seed,delay,error){
    const targets=[...state.enemies,...state.objects.filter(o=>['plug','bomb','bolt'].includes(o.kind))]
     .filter(o=>!o.dead&&o.y>=15&&o.x>0&&o.x<360).sort((a,b)=>b.y-a.y);
    const target=targets[0];
-   if(fireBlock(state)==='empty')equipWeapon(state,'slingshot');
+   if(weapon==='mixed'&&target){
+    const boss=targets.find(o=>o.kind==='boss');
+    const want=boss&&targets.length>=3&&!state.counters.nukes&&state.cover>=2?'nuke':
+     target.kind==='boss'&&target.armour>0?'breaker':
+     targets.length>2&&(!state.inventory.cryo||state.inventory.cryo.readyAt<=state.time)&&state.weapon!=='cryo'?'cryo':
+     !state.inventory.rifle||state.inventory.rifle.magazine>0?'rifle':'avalanche';
+    if(want!==state.weapon&&state.time>=state.switchAt&&(!state.switchAt||state.time-state.switchAt>600))equipWeapon(state,want);
+   }else if(fireBlock(state)==='empty')equipWeapon(state,'slingshot');
    if(target&&!fireBlock(state)){
     const x=target.x+(random()-.5)*error,y=target.y+(random()-.5)*error;
     const sling=state.weapon==='slingshot';
@@ -42,10 +49,13 @@ function simulate(level,weapon,seed,delay,error){
  }
  return state.status==='victory';
 }
+// The mixed run models switching after the full arsenal has unlocked.
+const mixed=process.argv.includes('--mixed');
+const seeds=mixed?Array.from({length:10},(_,i)=>i+1):[1,42,713];
 for(const [delay,error] of [[640,65],[360,36],[160,12]]){
- for(const weapon of ['slingshot','rifle','breaker','avalanche','cryo','nuke']){
+ for(const weapon of mixed?['mixed']:['slingshot','rifle','breaker','avalanche','cryo','nuke']){
   const levels=[1,5,7,10,12,15,17,20,21];
-  const wins=levels.map(level=>[1,42,713].filter(seed=>simulate(level,weapon,seed,delay,error)).length);
+  const wins=levels.map(level=>seeds.filter(seed=>simulate(level,weapon,seed,delay,error)).length);
   console.log(delay,weapon,wins.join(' '));
  }
 }

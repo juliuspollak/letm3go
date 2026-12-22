@@ -146,6 +146,6 @@ export function createCrawler(canvas){
   renderer.render(scene,camera);
  },dispose(){
   for(const item of [...batches,legs.geometry,chitin,shell,rod,tip,claw,dark,blue,frost,white,lava,hot,bronze,eyes,mouth,tongue])item.dispose();
-  renderer.dispose();renderer.forceContextLoss();
+  renderer.dispose();if(!renderer.getContext().isContextLost())renderer.forceContextLoss();
  }};
 }

@@ -2,7 +2,7 @@ import {expect,it} from 'vitest';
 import {emptyProfile} from './frostSiegeProfile.js';
 import {
  adoptCloud,flushOutbox,loadProfile,normalizeProfile,offlineError,pendingRuns,recordRun,saveProfile,
- storageKey,syncProfile,reconcileSync,
+ storageKey,syncProfile,reconcileSync,nextTicket,
 } from './frostSiegeStore.js';
 
 const NOW=new Date('2026-12-21T10:00:00.000Z');
@@ -208,4 +208,32 @@ it('keeps the accepted prefix and pending suffix when the final read fails',asyn
  const result=await syncProfile({profile,api,now:NOW});
  expect(result.profile.revision).toBe(1);
  expect(result.profile.outbox.map(r=>r.id)).toEqual(['fs-run-2']);
+});
+
+it('pins abandoned attempts and excludes foreign, expired, pending and retired reservations',()=>{
+ const pin={id:'pinned',device:'a',seed:73};
+ const tickets=[{id:'old',expires:NOW.toISOString()},{id:'foreign',device:'b'},{id:'used'},{id:'queued'},{id:'fresh'},pin];
+ const local={...queued(['queued']),device:'a',reservation:pin,tickets,retired:['used']};
+ expect(nextTicket(normalizeProfile(local),'a',+NOW)).toEqual(pin);
+ const next=reconcileSync(local,{cloud:{device:'a',profile:{revision:2},tickets,accepted:['pinned']}},NOW);
+ expect(nextTicket(next,'a',+NOW).id).toBe('fresh');
+ expect(next.tickets.map(t=>t.id)).not.toContain('queued');
+ const stale=reconcileSync(next,{cloud:{profile:{revision:1,xp:99},tickets}},NOW);
+ expect(stale.revision).toBe(2);
+ expect(stale.tickets).toEqual(next.tickets);
+ expect(reconcileSync(next,{cloud:{device:'b',accepted:['queued']}})).toBe(next);
+});
+
+it('rolls back a refusal after a failed read while retaining a later offline completion',async()=>{
+ const baseline={...emptyProfile(),revision:5,xp:321};
+ const profile=queued(['invalid','valid'],baseline);
+ const api={async submitRun(p){
+  if(p.id==='invalid')throw Object.assign(new Error('Declined'),{rejected:true});
+  throw offlineError();
+ },async fetchProfile(){throw offlineError();}};
+ const result=await syncProfile({profile,api,now:NOW});
+ expect(result.profile.xp).toBe(queued(['valid'],baseline).xp);
+ expect(result.profile.confirmed.profile.xp).toBe(321);
+ expect(result.profile.outbox.map(e=>e.id)).toEqual(['valid']);
+ expect(result.profile.counters.runs).toBe(1);
 });

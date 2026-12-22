@@ -29,7 +29,7 @@ export const WEAPONS={
  },
  breaker:{
   id:'breaker',name:'Ice Breaker',short:'Breaker',icon:'✦',tint:'#b8f4ff',kind:'fan',
-  charge:false,unlimited:true,cooldownMs:740,damage:2,damageType:'shatter',
+  charge:false,unlimited:true,cooldownMs:900,damage:2,damageType:'shatter',
   shards:3,spread:12,armourBonus:1.5,unlockRank:3,
   blurb:'Fires three ice shards in a fan. Shatters armour but needs a moment to re-cock.',
   stats:{power:3,speed:2,control:3},

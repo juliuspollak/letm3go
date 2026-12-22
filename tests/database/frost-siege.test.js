@@ -146,3 +146,31 @@ it('isolates device reservations and commits each offline result exactly once wi
  expect(board).toHaveLength(1);
  expect(board[0]).toMatchObject({user_id:owner,xp:120,runs:1,best_score:400});
 });
+
+it('reclaims abandoned tickets, keeps the upload grace period and scopes read-only verification',async()=>{
+ const owner='66666666-6666-4666-8666-666666666666';
+ await db.exec(`reset role;insert into auth.users(id) values('${owner}')`);
+ const reserve=async()=>(await as('authenticated',owner,`select frost_sync('${a}') s`)).rows[0].s.tickets;
+ const [ticket]=await reserve();
+ const lookup=async device=>(await as('authenticated',owner,
+  `select frost_submission('${device}','${ticket.id}',now()-interval '10 days',false) s`)).rows[0].s;
+ expect(ticket.device).toBe(a);
+ expect((await lookup(b)).unavailable).toBe(true);
+ await expect(as('authenticated',a,`select frost_snapshot('${owner}',current_date)`)).rejects.toThrow(/permission denied/);
+ await db.exec(`reset role;update frost_tickets set issued=now()-interval '32 days' where owner='${owner}'`);
+ expect((await lookup(a)).seed).toBe(ticket.seed);
+ const count=async()=>{await db.exec('reset role');return (await db.query(`select count(*)::int n from frost_tickets where owner='${owner}'`)).rows[0].n;};
+ expect(await count()).toBe(64);
+ expect(await reserve()).toHaveLength(64);
+ expect(await count()).toBe(128);
+ await db.exec(`update frost_tickets set issued=now()-interval '121 days' where owner='${owner}'`);
+ expect((await lookup(a)).unavailable).toBe(true);
+ await reserve();
+ expect(await count()).toBe(64);
+ await db.exec(`insert into account_deletion_requests(owner_id) values('${owner}')`);
+ await expect(reserve()).rejects.toThrow(/Active session/);
+ await expect(lookup(a)).rejects.toThrow(/Active session/);
+ expect((await as('authenticated',owner,'select * from frost_leaderboard()')).rows).toEqual([]);
+ await db.exec(`reset role;delete from account_deletion_requests where owner_id='${owner}';delete from auth.users where id='${owner}'`);
+ expect(await count()).toBe(0);
+});

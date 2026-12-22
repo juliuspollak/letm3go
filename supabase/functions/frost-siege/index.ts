@@ -3,7 +3,7 @@
 // to storage is always derived from that replayed summary.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { boundedJSON } from '../_shared/media.js';
-import { verifyFinishedRun, eligibleRun } from '../_shared/frostSiege/replay.js';
+import { verifyFinishedRun, eligibleRun, REPLAY_VERSION } from '../_shared/frostSiege/replay.js';
 import { applyRun, cloudProfile, emptyProfile } from '../_shared/frostSiege/profile.js';
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS','Content-Type':'application/json','Cache-Control':'no-store'};
 const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers});
@@ -19,19 +19,24 @@ Deno.serve(async request=>{
   const owner=data.user.id;
   const body=await boundedJSON(request,MAX_BODY).catch(()=>null);
   if(body?.action!=='submit')return reply({error:'Unsupported action.'},400);
-  const {data:budget}=await admin.rpc('consume_operation',{p_key:`frost-siege:${owner}`,p_max:90});if(!budget)return reply({error:'Too many runs submitted. Try again shortly.'},429);
   const payload=body.payload,completed=new Date(payload?.completedAt);
-  if(!Number.isFinite(+completed)||+completed>Date.now()+30000||typeof payload?.id!=='string')
-   return reply({error:'Invalid completion time or run.'},422);
-  if(typeof body.device!=='string'||!/^[0-9a-f-]{36}$/i.test(body.device))return reply({error:'Invalid device.'},422);
-  const args={p_device:body.device,p_pending:[payload.id],p_day:completed.toISOString().slice(0,10)};
+  const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+  // Pre-reservation clients used version 1 too, but had no ticket or
+  // completion timestamp. Never interpret instant-hit runs as projectile runs.
+  if(![1,REPLAY_VERSION].includes(payload?.v)||!uuid.test(payload.id)||!uuid.test(body.device)||!payload.completedAt)
+   return reply({error:'This replay needs a compatible version. Keep the saved run and update the app.'},426);
+  if(!Number.isFinite(+completed)||+completed>Date.now()+30000)return reply({error:'Check device time and retry.'},409);
+  const args={p_device:body.device,p_id:payload.id,p_completed:completed.toISOString(),p_targets:!!payload.people?.length};
   let summary,run;
   for(let attempt=0;attempt<ATTEMPTS;attempt+=1){
-   const {data:state,error:stateError}=await caller.rpc('frost_sync',args);if(stateError)throw stateError;
-   if(state.accepted.includes(payload.id))return reply({...state,duplicate:true});
-   if(!state.tickets.some((t:{id:string,seed:number})=>t.id===payload.id&&t.seed===payload.seed))
-    return reply({error:'Run was not issued for this account.'},422);
+   const {data:state,error:stateError}=await caller.rpc('frost_submission',args);if(stateError)throw stateError;
+   if(state.duplicate)return reply({...state,accepted:[payload.id]});
+   if(state.unavailable)return reply({error:'The reservation is unavailable on this device. Replay saved for recovery.'},426);
+   if(state.seed!==payload.seed)return reply({error:'Invalid reservation seed.'},422);
    if(!run){
+    const {data:budget,error:budgetError}=await admin.rpc('consume_operation',{p_key:`frost-siege:${owner}`,p_max:90});
+    if(budgetError)throw budgetError;
+    if(!budget)return reply({error:'Too many runs submitted. Try again shortly.'},429);
     if(!Array.isArray(payload.people))return reply({error:'Invalid player list.'},422);
     if(payload.people.length){
      const ids=new Set(state.targets);

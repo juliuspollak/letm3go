@@ -71,6 +71,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
  const wrapRef=useRef(null),canvasRef=useRef(null);
  const finishRef=useRef(onFinish),settingsRef=useRef(settings),exitRef=useRef(onExit);
  useLayoutEffect(()=>{finishRef.current=onFinish;settingsRef.current=settings;exitRef.current=onExit;});
+ const pauseLoop=useRef(null);
  const audioRef=useRef(null);
  const [hud,setHud]=useState(()=>snapshot(runState));
  const [paused,setPaused]=useState(false);
@@ -154,6 +155,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   const ctx=canvas?.getContext?.('2d')||null;
   const view=viewRef.current;
   function fit(){
+   if(play.paused)return;
    const w=Math.max(1,canvas.clientWidth||VIEW.width),h=Math.max(1,canvas.clientHeight||VIEW.height);
    const dpr=Math.min(2,window.devicePixelRatio||1);
    view.w=w;view.h=h;view.dpr=dpr;
@@ -187,10 +189,10 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
    finishRef.current?.({payload,summary});
   }
   function frame(stamp){
+   if(play.paused||document.hidden)return;
    raf=requestAnimationFrame(frame);
    const dt=play.last?Math.min(120,Math.max(0,stamp-play.last)):0;
    play.last=stamp;
-   if(play.paused)return;
    if(play.finished){advanceFx(fx,dt);paint();return;}
    play.tx+=dt;
    let guard=0;
@@ -235,15 +237,26 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
    if(document.hidden)interrupt();
    else{play.last=0;}
   }
-  function interrupt(){
-   if(play.finished)return;
-   resetGesture(play);play.paused=true;setPaused(true);setHud(snapshot(state));
-  }
+  function interrupt(){pauseLoop.current?.(true);}
+  pauseLoop.current=stop=>{
+   cancelAnimationFrame(raf);
+   play.last=0;play.tx=0;play.paused=stop;
+   if(stop){
+    resetGesture(play);setHud(snapshot(state));
+    void audioRef.current?.suspend?.().catch(()=>{});
+   }else{
+    fit();
+    void audioRef.current?.resume?.().catch(()=>{});
+    raf=requestAnimationFrame(frame);
+   }
+   if(!play.finished)setPaused(stop);
+  };
   document.addEventListener('visibilitychange',onVisibility);
   window.addEventListener('blur',interrupt);
   raf=requestAnimationFrame(frame);
   return ()=>{
    cancelAnimationFrame(raf);
+   pauseLoop.current=null;
    document.removeEventListener('visibilitychange',onVisibility);
    window.removeEventListener('blur',interrupt);
    observer?.disconnect();
@@ -295,6 +308,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
  function togglePause(){
   const play=playBag();
   if(runRef.current.status!=='playing')return;
+  if(pauseLoop.current)return pauseLoop.current(!play.paused);
   play.paused=!play.paused;
   play.last=0;play.tx=0;
   if(play.paused){resetGesture(play);setHud(snapshot(runRef.current));}

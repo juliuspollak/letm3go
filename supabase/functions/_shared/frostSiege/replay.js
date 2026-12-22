@@ -6,7 +6,7 @@ import {MAX_LEVEL,levelUnlocked,weaponUnlocked} from './profile.js';
 import {RUN_LIMIT_MS,WEAPON_IDS} from './defs.js';
 
 export const STEP_MS=40;
-export const REPLAY_VERSION=1;
+export const REPLAY_VERSION=2;
 export const MAX_STEPS=RUN_LIMIT_MS/STEP_MS;
 export const MAX_INPUTS=MAX_STEPS;
 export const MAX_PEOPLE=8;
@@ -29,7 +29,7 @@ const number=(value,min,max,fallback=0)=>{
 // outside the engine's own limits is rejected before a single tick is spent.
 export function validateRunPayload(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid run payload.');
- if(Math.floor(Number(value.v))!==REPLAY_VERSION)throw new Error('Unsupported run version.');
+ if(![1,REPLAY_VERSION].includes(value.v))throw new Error('Unsupported run version.');
  const id=String(value.id||'');
  if(!RUN_ID.test(id))throw new Error('Invalid run id.');
  const level=Math.floor(Number(value.level));
@@ -67,13 +67,13 @@ export function validateRunPayload(value){
  });
  const played=typeof value.playedAt==='string'?Date.parse(value.playedAt):NaN;
  const playedAt=Number.isFinite(played)?new Date(played).toISOString():null;
- return {v:REPLAY_VERSION,id,level,weapon,seed,steps,people,inputs,playedAt};
+ return {v:value.v,id,level,weapon,seed,steps,people,inputs,playedAt};
 }
 
 // The browser consumes at most one command per simulation tick.
 export function replayRun(payload){
  const run=validateRunPayload(payload);
- const state=createRun({level:run.level,weapon:run.weapon,seed:run.seed,people:run.people,
+ const state=createRun({version:run.v,level:run.level,weapon:run.weapon,seed:run.seed,people:run.people,
   playedAt:run.playedAt||undefined,id:run.id});
  let step=0,cursor=0;
  while(step<run.steps&&state.status==='playing'){

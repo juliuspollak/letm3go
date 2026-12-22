@@ -10,7 +10,8 @@ import {
 import {
  MAX_LEVEL,achievementStates,levelUnlocked,missionStates,profileProgress,weaponUnlocked,
 } from '../lib/frostSiegeProfile.js';
-import {reconcileSync,loadProfile,recordRun,saveProfile,syncProfile} from '../lib/frostSiegeStore.js';
+import {frostStorage} from '../lib/frostSiegeStorage.js';
+import {reconcileSync,loadProfile,recordRun,nextTicket,syncProfile} from '../lib/frostSiegeStore.js';
 import {createFrostApi} from '../lib/frostSiegeApi.js';
 import {newSeed} from '../lib/frostSiegeReplay.js';
 import FrostSiegePlay from './FrostSiegePlay.jsx';
@@ -208,6 +209,8 @@ function ResultPanel({summary,events,verification,profile,onRetry,onMap,onNext})
 
 export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
  const [api]=useState(()=>createFrostApi(undefined,owner));
+ const [storage]=useState(()=>frostStorage(owner));
+ const ready=useRef(false),starting=useRef(false);
  const [profile,setProfile]=useState(()=>loadProfile(owner));
  const profileRef=useRef(profile);
  const [screen,setScreen]=useState('hub');
@@ -224,11 +227,15 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
  const requestedRef=useRef(false);
  const mountedRef=useRef(true);
 
- const commit=useCallback(next=>{
+ const commit=useCallback((next,finished=false)=>{
+  if(!ready.current)return Promise.resolve(false);
   profileRef.current=next;
   setProfile(next);
-  setStorageFailed(!saveProfile(next,owner));
- },[owner]);
+  return storage.write(next,finished).catch(()=>false).then(ok=>{
+   if(mountedRef.current&&profileRef.current===next)setStorageFailed(!ok);
+   return ok;
+  });
+ },[storage]);
 
  useLayoutEffect(()=>{
   const dialog=dialogRef.current;
@@ -237,9 +244,9 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
   return ()=>{try{if(dialog.open)dialog.close();}catch{/* already closed */}};
  },[]);
 
- // Push queued runs then adopt the server profile; offline play is the norm, so
- // every failure leaves the local profile untouched and just flags the message.
+ // Reconcile against the latest local state after each network round trip.
  const runSync=useCallback(async()=>{
+  if(!ready.current)return;
   requestedRef.current=true;
   if(syncingRef.current)return;
   syncingRef.current=true;
@@ -255,11 +262,12 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
      setResult(previous=>{
       if(!previous||previous.practice)return previous;
       const id=previous.summary.id;
+      if(outcome.held?.includes(id))return {...previous,verification:'Replay on hold · backup available on the map',events:{}};
       if(outcome.rejected.includes(id))return {...previous,verification:'Run declined · no XP awarded',events:{}};
-      if(!outcome.resolved.includes(id)&&!outcome.cloud.accepted?.includes(id))return previous;
+      if(!outcome.resolved.includes(id)&&!outcome.cloud?.accepted?.includes(id))return previous;
       return {...previous,verification:'Verified',events:outcome.rewards[id]||{}};
      });
-     const waiting=next.outbox.length;
+     const waiting=next.outbox.filter(e=>!e.held).length;
      if(outcome.rejected.length)setSync({state:waiting?'offline':'error',message:outcome.errors[0]});
      else if(waiting&&!outcome.errors.length)requestedRef.current=true;
      else setSync(waiting?{state:'offline',message:`Saved on this device. ${waiting} run${waiting===1?'':'s'} waiting to sync.`}:{state:'idle',message:'Progress synced'});
@@ -273,11 +281,19 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
 
  useEffect(()=>{
   mountedRef.current=true;
-  void runSync();
-  const online=()=>{void runSync();};
+  let cancelled=false;
+  storage.read().then(saved=>{
+   if(cancelled)return;
+   api.restoreDevice?.(saved.device);
+   ready.current=true;
+   profileRef.current={...saved,device:api.device};
+   setProfile(profileRef.current);
+   void runSync();
+  }).catch(()=>{if(!cancelled)setStorageFailed(true);});
+  const online=()=>{if(ready.current)void runSync();};
   window.addEventListener('online',online);
-  return ()=>{mountedRef.current=false;window.removeEventListener('online',online);};
- },[runSync]);
+  return ()=>{cancelled=true;mountedRef.current=false;window.removeEventListener('online',online);};
+ },[runSync,storage,api]);
 
  useEffect(()=>{
   if(sync.state!=='offline'||!profile.outbox.length||!owner)return;
@@ -298,29 +314,40 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
   return ()=>{cancelled=true;};
  },[api,screen,tab,weekly,boardEpoch,profile.revision]);
 
- const start=useCallback(level=>{
+ const start=useCallback(async level=>{
+  if(starting.current)return;
   if(!levelUnlocked(profileRef.current,level)){setScreen('hub');return;}
   const weapon=weaponUnlocked(profileRef.current,profileRef.current.weapon)?profileRef.current.weapon:'slingshot';
-  const unused=profileRef.current.tickets?.filter(t=>!profileRef.current.outbox.some(e=>e.id===t.id))||[];
-  const ticket=unused[Math.floor(Math.random()*unused.length)];
+  let ticket=ready.current&&nextTicket(profileRef.current,api.device);
+  if(ticket){
+   starting.current=true;
+   try{
+    await storage.reserve();
+    ticket=nextTicket(profileRef.current,api.device);
+    if(ticket&&!await commit({...profileRef.current,reservation:ticket}))return;
+   }catch{setStorageFailed(true);return;}
+   finally{starting.current=false;}
+   if(!mountedRef.current)return;
+  }
   const targets=people.filter((p,i)=>profileRef.current.targets?.includes(p.userId)&&people.findIndex(other=>other.userId===p.userId)===i).slice(0,8);
   setAttempt({ticket,targets,available:profileProgress(profileRef.current).weapons,key:`${level}:${Date.now()}:${Math.random().toString(36).slice(2)}`,level,weapon,seed:ticket?.seed??newSeed()});
   setResult(null);
   setScreen('play');
- },[people]);
+ },[people,api,storage,commit]);
 
  const finish=useCallback(({payload,summary})=>{
   if(!attempt?.ticket){
    setResult({summary,events:{},practice:true,verification:'Practice · reconnect to earn XP'});
    return;
   }
+  payload.device=api.device;
   const recorded=recordRun(profileRef.current,{summary,payload});
-  commit(recorded.profile);
+  void commit(recorded.profile,true);
   setResult({summary,events:recorded.events,verification:'Provisional · awaiting verification'});
   void runSync();
- },[attempt,commit,runSync]);
+ },[attempt,commit,runSync,api]);
 
- // The run is already in durable storage. Only the overlay transition waits.
+ // Persistence starts on the terminal tick. Only the overlay transition waits.
  const finishedId=result?.summary.id;
  useEffect(()=>{
   if(!finishedId||screen!=='play')return;
@@ -349,7 +376,8 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
 
  const rank=rankForXp(profile.xp);
  const progress=profileProgress(profile);
- const waiting=profile.outbox?.length||0;
+ const waiting=profile.outbox.filter(e=>!e.held).length;
+ const held=profile.outbox.length-waiting;
  const soundOn=profile.settings?.sound!==false;
  const hapticsOn=profile.settings?.haptics!==false;
 
@@ -369,6 +397,13 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
      <button type="button" className="frost-icon" onClick={()=>onClose?.()} aria-label="Close Frost Siege"><X size={20}/></button>
     </header>
     <div className="frost-body">
+     {(held>0||storageFailed)&&profile.outbox.length>0&&<p role="alert">{held>0&&held+' replays on hold. '}<button type="button" onClick={()=>{
+      const link=document.createElement('a');
+      link.download='frost-replays.json';
+      link.href=URL.createObjectURL(new Blob([JSON.stringify(profile.outbox)],{type:'application/json'}));
+      link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
+     }}>Save replay backup</button></p>}
+     {storageFailed&&<p role="alert">Free device storage before starting another ranked run. Keep Frost Siege open until pending runs sync.</p>}
      {screen==='result'&&result
       ?<ResultPanel verification={result.verification} summary={result.summary} events={result.events} profile={profile}
         onMap={()=>{setScreen('hub');setTab('levels');}}
@@ -389,7 +424,7 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
         </button>)}
        </div>
        {waiting>0&&<p className="frost-note">Provisional progress · {waiting} awaiting verification</p>}
-       {tab==='levels'&&!profile.tickets?.some(t=>!profile.outbox.some(e=>e.id===t.id))&&<p className="frost-note">Practice mode · connect to reserve ranked runs</p>}
+       {tab==='levels'&&!nextTicket(profile,api.device)&&<p className="frost-note">Practice mode · connect to reserve ranked runs</p>}
        {tab==='levels'&&<LevelPanel profile={profile} onStart={start}/>}
        {tab==='weapons'&&<WeaponPanel profile={profile} onEquip={equip}/>}
        {tab==='missions'&&<MissionPanel profile={profile}/>}
@@ -404,7 +439,6 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
          onClick={()=>toggleSetting('haptics')}>Haptics · {hapticsOn?'On':'Off'}</button>
         <button type="button" className="frost-toggle" onClick={()=>{void runSync();}}>Sync now</button>
        </div>
-       {storageFailed&&<p role="alert">Device storage unavailable. Keep Frost Siege open until progress syncs.</p>}
        {sync.message||waiting
         ?<p className="frost-note" data-state={sync.state} role="status">
          {sync.message||`Saved on this device. ${waiting} run${waiting===1?'':'s'} waiting to sync.`}
