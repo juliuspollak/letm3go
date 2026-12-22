@@ -1,0 +1,379 @@
+// Frost Siege catalogue. Weapons, enemies, bosses, hazards, rewards, tiers,
+// missions and achievements are described as data so the combat engine, the UI
+// and the Supabase functions read from one source of truth.
+export const FIELD={width:360,height:520};
+export const LANES=[44,112,180,248,316];
+export const MAX_HEARTS=3;
+export const BARRICADE_MAX=6;
+// snowPath launches from (width/2, height-108); enemies stop above the sling.
+export const SLING_ORIGIN={x:FIELD.width/2,y:FIELD.height-108};
+export const STOP_Y=366;
+export const laneX=lane=>LANES[Math.abs(Math.floor(lane))%LANES.length];
+export function clamp(value,min,max){return Math.max(min,Math.min(max,value));}
+
+export const WEAPONS={
+ slingshot:{
+  id:'slingshot',name:'Classic Slingshot',short:'Sling',icon:'❄',tint:'#9fe8ff',kind:'charge',
+  charge:true,unlimited:true,cooldownMs:140,damageType:'impact',
+  damage:{snow:1,ice:2,perfect:3},splash:{snow:0,ice:38,perfect:58},unlockRank:1,
+  blurb:'Unlimited snowballs. Hold to charge ice or gold shots with a wider blast.',
+  stats:{power:3,speed:2,control:4},
+ },
+ rifle:{
+  id:'rifle',name:'Frost Rifle',short:'Rifle',icon:'➶',tint:'#8fe9ff',kind:'rounds',
+  charge:false,unlimited:false,magazine:8,reserve:24,reloadMs:1200,cooldownMs:150,
+  damage:2,damageType:'pierce',radiusBoost:1.25,trickleMs:4000,waveResupply:14,unlockRank:2,
+  blurb:'Fast, accurate rounds that pierce armour. Reload after eight shots; limited rounds per level.',
+  stats:{power:3,speed:5,control:5},
+ },
+ breaker:{
+  id:'breaker',name:'Ice Breaker',short:'Breaker',icon:'✦',tint:'#b8f4ff',kind:'fan',
+  charge:false,unlimited:true,cooldownMs:900,damage:1,damageType:'shatter',
+  shards:3,spread:12,armourBonus:1.5,unlockRank:3,
+  blurb:'Fires three ice shards in a fan. Shatters armour but needs a moment to re-cock.',
+  stats:{power:3,speed:2,control:3},
+ },
+ avalanche:{
+  id:'avalanche',name:'Avalanche Cannon',short:'Cannon',icon:'✹',tint:'#ffd98a',kind:'rapid',
+  charge:false,unlimited:true,cooldownMs:120,damage:1,damageType:'impact',splash:24,
+  heatPerShot:9,coolPerSecond:17,overheatMs:2200,unlockRank:4,
+  blurb:'Rapid-fire rounds. Heat builds with every shot and forces a vent when it hits maximum.',
+  stats:{power:2,speed:5,control:2},
+ },
+ cryo:{
+  id:'cryo',name:'Cryo Launcher',short:'Cryo',icon:'✵',tint:'#a9f7ff',kind:'freeze',
+  charge:false,unlimited:false,charges:14,cooldownMs:1600,damage:2,damageType:'frost',
+  freezeMs:1600,freezeRadius:98,radiusBoost:1.15,trickleMs:2600,waveResupply:14,unlockRank:5,
+  blurb:'Freezes every enemy in the blast, then hits them while they are brittle. Fourteen charges, restocked every wave.',
+  stats:{power:3,speed:2,control:4},
+ },
+ nuke:{
+  id:'nuke',name:'Frost Nuke',short:'Nuke',icon:'☄',tint:'#ffe27a',kind:'nuke',
+  charge:false,unlimited:false,charges:1,cooldownMs:600,damage:30,bossDamage:14,damageType:'shatter',
+  freezeMs:3200,trickleMs:9000,waveResupply:1,unlockRank:6,
+  blurb:'One battlefield-wide detonation that hits every enemy and opens every supply crate. Slow to rebuild, and bosses shrug off most of it.',
+  stats:{power:5,speed:1,control:1},
+ },
+};
+export const WEAPON_IDS=Object.keys(WEAPONS);
+export function weaponById(id){return WEAPONS[id]||WEAPONS.slingshot;}
+
+
+export const ENEMIES={
+ spider:{id:'spider',name:'Ice spider',hp:2,speed:17,radius:17,score:25,damage:1,kind:'walker',
+  intervalMs:2600,windupMs:900},
+ stalker:{id:'stalker',name:'Frost stalker',hp:3,speed:27,radius:16,score:45,damage:1,kind:'walker',
+  intervalMs:2000,windupMs:800},
+ armoured:{id:'armoured',name:'Armoured spider',hp:3,armour:6,speed:12,radius:19,score:55,damage:1,kind:'walker',
+  intervalMs:3000,windupMs:1000},
+ bomber:{id:'bomber',name:'Bomber spider',hp:2,speed:26,radius:17,score:40,damage:2,kind:'bomber',blastRange:56,fuseMs:520},
+ brute:{id:'brute',name:'Glacier brute',hp:8,armour:8,speed:8,radius:24,score:140,damage:2,kind:'walker',
+  intervalMs:2400,windupMs:1100},
+ sniper:{id:'sniper',name:'Frost sniper',hp:2,speed:0,radius:16,score:60,damage:1,kind:'sniper',
+  intervalMs:4800,windupMs:1700,standY:[126,214]},
+ saucer:{id:'saucer',name:'Flying saucer',hp:3,speed:34,radius:22,score:90,damage:1,kind:'saucer',
+  intervalMs:4300,bombMs:3400,altitude:[64,128]},
+ drone:{id:'drone',name:'Frost drone',hp:2,speed:56,radius:16,score:65,damage:1,kind:'drone',
+  intervalMs:3900,windupMs:1000,volley:2,altitude:[96,164]},
+ meteor:{id:'meteor',name:'Ice meteor',hp:2,speed:0,radius:24,score:45,damage:2,kind:'meteor',fallMs:3000},
+};
+const TYPE_CAPS={sniper:1,saucer:2,drone:2,brute:1,meteor:2};
+
+// Bosses cycle every 20 levels. Each phase replaces speed, armour and the
+// attack list, so patterns escalate as health drops without code branches.
+export const BOSSES={
+ frost_queen:{
+  id:'frost_queen',name:'Frost Queen',title:'Queen of the Frozen Woods',
+  hp:26,armour:8,speed:7,radius:36,score:500,kind:'walker',blurb:'Summons broods and hurls ice bombs.',
+  phases:[
+   {at:1,armour:8,speed:7,intervalMs:3200,attacks:[{type:'summon',enemy:'spider',count:2},{type:'strike',damage:1,windupMs:1200}]},
+   {at:.66,armour:6,speed:10,intervalMs:2500,attacks:[{type:'summon',enemy:'stalker',count:2},{type:'bombs',count:2,fallMs:2800}]},
+   {at:.33,armour:6,speed:13,intervalMs:1900,attacks:[{type:'summon',enemy:'bomber',count:2},{type:'strike',damage:2,windupMs:900},{type:'bombs',count:1,fallMs:2200}]},
+  ],
+ },
+ glacier_titan:{
+  id:'glacier_titan',name:'Glacier Titan',title:'Colossus of the Whiteout',
+  hp:30,armour:12,speed:5,radius:42,score:600,kind:'walker',blurb:'Lobs meteors, triggers avalanches and shrugs off impact shots.',
+  phases:[
+   {at:1,armour:12,speed:5,intervalMs:3600,attacks:[{type:'strike',damage:2,windupMs:1400},{type:'summon',enemy:'armoured',count:1}]},
+   {at:.6,armour:9,speed:7,intervalMs:2900,attacks:[{type:'meteor',count:1},{type:'strike',damage:2,windupMs:1200},{type:'summon',enemy:'armoured',count:1}]},
+   {at:.3,armour:7,speed:9,intervalMs:2500,attacks:[{type:'meteor',count:2},{type:'hazard',hazard:'avalanche'},{type:'strike',damage:2,windupMs:1000}]},
+  ],
+ },
+ sky_fortress:{
+  id:'sky_fortress',name:'Sky Fortress',title:'Mothership of the Frozen Sky',
+  hp:30,armour:10,speed:20,radius:38,score:650,kind:'saucer',flying:true,altitude:88,
+  blurb:'Bomb barrages, drone escorts and blinding blizzards.',
+  phases:[
+   {at:1,armour:10,speed:20,intervalMs:3400,attacks:[{type:'bombs',count:2,fallMs:3000},{type:'volley',count:2,windupMs:1100}]},
+   {at:.6,armour:8,speed:26,intervalMs:2700,attacks:[{type:'bombs',count:3,fallMs:2600},{type:'summon',enemy:'drone',count:2}]},
+   {at:.3,armour:8,speed:32,intervalMs:2100,attacks:[{type:'hazard',hazard:'blizzard'},{type:'bombs',count:2,fallMs:2200},{type:'volley',count:2,windupMs:900}]},
+  ],
+ },
+ storm_hydra:{
+  id:'storm_hydra',name:'Storm Hydra',title:'Heart of the Everstorm',
+  hp:38,armour:14,speed:6,radius:44,score:800,kind:'walker',blurb:'Every hazard at once, with a regenerating hide.',
+  phases:[
+   {at:1,armour:14,speed:6,intervalMs:3000,attacks:[{type:'summon',enemy:'stalker',count:2},{type:'meteor',count:1}]},
+   {at:.7,armour:11,speed:8,intervalMs:2500,attacks:[{type:'summon',enemy:'brute',count:1},{type:'bombs',count:2,fallMs:2600},{type:'hazard',hazard:'blizzard'}]},
+   {at:.45,armour:9,speed:10,intervalMs:2100,attacks:[{type:'hazard',hazard:'avalanche'},{type:'meteor',count:2},{type:'volley',count:2,windupMs:900}]},
+   {at:.2,armour:7,speed:13,intervalMs:1900,attacks:[{type:'summon',enemy:'bomber',count:1},{type:'bombs',count:2,fallMs:2000},{type:'strike',damage:2,windupMs:800}]},
+  ],
+ },
+};
+export const BOSS_ORDER=['frost_queen','glacier_titan','sky_fortress','storm_hydra'];
+export function bossForLevel(level){
+ const n=Math.floor(Number(level)||0);
+ if(n<5||n%5)return null;
+ return BOSS_ORDER[(Math.floor(n/5)-1)%BOSS_ORDER.length];
+}
+
+
+export const HAZARDS={
+ blizzard:{id:'blizzard',name:'Blizzard',warnMs:2600,durationMs:9000,drift:1,slow:.86,firstMs:14000,everyMs:[15000,22000],
+  blurb:'Crosswind bends shots — aim upwind'},
+ avalanche:{id:'avalanche',name:'Avalanche',warnMs:4200,plugHp:3,damage:2,firstMs:17000,everyMs:[17000,25000],
+  blurb:'Shoot the ice plug to stop it'},
+};
+export const CRATE={radius:19,ttlMs:13000,firstMs:9000,everyMs:[12000,17000],
+ rewards:[['ammo',3],['repair',3],['freeze',2],['points',2],['trap',2]]};
+export const CRATE_REWARDS={
+ ammo:{label:'Ammo refill',color:'#8fe9ff',score:60},
+ repair:{label:'Barricade repair',color:'#7dffb2',score:60},
+ freeze:{label:'Deep freeze',color:'#a9f7ff',score:80},
+ points:{label:'Bonus points',color:'#ffe27a',score:150},
+ trap:{label:'Booby trap!',color:'#ff8a6a',score:0},
+};
+export const BONUS={firstMs:22000,everyMs:26000,score:150,radius:19,speed:22};
+
+export const RANKS=[
+ {rank:1,name:'Snow Scout',xp:0},
+ {rank:2,name:'Frost Cadet',xp:220},
+ {rank:3,name:'Ice Ranger',xp:620},
+ {rank:4,name:'Storm Guard',xp:1250},
+ {rank:5,name:'Glacier Captain',xp:2150},
+ {rank:6,name:'Frost Master',xp:3400},
+ {rank:7,name:'Winter Legend',xp:5200},
+ {rank:8,name:'Frost Sovereign',xp:7800},
+];
+export function rankForXp(xp){
+ const total=Math.max(0,Math.round(Number(xp)||0));
+ let current=RANKS[0];
+ for(const entry of RANKS)if(total>=entry.xp)current=entry;
+ const next=RANKS.find(entry=>entry.xp>total)||null;
+ const span=next?next.xp-current.xp:1;
+ return {rank:current.rank,name:current.name,xp:total,floor:current.xp,next:next?next.xp:null,
+  nextRank:next?next.rank:null,progress:next?clamp((total-current.xp)/span,0,1):1};
+}
+export function unlockedWeaponIds(rank){return WEAPON_IDS.filter(id=>WEAPONS[id].unlockRank<=rank);}
+
+// Shared by the client and the Supabase submit function.
+export function runXp({score=0,waves=0,stars=0,victory=false,firstClear=false}){
+ const base=Math.round(Math.max(0,score)*.12)+Math.max(0,Math.floor(waves))*8+Math.max(0,Math.min(3,Math.floor(stars)))*25;
+ return base+(victory?(firstClear?50:20):0);
+}
+
+
+export const TIERS=[
+ {tier:1,name:'Frozen Woods',from:1,to:5,speed:1,hp:1,waves:3,pool:[['spider',6]],sizes:[2,3,3],hazards:[],crates:1,meteors:0},
+ {tier:2,name:'Armoured Wilds',from:6,to:10,speed:1.14,hp:1,waves:4,
+  pool:[['spider',4],['armoured',3],['bomber',2]],sizes:[4,5,6,6],hazards:[],crates:2,meteors:0},
+ {tier:3,name:'Frozen Sky',from:11,to:15,speed:1.22,hp:1.05,waves:4,
+  pool:[['spider',2],['armoured',2],['bomber',2],['sniper',2],['saucer',2],['drone',2]],
+  sizes:[5,6,7,7],hazards:['blizzard'],crates:2,meteors:2},
+ {tier:4,name:'Whiteout',from:16,to:20,speed:1.32,hp:1.15,waves:5,
+  pool:[['spider',2],['stalker',2],['armoured',2],['bomber',2],['sniper',2],['saucer',2],['drone',2],['brute',1]],
+  sizes:[6,7,8,8,9],hazards:['blizzard','avalanche'],crates:3,meteors:3},
+ {tier:5,name:'Endless Storm',from:21,to:999,speed:1.38,hp:1.2,waves:null,
+  pool:[['spider',2],['stalker',2],['armoured',2],['bomber',2],['sniper',2],['saucer',2],['drone',2],['brute',1]],
+  sizes:[7,8,9,9,10],hazards:['blizzard','avalanche'],crates:3,meteors:4},
+];
+export const ENDLESS_FROM=21;
+export const ENDLESS_MIN_WAVES=4;
+export function tierForLevel(level){
+ const n=clamp(Math.floor(Number(level)||1),1,999);
+ return TIERS.find(t=>n>=t.from&&n<=t.to)||TIERS.at(-1);
+}
+export function levelConfig(level){
+ const n=clamp(Math.floor(Number(level)||1),1,999);
+ const tier=tierForLevel(n);
+ const endless=n>=ENDLESS_FROM;
+ const position=Math.max(0,n-tier.from);
+ const cycle=endless?Math.floor((n-ENDLESS_FROM)/4):0;
+ const bossId=bossForLevel(n);
+ const bossDefinition=bossId?BOSSES[bossId]:null;
+ const scale=1+Math.floor((n-1)/20)*.35;
+ const boss=bossDefinition?{...bossDefinition,
+  hp:Math.round(bossDefinition.hp*scale*(endless?1.15:1)),
+  armour:Math.round(bossDefinition.armour*Math.min(2,scale)),
+  score:Math.round(bossDefinition.score*Math.min(3,scale))}:null;
+ const speed=Math.round(tier.speed*(1+Math.min(8,position)*.03)*(1+cycle*.14)*100)/100;
+ const hpScale=Math.round(tier.hp*(1+Math.min(8,position)*.05)*(1+cycle*.15)*100)/100;
+ const sizes=tier.sizes.map(size=>size+Math.min(2,Math.floor(position/2)));
+ const regular=endless?null:Math.max(2,tier.waves-(boss?1:0));
+ const waveCount=endless?null:regular+(boss?1:0);
+ const average=tier.pool.reduce((sum,[type,cap])=>sum+ENEMIES[type].score*cap,0)/tier.pool.reduce((sum,[,cap])=>sum+cap,0);
+ const avgSize=sizes.reduce((a,b)=>a+b,0)/sizes.length;
+ const base=Math.round((waveCount??ENDLESS_MIN_WAVES)*avgSize*average)+(boss?boss.score:0);
+ return {level:n,tier:tier.tier,tierName:tier.name,endless,bossId,boss,
+  hearts:MAX_HEARTS,cover:BARRICADE_MAX,speed,hpScale,pool:tier.pool,sizes,
+  waveCount,minWaves:endless?ENDLESS_MIN_WAVES:null,
+  starScores:endless?null:[Math.round(base*.6),Math.round(base*.95)],
+  starWaves:endless?[ENDLESS_MIN_WAVES,ENDLESS_MIN_WAVES+3,ENDLESS_MIN_WAVES+6]:null,
+  hazards:[...tier.hazards],crates:tier.crates,meteors:tier.meteors,
+  spawnGapMs:Math.max(460,760-tier.tier*40-position*10)};
+}
+
+function weightedType(pool,picked,random){
+ const counts={};
+ for(const type of picked)counts[type]=(counts[type]||0)+1;
+ const options=pool.filter(([type,cap])=>counts[type]<Math.min(cap,TYPE_CAPS[type]??99));
+ if(!options.length)return 'spider';
+ const total=options.reduce((sum,[,cap])=>sum+cap,0);
+ let roll=random()*total;
+ for(const [type,cap] of options){roll-=cap;if(roll<=0)return type;}
+ return options.at(-1)[0];
+}
+function pickLanes(count,random){
+ const lanes=[0,1,2,3,4];
+ for(let i=lanes.length-1;i>0;i--){const j=Math.floor(random()*(i+1));[lanes[i],lanes[j]]=[lanes[j],lanes[i]];}
+ return Array.from({length:count},(_,i)=>lanes[i%lanes.length]);
+}
+function schedule(list,config,random,offset=0){
+ const squadMax=config.tier>=4?3:config.tier>=2?2:1;
+ const enemies=[];let at=offset;
+ for(let i=0;i<list.length;){
+  const size=1+Math.floor(random()*squadMax);
+  const squad=list.slice(i,i+size);i+=size;
+  const lanes=pickLanes(squad.length,random);
+  squad.forEach((type,j)=>enemies.push({type,at:Math.round(at+j*140),lane:lanes[j]}));
+  at+=config.spawnGapMs+Math.round(random()*240);
+ }
+ return enemies;
+}
+// Waves are generated from the tier pool with seeded randomness, so a run can
+// be replayed and tested deterministically without per-level scripts.
+export function buildWave(level,index,random=Math.random,config=levelConfig(level)){
+ const size=config.sizes[Math.min(index,config.sizes.length-1)];
+ const bossWave=config.endless?index>0&&(index+1)%5===0
+  :config.waveCount!==null&&index===config.waveCount-1&&!!config.boss;
+ if(bossWave){
+  let bossDef=config.boss;
+  if(!bossDef||config.endless){
+   const id=BOSS_ORDER[Math.floor(index/5)%BOSS_ORDER.length];
+   const boost=1+Math.floor(index/5)*.22;
+   bossDef={...BOSSES[id],hp:Math.round(BOSSES[id].hp*boost),armour:Math.round(BOSSES[id].armour*boost),
+    score:Math.round(BOSSES[id].score*boost)};
+  }
+  const escorts=[];
+  for(let i=0;i<Math.min(3,1+Math.floor(index/3));i++)escorts.push(weightedType(config.pool,escorts,random));
+  return {index,boss:true,bossDef,enemies:[{type:'boss',at:400,lane:2},...schedule(escorts,config,random,1500)]};
+ }
+ const picked=[];
+ for(let i=0;i<size;i++)picked.push(weightedType(config.pool,picked,random));
+ return {index,boss:false,bossDef:null,enemies:schedule(picked,config,random)};
+}
+export function levelPlan(level,random=Math.random){
+ const config=levelConfig(level);
+ const waves=[];
+ if(!config.endless)for(let i=0;i<config.waveCount;i++)waves.push(buildWave(level,i,random,config));
+ return {config,waves};
+}
+
+export function hashString(text){
+ let hash=2166136261;
+ for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,16777619);}
+ return hash>>>0;
+}
+export function seededRandom(seed=1){
+ let state=(typeof seed==='string'?hashString(seed):Math.floor(Math.abs(Number(seed)||1)))>>>0||1;
+ return ()=>{
+  state=(Math.imul(state,1664525)+1013904223)>>>0;
+  return state/4294967296;
+ };
+}
+export function seededPick(list,seed,count){
+ const items=[...list],random=seededRandom(seed);
+ for(let i=items.length-1;i>0;i--){
+  const j=Math.floor(random()*(i+1));
+  [items[i],items[j]]=[items[j],items[i]];
+ }
+ return items.slice(0,count);
+}
+function validDate(date){
+ const value=date instanceof Date?date:new Date(date);
+ return Number.isFinite(value.getTime())?value:new Date();
+}
+export function dayKey(date=new Date()){
+ return validDate(date).toISOString().slice(0,10);
+}
+// ISO-8601 week key, matching Postgres `to_char(now(), 'IYYY-"W"IW')`.
+export function weekKey(date=new Date()){
+ const d=validDate(date);
+ const target=new Date(Date.UTC(d.getUTCFullYear(),d.getUTCMonth(),d.getUTCDate()));
+ target.setUTCDate(target.getUTCDate()+4-(target.getUTCDay()||7));
+ const start=new Date(Date.UTC(target.getUTCFullYear(),0,1));
+ const week=Math.ceil(((target-start)/86400000+1)/7);
+ return `${target.getUTCFullYear()}-W${String(week).padStart(2,'0')}`;
+}
+
+// Period missions rotate deterministically from the date, so every device and
+// the Supabase claim function agree on what today's three missions are.
+export const DAILY_MISSIONS=[
+ {id:'spiders25',title:'Destroy 25 ice spiders',metric:'spiders',target:25,xp:60},
+ {id:'intercept5',title:'Intercept 5 incoming bombs',metric:'bombsIntercepted',target:5,xp:70},
+ {id:'flawless1',title:'Complete a level without losing cover',metric:'flawless',target:1,xp:80},
+ {id:'slingboss',title:'Defeat a boss with the Classic Slingshot',metric:'slingshotBoss',target:1,xp:100},
+ {id:'waves12',title:'Survive 12 waves',metric:'waves',target:12,xp:70},
+ {id:'crates4',title:'Open 4 mystery crates',metric:'crates',target:4,xp:60},
+ {id:'meteors5',title:'Shatter 5 falling meteors',metric:'meteors',target:5,xp:70},
+ {id:'score2500',title:'Score 2,500 in a single level',metric:'bestScore',target:2500,xp:80},
+ {id:'freeze10',title:'Freeze 10 enemies with the Cryo Launcher',metric:'frozen',target:10,xp:70},
+ {id:'streak12',title:'Reach a 12 kill streak',metric:'streak',target:12,xp:70},
+ {id:'endless6',title:'Survive 6 waves in Endless Storm',metric:'endlessWaves',target:6,xp:90},
+ {id:'ufos4',title:'Destroy 4 flying saucers',metric:'ufos',target:4,xp:70},
+];
+export const WEEKLY_CHALLENGES=[
+ {id:'weeklyEnemies150',title:'Defeat 150 enemies this week',metric:'enemies',target:150,xp:250},
+ {id:'weeklyBosses3',title:'Defeat 3 bosses this week',metric:'bosses',target:3,xp:300},
+ {id:'weeklyWins8',title:'Complete 8 levels this week',metric:'won',target:8,xp:280},
+ {id:'weeklyScore12000',title:'Score 12,000 points this week',metric:'score',target:12000,xp:280},
+ {id:'weeklyUfos8',title:'Destroy 8 flying saucers this week',metric:'ufos',target:8,xp:260},
+ {id:'weeklyFlawless3',title:'Clear 3 levels without losing cover',metric:'flawless',target:3,xp:300},
+ {id:'weeklyIntercept12',title:'Intercept 12 bombs this week',metric:'bombsIntercepted',target:12,xp:280},
+ {id:'weeklyWaves40',title:'Survive 40 waves this week',metric:'waves',target:40,xp:280},
+];
+// Summed counters accumulate across runs; max counters keep the best single run.
+export const COUNTER_MODES={
+ enemies:'sum',spiders:'sum',stalkers:'sum',armoured:'sum',bombers:'sum',brutes:'sum',snipers:'sum',
+ ufos:'sum',drones:'sum',meteors:'sum',bosses:'sum',bombsIntercepted:'sum',crates:'sum',
+ waves:'sum',frozen:'sum',shattered:'sum',flawless:'sum',slingshotBoss:'sum',won:'sum',
+ score:'sum',nukes:'sum',bonus:'sum',traps:'sum',damageTaken:'sum',
+ bestScore:'max',streak:'max',endlessWaves:'max',
+};
+export const COUNTER_KEYS=Object.keys(COUNTER_MODES);
+export function periodSpec(kind,date=new Date()){
+ if(kind==='weekly')return {kind,period:weekKey(date),templates:WEEKLY_CHALLENGES,count:3};
+ return {kind:'daily',period:dayKey(date),templates:DAILY_MISSIONS,count:3};
+}
+export function missionsFor(kind,date=new Date()){
+ const {period,templates,count}=periodSpec(kind,date);
+ return seededPick(templates,`${kind}:${period}`,count).map(template=>({...template,kind,period,key:`${period}:${template.id}`}));
+}
+export function missionById(id){return [...DAILY_MISSIONS,...WEEKLY_CHALLENGES].find(entry=>entry.id===id)||null;}
+
+export const ACHIEVEMENTS=[
+ {id:'first_snow',title:'First Snow',desc:'Complete level 1',goal:1,value:p=>Math.min(1,p.highestLevel)},
+ {id:'sharpshooter',title:'Sharpshooter',desc:'Land 80% of 100+ shots',goal:1,value:p=>p.shots>=100&&p.accuracy>=.8?1:0},
+ {id:'storm_survivor',title:'Storm Survivor',desc:'Complete level 10',goal:10,value:p=>Math.min(10,p.highestLevel)},
+ {id:'boss_breaker',title:'Boss Breaker',desc:'Defeat 5 bosses',goal:5,value:p=>Math.min(5,p.bosses)},
+ {id:'ufo_hunter',title:'UFO Hunter',desc:'Destroy 10 flying saucers',goal:10,value:p=>Math.min(10,p.ufos)},
+ {id:'chain_reaction',title:'Chain Reaction',desc:'Intercept 25 bombs',goal:25,value:p=>Math.min(25,p.bombsIntercepted)},
+ {id:'untouched',title:'Untouched',desc:'Clear 5 levels without losing cover',goal:5,value:p=>Math.min(5,p.flawless)},
+ {id:'combo',title:'Avalanche Combo',desc:'Reach a 25 kill streak',goal:25,value:p=>Math.min(25,p.streak)},
+ {id:'arsenal',title:'Fully Loaded',desc:'Unlock all six weapons',goal:6,value:p=>p.weaponsUnlocked},
+ {id:'frost_master',title:'Frost Master',desc:'Complete level 20',goal:20,value:p=>Math.min(20,p.highestLevel)},
+ {id:'beyond_storm',title:'Beyond the Storm',desc:'Complete an Endless Storm level',goal:1,value:p=>Math.min(1,p.endlessWins)},
+ {id:'long_haul',title:'Long Haul',desc:'Survive 5 minutes in one level',goal:300000,value:p=>Math.min(300000,p.survivalMs)},
+];
+

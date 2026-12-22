@@ -1,0 +1,697 @@
+import {it,expect} from 'vitest';
+import {
+ createRun,fire,fireBlock,weaponStatus,aimPath,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
+ damageCover,detonateBomb,detonateNuke,triggerHazard,advanceEnemy,tick,runSummary,retreat,canRetreat,
+ eventsSince,spawnEnemy,spawnBomb,spawnCrate,spawnBonus,
+} from './frostSiegeEngine.js';
+import {
+ WEAPONS,ENEMIES,HAZARDS,CRATE_REWARDS,BONUS,FIELD,LANES,MAX_HEARTS,BARRICADE_MAX,
+ levelConfig,levelPlan,buildWave,seededRandom,bossForLevel,missionsFor,rankForXp,runXp,
+ unlockedWeaponIds,WEAPON_IDS,ACHIEVEMENTS,COUNTER_KEYS,
+} from './frostSiegeDefs.js';
+
+// Coarse aim solver: enough to land a shot in tests without copying the bot.
+function pullFor(state,target,heldMs=0){
+ let best=null;
+ for(let px=-48;px<=48;px+=4)for(let py=20;py<=150;py+=6){
+  const {points}=aimPath(state,{x:px,y:py},heldMs);
+  for(const point of points){
+   const gap=Math.hypot(point.x-target.x,point.y-target.y);
+   if(!best||gap<best.gap)best={gap,pull:{x:px,y:py,heldMs}};
+  }
+ }
+ return best.pull;
+}
+
+function shoot(state,target,heldMs=0){
+ const pull=pullFor(state,target,heldMs);
+ return {result:fire(state,pull),pull};
+}
+
+// Kill everything as it appears so waves advance quickly to a real victory.
+function clearRun(state,limit=6000){
+ for(let step=0;step<limit&&state.status==='playing';step++){
+  tick(state,40);
+  for(const enemy of state.enemies)if(!enemy.dead)killEnemy(state,enemy);
+ }
+ return state;
+}
+
+// Same, but stops the moment the active wave has been cleared.
+function runWave(state,limit=4000){
+ for(let step=0;step<limit&&state.status==='playing';step++){
+  tick(state,40);
+  for(const enemy of state.enemies)if(!enemy.dead)killEnemy(state,enemy);
+  if(state.waveIndex>=0&&!state.waveActive)return state;
+ }
+ return state;
+}
+
+// Advance the clock while keeping the field clear of attackers.
+function advance(state,ms){
+ const until=state.time+ms;
+ while(state.time<until&&state.status==='playing'){
+  tick(state,40);
+  for(const enemy of state.enemies)if(!enemy.dead)killEnemy(state,enemy);
+ }
+ return state;
+}
+
+function types(state){return state.events.map(event=>event.type);}
+
+it('builds a run from level data and the chosen weapon',()=>{
+ const run=createRun({level:1,weapon:'slingshot',seed:7});
+ expect(run.status).toBe('playing');
+ expect(run.hearts).toBe(MAX_HEARTS);
+ expect(run.cover).toBe(BARRICADE_MAX);
+ expect(run.waves).toHaveLength(3);
+ expect(run.waveIndex).toBe(-1);
+ expect(Object.keys(run.counters).sort()).toEqual([...COUNTER_KEYS].sort());
+ expect(createRun({level:3,weapon:'rifle',seed:1}).weaponState).toMatchObject({magazine:8,reserve:24,charges:0});
+ expect(createRun({level:3,weapon:'cryo',seed:1}).weaponState.charges).toBe(WEAPONS.cryo.charges);
+ expect(createRun({level:3,weapon:'nuke',seed:1}).weaponState.charges).toBe(1);
+});
+
+it('plays the same seed to the same run',()=>{
+ const script=[{x:0,y:110,heldMs:0},{x:24,y:90,heldMs:700},{x:-30,y:130,heldMs:1600},{x:8,y:60,heldMs:2600}];
+ const a=createRun({level:7,weapon:'slingshot',seed:1234});
+ const b=createRun({level:7,weapon:'slingshot',seed:1234});
+ for(let step=0;step<600;step++){
+  tick(a,40);tick(b,40);
+  if(step%25===0&&!fireBlock(a)){const pull=script[(step/25)%script.length];fire(a,pull);fire(b,pull);}
+ }
+ expect(a.time).toBe(b.time);
+ expect(a.score).toBe(b.score);
+ expect(a.kills).toBe(b.kills);
+ expect(a.enemies.map(enemy=>[enemy.type,Math.round(enemy.x),Math.round(enemy.y)])).toEqual(
+  b.enemies.map(enemy=>[enemy.type,Math.round(enemy.x),Math.round(enemy.y)]));
+ expect(a.objects.map(object=>object.kind)).toEqual(b.objects.map(object=>object.kind));
+ expect(types(a)).toEqual(types(b));
+});
+
+it('splits a long frame into the same 40 ms steps',()=>{
+ const one=createRun({level:4,weapon:'avalanche',seed:9});
+ const three=createRun({level:4,weapon:'avalanche',seed:9});
+ tick(one,600);
+ for(let i=0;i<15;i++)tick(three,40);
+ expect(one.time).toBe(three.time);
+ expect(one.score).toBe(three.score);
+ expect(one.waveIndex).toBe(three.waveIndex);
+ expect(one.enemies.length).toBe(three.enemies.length);
+ expect(tick(one,0)).toBe(one);
+ expect(tick(one,-120).time).toBe(one.time);
+});
+
+it('ignores clock jumps once a run has finished',()=>{
+ const run=createRun({level:1,weapon:'slingshot',seed:3});
+ const time=run.time;
+ damageCover(run,MAX_HEARTS+BARRICADE_MAX+5);
+ expect(run.status).toBe('defeat');
+ expect(run.outcome).toBe('defeat');
+ tick(run,5000);
+ expect(run.time).toBe(time);
+ expect(fire(run,{x:0,y:120})).toEqual({ok:false,reason:'finished'});
+ expect(damageCover(run,1)).toBe(0);
+});
+
+it('runs the rifle magazine, reload and resupply',()=>{
+ const run=createRun({level:2,weapon:'rifle',seed:5});
+ run.nextWaveAt=Infinity;
+ for(let i=0;i<8;i++){
+  expect(fire(run,{x:0,y:90}).ok).toBe(true);
+  tick(run,160);
+ }
+ expect(run.weaponState.magazine).toBe(0);
+ expect(run.weaponState.reloadUntil).toBeGreaterThan(0);
+ expect(fireBlock(run)).toBe('reloading');
+ expect(fire(run,{x:0,y:90})).toEqual({ok:false,reason:'reloading'});
+ tick(run,WEAPONS.rifle.reloadMs+40);
+ expect(run.weaponState.magazine).toBe(8);
+ expect(run.weaponState.reserve).toBe(16);
+ expect(fireBlock(run)).toBeNull();
+ expect(weaponStatus(run).label).toBe('8 / 16');
+ // Clearing a wave hands a spent rifle a fresh magazine's worth of rounds.
+ const spent=createRun({level:2,weapon:'rifle',seed:5});
+ runWave(spent);
+ spent.weaponState.magazine=0;spent.weaponState.reserve=0;
+ for(let step=0;step<200&&spent.waveIndex<1;step++)tick(spent,40);
+ expect(spent.waveIndex).toBe(1);
+ expect(eventsSince(spent,-1).some(event=>event.type==='resupply')).toBe(true);
+ expect(spent.weaponState.reserve).toBe(WEAPONS.rifle.waveResupply);
+});
+
+it('trickles ammo back when a limited weapon runs dry',()=>{
+ const rifle=createRun({level:2,weapon:'rifle',seed:5});
+ rifle.nextWaveAt=Infinity;
+ rifle.weaponState.magazine=0;rifle.weaponState.reserve=0;
+ expect(fireBlock(rifle)).toBe('empty');
+ expect(fire(rifle,{x:0,y:90}).reason).toBe('empty');
+ tick(rifle,WEAPONS.rifle.trickleMs+80);
+ expect(rifle.weaponState.reserve).toBe(1);
+ expect(types(rifle)).toContain('ammoDrop');
+ expect(fire(rifle,{x:0,y:90})).toEqual({ok:false,reason:'reloading'});
+ tick(rifle,WEAPONS.rifle.reloadMs+40);
+ expect(rifle.weaponState.magazine).toBe(1);
+ expect(rifle.weaponState.reserve).toBe(0);
+ const cryo=createRun({level:2,weapon:'cryo',seed:5});
+ cryo.nextWaveAt=Infinity;
+ cryo.weaponState.charges=0;
+ expect(fire(cryo,{x:0,y:90}).reason).toBe('empty');
+ tick(cryo,WEAPONS.cryo.trickleMs+80);
+ expect(cryo.weaponState.charges).toBe(1);
+ expect(types(cryo)).toContain('ammoDrop');
+ const nuke=createRun({level:2,weapon:'nuke',seed:5});
+ nuke.nextWaveAt=Infinity;
+ expect(fire(nuke,{})).toEqual({ok:true,nuke:true});
+ expect(nuke.weaponState.charges).toBe(0);
+ tick(nuke,WEAPONS.nuke.cooldownMs+80);
+ expect(fire(nuke,{})).toEqual({ok:false,reason:'empty'});
+ tick(nuke,WEAPONS.nuke.trickleMs+80);
+ expect(nuke.weaponState.charges).toBe(1);
+});
+
+it('cools the avalanche cannon and forces a vent at full heat',()=>{
+ const run=createRun({level:2,weapon:'avalanche',seed:11});
+ run.nextWaveAt=Infinity;
+ const shotsToVent=Math.ceil(100/WEAPONS.avalanche.heatPerShot);
+ for(let i=0;i<shotsToVent;i++){
+  run.weaponState.readyAt=0;
+  expect(fire(run,{x:0,y:60}).ok).toBe(true);
+ }
+ expect(run.weaponState.heat).toBe(100);
+ expect(run.weaponState.overheatedUntil).toBeGreaterThan(0);
+ expect(run.weaponState.readyAt).toBeGreaterThan(0);
+ expect(fireBlock(run)).toBe('cooldown');
+ run.weaponState.readyAt=0;
+ expect(fireBlock(run)).toBe('overheated');
+ expect(weaponStatus(run).label).toBe('Venting…');
+ expect(fire(run,{x:0,y:60})).toEqual({ok:false,reason:'overheated'});
+ tick(run,WEAPONS.avalanche.overheatMs+80);
+ expect(run.weaponState.heat).toBe(0);
+ expect(types(run)).toContain('vented');
+ expect(fireBlock(run)).toBeNull();
+ const cooled=createRun({level:2,weapon:'avalanche',seed:11});
+ cooled.nextWaveAt=Infinity;
+ fire(cooled,{x:0,y:60});
+ const heat=cooled.weaponState.heat;
+ tick(cooled,500);
+ expect(cooled.weaponState.heat).toBeLessThan(heat);
+ expect(cooled.weaponState.heat).toBeCloseTo(heat-WEAPONS.avalanche.coolPerSecond*.5,1);
+});
+
+it('re-cocks the breaker between fans',()=>{
+ const run=createRun({level:2,weapon:'breaker',seed:12});
+ expect(fire(run,{x:0,y:80}).ok).toBe(true);
+ expect(fireBlock(run)).toBe('cooldown');
+ expect(fire(run,{x:0,y:80}).reason).toBe('cooldown');
+ tick(run,WEAPONS.breaker.cooldownMs+40);
+ expect(fireBlock(run)).toBeNull();
+ expect(weaponStatus(run).kind).toBe('fan');
+});
+
+it('applies each damage type to armour differently',()=>{
+ const fresh=()=>{
+  const run=createRun({level:6,weapon:'slingshot',seed:2});
+  const enemy=spawnEnemy(run,'armoured',1);
+  enemy.x=LANES[1];enemy.y=200;enemy.hp=3;enemy.maxHp=3;enemy.armour=6;enemy.maxArmour=6;
+  return {run,enemy};
+ };
+ const impact=fresh();
+ expect(damageEnemy(impact.run,impact.enemy,{damage:2,damageType:'impact'})).toMatchObject({blocked:true,killed:false});
+ expect(impact.enemy.armour).toBe(4);
+ expect(impact.enemy.hp).toBe(3);
+ const pierce=fresh();
+ damageEnemy(pierce.run,pierce.enemy,{damage:2,damageType:'pierce'});
+ expect(pierce.enemy.hp).toBe(1);
+ expect(pierce.enemy.armour).toBe(5);
+ const shatter=fresh();
+ damageEnemy(shatter.run,shatter.enemy,{damage:2,damageType:'shatter'});
+ expect(shatter.enemy.armour).toBe(2);
+ expect(shatter.enemy.hp).toBe(3);
+ const blast=fresh();
+ damageEnemy(blast.run,blast.enemy,{damage:3,damageType:'blast'});
+ expect(blast.enemy.armour).toBe(3);
+ expect(blast.enemy.hp).toBe(0);
+ expect(blast.enemy.dead).toBe(true);
+ const spill=fresh();
+ spill.enemy.armour=1;
+ damageEnemy(spill.run,spill.enemy,{damage:3,damageType:'impact'});
+ expect(spill.enemy.armour).toBe(0);
+ expect(spill.enemy.hp).toBe(1);
+ expect(types(spill.run)).toContain('armourBroken');
+});
+
+it('multiplies damage for crits and frozen targets',()=>{
+ const run=createRun({level:6,weapon:'slingshot',seed:2});
+ const crit=spawnEnemy(run,'armoured',1);
+ crit.y=200;
+ damageEnemy(run,crit,{damage:2,damageType:'impact',crit:true});
+ expect(crit.armour).toBe(3);
+ const chilled=spawnEnemy(run,'armoured',2);
+ chilled.y=200;
+ freezeEnemy(run,chilled,1000);
+ damageEnemy(run,chilled,{damage:2,damageType:'impact'});
+ expect(chilled.armour).toBe(3);
+ const both=spawnEnemy(run,'armoured',3);
+ both.y=200;
+ freezeEnemy(run,both,1000);
+ damageEnemy(run,both,{damage:2,damageType:'impact',crit:true});
+ expect(both.armour).toBe(1.5);
+ expect(run.counters.frozen).toBe(2);
+});
+
+it('scores frozen kills higher and counts them',()=>{
+ const run=createRun({level:2,weapon:'cryo',seed:4});
+ const spider=spawnEnemy(run,'spider',2);
+ spider.y=200;spider.hp=2;spider.maxHp=2;spider.armour=0;spider.maxArmour=0;
+ freezeEnemy(run,spider,1000);
+ const outcome=damageEnemy(run,spider,{damage:2,damageType:'frost'});
+ expect(outcome.killed).toBe(true);
+ expect(outcome.score).toBe(Math.round(ENEMIES.spider.score*1.5));
+ expect(run.counters.shattered).toBe(1);
+ expect(run.counters.spiders).toBe(1);
+ expect(run.counters.enemies).toBe(1);
+ const streak=createRun({level:2,weapon:'slingshot',seed:4});
+ streak.combo=8;
+ const plain=spawnEnemy(streak,'spider',2);
+ plain.y=200;
+ expect(killEnemy(streak,plain).score).toBe(ENEMIES.spider.score*3);
+ expect(streak.counters.spiders).toBe(1);
+});
+
+it('chains nearby bombs, damages cover once and opens crates',()=>{
+ const run=createRun({level:6,weapon:'slingshot',seed:8});
+ run.nextWaveAt=Infinity;
+ const first=spawnBomb(run,{x:120,y:300,targetX:120,damage:1});
+ const second=spawnBomb(run,{x:150,y:310,targetX:150,damage:1});
+ const crate=spawnCrate(run);
+ crate.x=140;crate.y=320;
+ const enemy=spawnEnemy(run,'armoured',2);
+ enemy.x=130;enemy.y=300;enemy.hp=3;enemy.maxHp=3;enemy.armour=6;enemy.maxArmour=6;
+ run.random=()=>0;
+ const cover=run.cover;
+ expect(detonateBomb(run,first,{intercepted:false})).toBe(0);
+ expect(first.dead).toBe(true);
+ expect(second.dead).toBe(true);
+ expect(crate.dead).toBe(true);
+ expect(enemy.dead).toBe(true);
+ expect(run.cover).toBe(cover-1);
+ expect(run.score).toBe(60*(1+1)+CRATE_REWARDS.ammo.score+ENEMIES.armoured.score);
+ expect(run.counters.bombsIntercepted).toBe(1);
+ expect(run.counters.crates).toBe(1);
+ const blasts=run.events.filter(event=>event.type==='bombBlast');
+ expect(blasts.map(event=>event.chain)).toEqual([0,1]);
+ expect(blasts[1]).toMatchObject({intercepted:true,points:120});
+});
+
+it('opens supply crates with weighted rewards',()=>{
+ const run=createRun({level:6,weapon:'rifle',seed:16});
+ run.nextWaveAt=Infinity;
+ const crate=spawnCrate(run);
+ crate.x=100;crate.y=200;
+ run.random=()=>0;
+ run.weaponState.magazine=3;run.weaponState.reserve=0;
+ detonateNuke(run);
+ expect(crate.dead).toBe(true);
+ expect(run.weaponState.reserve).toBe(WEAPONS.rifle.magazine);
+ expect(run.counters.crates).toBe(1);
+ expect(run.score).toBe(CRATE_REWARDS.ammo.score);
+ const trapped=createRun({level:6,weapon:'rifle',seed:16});
+ trapped.nextWaveAt=Infinity;
+ const trap=spawnCrate(trapped);
+ trap.x=100;trap.y=200;
+ trapped.random=()=>.99;
+ detonateNuke(trapped);
+ expect(trap.dead).toBe(true);
+ expect(trapped.counters.traps).toBe(1);
+ expect(trapped.cover).toBe(BARRICADE_MAX-1);
+ expect(trapped.score).toBe(0);
+ expect(trapped.events.find(event=>event.type==='crate').effect).toBe('trap');
+});
+
+it('detonates the frost nuke across the field and spares the barricade',()=>{
+ const run=createRun({level:10,weapon:'nuke',seed:14});
+ run.nextWaveAt=Infinity;
+ const boss=spawnEnemy(run,'boss',2,{bossDef:run.config.boss});
+ const brute=spawnEnemy(run,'brute',3);
+ brute.y=180;brute.hp=8;brute.maxHp=8;brute.armour=8;brute.maxArmour=8;
+ const spider=spawnEnemy(run,'spider',0);
+ spider.y=120;spider.hp=2;spider.maxHp=2;spider.armour=0;spider.maxArmour=0;
+ const bomb=spawnBomb(run,{x:100,y:260,targetX:100,damage:1});
+ const crate=spawnCrate(run);
+ crate.x=200;crate.y=240;
+ run.random=()=>0;
+ const cover=run.cover;
+ expect(fire(run,{})).toEqual({ok:true,nuke:true});
+ expect(types(run)).toContain('nuke');
+ expect(run.counters.nukes).toBe(1);
+ expect(run.cover).toBe(cover);
+ expect(spider.dead).toBe(true);
+ expect(brute.dead).toBe(true);
+ expect(bomb.dead).toBe(true);
+ expect(crate.dead).toBe(true);
+ // 14 boss damage is multiplied by the 1.5 brittle bonus and armour soaks 12.
+ expect(boss.frozenUntil).toBeGreaterThan(0);
+ expect(boss.armour).toBe(0);
+ expect(boss.hp).toBe(30-(14*1.5*2-12)/2);
+ expect(boss.dead).not.toBe(true);
+ expect(run.status).toBe('playing');
+});
+
+it('sends a friend bonus across the field for points',()=>{
+ const run=createRun({level:4,weapon:'slingshot',seed:6,people:[{name:'Ada',userId:'u-ada'}]});
+ run.nextWaveAt=Infinity;
+ const bonus=spawnBonus(run);
+ expect(bonus.name).toBe('Ada');
+ bonus.x=FIELD.width/2;bonus.baseY=200;bonus.y=200;
+ const result=fire(run,{x:0,y:120});
+ expect(result.hit).toBe(true);
+ expect(bonus.dead).toBe(true);
+ expect(run.score).toBe(BONUS.score);
+ expect(run.counters.bonus).toBe(1);
+ expect(types(run)).toContain('bonus');
+});
+
+it('warns, drifts shots, then lifts a blizzard',()=>{
+ const run=createRun({level:11,weapon:'slingshot',seed:31});
+ const calm=createRun({level:11,weapon:'slingshot',seed:31});
+ const pull={x:0,y:120};
+ expect(triggerHazard(run,'blizzard')).toBe(true);
+ expect(triggerHazard(run,'blizzard')).toBe(false);
+ expect(run.hazard).toMatchObject({type:'blizzard',phase:'warn'});
+ expect(windDrift(run)).toBe(0);
+ expect(aimPath(run,pull).points[40].x).toBeCloseTo(aimPath(calm,pull).points[40].x,5);
+ advance(run,HAZARDS.blizzard.warnMs+40);
+ expect(run.hazard.phase).toBe('active');
+ expect(windDrift(run)).toBe(run.hazard.wind);
+ const drift=aimPath(run,pull).points[40].x-aimPath(calm,pull).points[40].x;
+ expect(Math.sign(drift)).toBe(run.hazard.wind);
+ expect(Math.abs(drift)).toBeGreaterThan(8);
+ expect(types(run)).toContain('hazard');
+ advance(run,HAZARDS.blizzard.durationMs+80);
+ expect(run.hazard).toBeNull();
+ expect(windDrift(run)).toBe(0);
+ expect(aimPath(run,pull).points[40].x).toBeCloseTo(aimPath(calm,pull).points[40].x,5);
+});
+
+it('drops an avalanche when the plug survives and stops it when the plug breaks',()=>{
+ const run=createRun({level:16,weapon:'slingshot',seed:33});
+ expect(triggerHazard(run,'avalanche')).toBe(true);
+ const plug=run.objects.find(object=>object.kind==='plug');
+ expect(plug).toBeTruthy();
+ expect(plug.hp).toBe(HAZARDS.avalanche.plugHp);
+ expect(plug.x).toBe(LANES[run.hazard.lane]);
+ const doomed=spawnEnemy(run,'spider',run.hazard.lane);
+ doomed.y=140;doomed.hp=2;doomed.maxHp=2;
+ const cover=run.cover;
+ advance(run,HAZARDS.avalanche.warnMs+80);
+ expect(run.hazard).toBeNull();
+ expect(run.cover).toBe(cover-HAZARDS.avalanche.damage);
+ expect(doomed.dead).toBe(true);
+ expect(run.objects.some(object=>object.kind==='plug')).toBe(false);
+ expect(types(run)).toContain('avalanche');
+ const saved=createRun({level:16,weapon:'nuke',seed:33});
+ expect(triggerHazard(saved,'avalanche')).toBe(true);
+ const before=saved.score;
+ expect(fire(saved,{})).toEqual({ok:true,nuke:true});
+ expect(saved.hazard).toBeNull();
+ expect(types(saved)).toContain('avalancheStopped');
+ expect(saved.score-before).toBe(200);
+ advance(saved,HAZARDS.avalanche.warnMs+80);
+ expect(saved.cover).toBe(BARRICADE_MAX);
+});
+
+it('leaves off-screen enemies alone until they step onto the field',()=>{
+ const run=createRun({level:11,weapon:'cryo',seed:51});
+ run.nextWaveAt=Infinity;
+ const visible=spawnEnemy(run,'spider',2);
+ visible.x=LANES[2];visible.y=40;visible.hp=2;visible.maxHp=2;
+ const hidden=spawnEnemy(run,'spider',1);
+ hidden.x=LANES[1];hidden.y=-10;hidden.hp=2;hidden.maxHp=2;
+ expect(fire(run,{x:0,y:120}).ok).toBe(true);
+ expect(visible.frozenUntil).toBeGreaterThan(0);
+ expect(hidden.frozenUntil).toBe(0);
+ expect(run.counters.frozen).toBe(1);
+});
+
+it('holds a frozen enemy in place until the cold wears off',()=>{
+ const run=createRun({level:2,weapon:'cryo',seed:4});
+ const enemy=spawnEnemy(run,'spider',2);
+ enemy.y=200;enemy.hp=2;enemy.maxHp=2;
+ freezeEnemy(run,enemy,800);
+ advanceEnemy(run,enemy,40);
+ expect(enemy.state).toBe('frozen');
+ expect(enemy.y).toBe(200);
+ run.time=900;
+ advanceEnemy(run,enemy,40);
+ expect(enemy.state).toBe('approach');
+ expect(enemy.y).toBeGreaterThan(200);
+ expect(enemy.dead).not.toBe(true);
+});
+
+it('lands a solved gold shot, chills the target and counts accuracy',()=>{
+ const run=createRun({level:6,weapon:'slingshot',seed:61});
+ run.nextWaveAt=Infinity;
+ const enemy=spawnEnemy(run,'spider',2);
+ enemy.y=230;enemy.hp=10;enemy.maxHp=10;enemy.armour=0;enemy.maxArmour=0;
+ const {result,pull}=shoot(run,{x:enemy.x,y:enemy.y},2500);
+ expect(pull.heldMs).toBe(2500);
+ expect(result).toMatchObject({ok:true,hit:true});
+ expect(run.shots).toBe(1);
+ expect(run.hits).toBe(1);
+ expect(run.misses).toBe(0);
+ expect(run.streak).toBe(0);
+ expect(run.combo).toBe(1);
+ expect(run.maxCombo).toBe(1);
+ expect(enemy.frozenUntil).toBeGreaterThan(0);
+ expect(enemy.hp).toBeLessThan(10);
+ expect(enemy.hp).toBeGreaterThan(0);
+ expect(run.counters.frozen).toBe(1);
+ expect(types(run)).toContain('frozen');
+ expect(types(run)).toContain('hit');
+});
+
+it('refills limited ammo without overfilling',()=>{
+ const rifle=createRun({level:7,weapon:'rifle',seed:3});
+ const ws=rifle.weaponState;
+ ws.reserve=0;ws.magazine=0;ws.reloadUntil=999;
+ expect(refillWeapon(rifle)).toBe(true);
+ expect(ws.reserve).toBe(WEAPONS.rifle.magazine);
+ expect(ws.reloadUntil).toBe(0);
+ ws.magazine=0;ws.reserve=WEAPONS.rifle.reserve;
+ expect(refillWeapon(rifle,{full:true})).toBe(true);
+ expect(ws.reserve).toBe(WEAPONS.rifle.reserve);
+ ws.magazine=WEAPONS.rifle.magazine;
+ expect(refillWeapon(rifle)).toBe(false);
+ const cryo=createRun({level:7,weapon:'cryo',seed:3});
+ cryo.weaponState.charges=0;
+ expect(refillWeapon(cryo)).toBe(true);
+ expect(cryo.weaponState.charges).toBe(2);
+ cryo.weaponState.charges=WEAPONS.cryo.charges;
+ expect(refillWeapon(cryo)).toBe(false);
+ cryo.weaponState.charges=WEAPONS.cryo.charges-1;
+ expect(refillWeapon(cryo,{full:true})).toBe(true);
+ expect(cryo.weaponState.charges).toBe(WEAPONS.cryo.charges);
+ const nuke=createRun({level:7,weapon:'nuke',seed:3});
+ nuke.weaponState.charges=0;
+ expect(refillWeapon(nuke)).toBe(true);
+ expect(nuke.weaponState.charges).toBe(1);
+ expect(refillWeapon(nuke)).toBe(false);
+ expect(refillWeapon(createRun({level:7,weapon:'slingshot',seed:3}))).toBe(false);
+});
+
+it('walks a boss through its phases, summons and strikes',()=>{
+ const run=createRun({level:5,weapon:'slingshot',seed:51});
+ const boss=spawnEnemy(run,'boss',2,{bossDef:run.config.boss});
+ boss.y=200;
+ expect(boss.kind).toBe('boss');
+ expect(boss.phaseIndex).toBe(0);
+ expect(boss.name).toBe('Frost Queen');
+ expect(types(run)).toContain('bossSpawn');
+ const max=boss.maxHp;
+ boss.armour=2;
+ boss.hp=Math.floor(max*.66);
+ advanceEnemy(run,boss,40);
+ expect(boss.phaseIndex).toBe(1);
+ expect(types(run)).toContain('bossPhase');
+ expect(boss.armour).toBe(6);
+ expect(boss.maxArmour).toBe(8);
+ expect(boss.speed).toBe(10);
+ expect(boss.attackIndex).toBe(0);
+ expect(boss.state).toBe('approach');
+ expect(boss.nextAttackAt).toBe(run.time+900);
+ run.time=boss.nextAttackAt;
+ advanceEnemy(run,boss,40);
+ expect(run.enemies.filter(enemy=>enemy.type==='stalker')).toHaveLength(2);
+ expect(types(run)).toContain('summon');
+ run.time=boss.nextAttackAt;
+ advanceEnemy(run,boss,40);
+ expect(run.objects.filter(object=>object.kind==='bomb')).toHaveLength(2);
+ boss.hp=Math.floor(max*.33);
+ advanceEnemy(run,boss,40);
+ expect(boss.phaseIndex).toBe(2);
+ expect(boss.attackIndex).toBe(0);
+ expect(boss.state).toBe('approach');
+ run.time=boss.nextAttackAt;
+ advanceEnemy(run,boss,40);
+ expect(run.enemies.filter(enemy=>enemy.type==='bomber')).toHaveLength(2);
+ run.time=boss.nextAttackAt;
+ advanceEnemy(run,boss,40);
+ expect(boss.state).toBe('windup');
+ expect(boss.pendingAttack).toMatchObject({damage:2});
+ const cover=run.cover;
+ run.time=boss.strikeAt;
+ advanceEnemy(run,boss,40);
+ expect(run.cover).toBe(cover-2);
+ expect(boss.state).toBe('approach');
+ expect(boss.pendingAttack).toBeNull();
+ expect(types(run)).toContain('strike');
+});
+
+it('finishes a level with a victory summary and xp',()=>{
+ const run=createRun({level:1,weapon:'slingshot',seed:21});
+ clearRun(run);
+ expect(run.status).toBe('victory');
+ expect(run.wavesCleared).toBe(3);
+ const summary=runSummary(run);
+ expect(summary).toMatchObject({victory:true,outcome:'victory',level:1,waves:3,waveCount:3,stars:3,weapon:'slingshot'});
+ expect(summary.counters.won).toBe(1);
+ expect(summary.counters.flawless).toBe(1);
+ expect(summary.counters.waves).toBe(3);
+ expect(summary.counters.endlessWaves).toBe(0);
+ expect(summary.xp).toBe(runXp({score:run.score,waves:3,stars:3,victory:true}));
+ expect(summary.stars).toBe(run.score>=run.config.starScores[1]?3:run.score>=run.config.starScores[0]?2:1);
+ expect(types(run)).toContain('waveClear');
+ expect(types(run)).toContain('end');
+});
+
+it('grades level stars against the score thresholds',()=>{
+ const run=createRun({level:4,weapon:'slingshot',seed:23});
+ const [two,three]=run.config.starScores;
+ const grade=score=>{
+  run.status='victory';run.outcome='victory';run.score=score;
+  return runSummary(run);
+ };
+ expect(grade(0).stars).toBe(1);
+ expect(grade(two-1).stars).toBe(1);
+ expect(grade(two).stars).toBe(2);
+ expect(grade(three).stars).toBe(3);
+ expect(grade(three).xp).toBe(runXp({score:three,waves:0,stars:3,victory:true}));
+ const lost=createRun({level:4,weapon:'slingshot',seed:23});
+ damageCover(lost,BARRICADE_MAX+MAX_HEARTS);
+ const defeat=runSummary(lost);
+ expect(defeat).toMatchObject({victory:false,outcome:'defeat',stars:0});
+ expect(defeat.counters.won).toBe(0);
+ expect(defeat.xp).toBe(runXp({score:lost.score,waves:0,stars:0,victory:false}));
+});
+
+it('lets an endless run retreat only after the minimum waves',()=>{
+ const run=createRun({level:21,weapon:'slingshot',seed:41});
+ expect(run.config.endless).toBe(true);
+ expect(run.waves).toHaveLength(0);
+ expect(canRetreat(run)).toBe(false);
+ expect(retreat(run)).toEqual({ok:false,reason:'min-waves'});
+ expect(run.status).toBe('playing');
+ run.wavesCleared=run.config.minWaves;
+ expect(canRetreat(run)).toBe(true);
+ expect(retreat(run)).toEqual({ok:true});
+ expect(run.status).toBe('victory');
+ expect(run.retreated).toBe(true);
+ const summary=runSummary(run);
+ expect(summary).toMatchObject({endless:true,victory:true,retreated:true,waveCount:null,stars:1});
+ expect(summary.counters.endlessWaves).toBe(run.config.minWaves);
+ expect(summary.counters.won).toBe(1);
+ expect(retreat(run)).toEqual({ok:false,reason:'finished'});
+ const level=createRun({level:4,weapon:'slingshot',seed:41});
+ expect(canRetreat(level)).toBe(false);
+ expect(retreat(level)).toEqual({ok:false,reason:'not-endless'});
+ expect(level.status).toBe('playing');
+});
+
+it('starts endless waves on demand and adds a boss every fifth wave',()=>{
+ const run=createRun({level:21,weapon:'slingshot',seed:43});
+ const config=run.config;
+ const plain=buildWave(21,0,seededRandom('endless'),config);
+ expect(plain.boss).toBe(false);
+ expect(plain.bossDef).toBeNull();
+ expect(plain.enemies).toHaveLength(config.sizes[0]);
+ for(const entry of plain.enemies){
+  expect(entry.at).toBeGreaterThanOrEqual(0);
+  expect(entry.lane).toBeGreaterThanOrEqual(0);
+  expect(entry.lane).toBeLessThan(LANES.length);
+  expect(ENEMIES[entry.type]).toBeTruthy();
+ }
+ const boss=buildWave(21,4,seededRandom('endless'),config);
+ expect(boss.boss).toBe(true);
+ expect(boss.bossDef.name).toBe('Frost Queen');
+ expect(boss.enemies[0]).toMatchObject({type:'boss',lane:2});
+ expect(buildWave(21,9,seededRandom('endless'),config).bossDef.id).toBe('glacier_titan');
+ expect(types(run)).not.toContain('waveStart');
+ tick(run,940);
+ expect(run.waveIndex).toBe(0);
+ expect(types(run)).toContain('waveStart');
+});
+
+it('maps levels to bosses and plans',()=>{
+ expect(bossForLevel(1)).toBeNull();
+ expect(bossForLevel(5)).toBe('frost_queen');
+ expect(bossForLevel(10)).toBe('glacier_titan');
+ expect(bossForLevel(15)).toBe('sky_fortress');
+ expect(bossForLevel(20)).toBe('storm_hydra');
+ expect(bossForLevel(25)).toBe('frost_queen');
+ expect(bossForLevel(21)).toBeNull();
+ const plan=levelPlan(5,seededRandom(3));
+ expect(plan.waves).toHaveLength(3);
+ expect(plan.config.waveCount).toBe(3);
+ const last=plan.waves.at(-1);
+ expect(last.boss).toBe(true);
+ expect(last.bossDef.name).toBe('Frost Queen');
+ expect(last.enemies[0]).toMatchObject({type:'boss'});
+ expect(plan.waves.slice(0,-1).every(wave=>!wave.boss)).toBe(true);
+ const endless=levelConfig(21);
+ expect(endless).toMatchObject({endless:true,waveCount:null,starScores:null,minWaves:4,starWaves:[4,7,10]});
+ expect(endless.boss).toBeNull();
+ expect(levelConfig(1).starScores[0]).toBeLessThan(levelConfig(1).starScores[1]);
+ expect(levelConfig(30).boss.name).toBe('Glacier Titan');
+ expect(levelConfig(30).boss.hp).toBeGreaterThan(levelConfig(10).boss.hp);
+});
+
+it('builds identical waves from the same seed',()=>{
+ const a=levelPlan(12,seededRandom('daily-12'));
+ const b=levelPlan(12,seededRandom('daily-12'));
+ const c=levelPlan(12,seededRandom('other'));
+ expect(a).toEqual(b);
+ expect(JSON.stringify(a.waves)).not.toBe(JSON.stringify(c.waves));
+ expect(buildWave(12,1,seededRandom(99))).toEqual(buildWave(12,1,seededRandom(99)));
+});
+
+it('rotates missions deterministically and ranks by xp',()=>{
+ const day=new Date('2026-01-07T12:00:00Z');
+ const daily=missionsFor('daily',day);
+ expect(daily).toHaveLength(3);
+ expect(new Set(daily.map(mission=>mission.id)).size).toBe(3);
+ expect(daily).toEqual(missionsFor('daily',day));
+ expect(daily[0]).toMatchObject({kind:'daily',period:'2026-01-07'});
+ expect(daily[0].key).toBe(`2026-01-07:${daily[0].id}`);
+ expect(missionsFor('daily',new Date('2026-01-08T12:00:00Z'))[0].period).toBe('2026-01-08');
+ const weekly=missionsFor('weekly',day);
+ expect(weekly).toHaveLength(3);
+ expect(weekly[0].period).toBe('2026-W02');
+ expect(rankForXp(0)).toMatchObject({rank:1,name:'Snow Scout',next:220,progress:0});
+ expect(rankForXp(219).rank).toBe(1);
+ expect(rankForXp(220)).toMatchObject({rank:2,name:'Frost Cadet'});
+ expect(rankForXp(99999)).toMatchObject({rank:8,next:null,progress:1});
+ expect(unlockedWeaponIds(1)).toEqual(['slingshot']);
+ expect(unlockedWeaponIds(3)).toEqual(['slingshot','rifle','breaker']);
+ expect(unlockedWeaponIds(6)).toEqual(WEAPON_IDS);
+ expect(runXp({score:1000,waves:5,stars:3,victory:true})).toBe(120+40+75+20);
+ expect(runXp({score:1000,waves:5,stars:3,victory:true,firstClear:true})).toBe(120+40+75+50);
+ expect(runXp({})).toBe(0);
+ const arsenal=ACHIEVEMENTS.find(entry=>entry.id==='arsenal');
+ expect(arsenal.value({weaponsUnlocked:6})).toBe(arsenal.goal);
+ expect(arsenal.value({weaponsUnlocked:2})).toBe(2);
+ const sharpshooter=ACHIEVEMENTS.find(entry=>entry.id==='sharpshooter');
+ expect(sharpshooter.value({shots:99,accuracy:1})).toBe(0);
+ expect(sharpshooter.value({shots:100,accuracy:.8})).toBe(1);
+ expect(ACHIEVEMENTS.every(entry=>typeof entry.value==='function'&&entry.goal>0)).toBe(true);
+});
