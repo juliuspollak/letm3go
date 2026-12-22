@@ -1,6 +1,7 @@
 // Frost Siege catalogue. Weapons, enemies, bosses, hazards, rewards, tiers,
 // missions and achievements are described as data so the combat engine, the UI
 // and the Supabase functions read from one source of truth.
+export const RUN_LIMIT_MS=1800000;
 export const FIELD={width:360,height:520};
 export const LANES=[44,112,180,248,316];
 export const MAX_HEARTS=3;
@@ -28,7 +29,7 @@ export const WEAPONS={
  },
  breaker:{
   id:'breaker',name:'Ice Breaker',short:'Breaker',icon:'✦',tint:'#b8f4ff',kind:'fan',
-  charge:false,unlimited:true,cooldownMs:900,damage:1,damageType:'shatter',
+  charge:false,unlimited:true,cooldownMs:740,damage:2,damageType:'shatter',
   shards:3,spread:12,armourBonus:1.5,unlockRank:3,
   blurb:'Fires three ice shards in a fan. Shatters armour but needs a moment to re-cock.',
   stats:{power:3,speed:2,control:3},
@@ -42,7 +43,7 @@ export const WEAPONS={
  },
  cryo:{
   id:'cryo',name:'Cryo Launcher',short:'Cryo',icon:'✵',tint:'#a9f7ff',kind:'freeze',
-  charge:false,unlimited:false,charges:14,cooldownMs:1600,damage:2,damageType:'frost',
+  charge:false,unlimited:false,charges:14,cooldownMs:1280,damage:3,damageType:'frost',
   freezeMs:1600,freezeRadius:98,radiusBoost:1.15,trickleMs:2600,waveResupply:14,unlockRank:5,
   blurb:'Freezes every enemy in the blast, then hits them while they are brittle. Fourteen charges, restocked every wave.',
   stats:{power:3,speed:2,control:4},
@@ -50,8 +51,8 @@ export const WEAPONS={
  nuke:{
   id:'nuke',name:'Frost Nuke',short:'Nuke',icon:'☄',tint:'#ffe27a',kind:'nuke',
   charge:false,unlimited:false,charges:1,cooldownMs:600,damage:30,bossDamage:14,damageType:'shatter',
-  freezeMs:3200,trickleMs:9000,waveResupply:1,unlockRank:6,
-  blurb:'One battlefield-wide detonation that hits every enemy and opens every supply crate. Slow to rebuild, and bosses shrug off most of it.',
+  freezeMs:3200,trickleMs:0,waveResupply:0,unlockRank:6,
+  blurb:'One battlefield-wide detonation that hits every enemy and destroys supplies. One per run, costs two cover, and bosses shrug off most of it.',
   stats:{power:5,speed:1,control:1},
  },
 };
@@ -72,9 +73,9 @@ export const ENEMIES={
  sniper:{id:'sniper',name:'Frost sniper',hp:2,speed:0,radius:16,score:60,damage:1,kind:'sniper',
   intervalMs:4800,windupMs:1700,standY:[126,214]},
  saucer:{id:'saucer',name:'Flying saucer',hp:3,speed:34,radius:22,score:90,damage:1,kind:'saucer',
-  intervalMs:4300,bombMs:3400,altitude:[64,128]},
+  intervalMs:5200,bombMs:3400,altitude:[64,128]},
  drone:{id:'drone',name:'Frost drone',hp:2,speed:56,radius:16,score:65,damage:1,kind:'drone',
-  intervalMs:3900,windupMs:1000,volley:2,altitude:[96,164]},
+  intervalMs:4700,windupMs:1000,volley:2,altitude:[96,164]},
  meteor:{id:'meteor',name:'Ice meteor',hp:2,speed:0,radius:24,score:45,damage:2,kind:'meteor',fallMs:3000},
 };
 const TYPE_CAPS={sniper:1,saucer:2,drone:2,brute:1,meteor:2};
@@ -216,7 +217,7 @@ export function levelConfig(level){
  const avgSize=sizes.reduce((a,b)=>a+b,0)/sizes.length;
  const base=Math.round((waveCount??ENDLESS_MIN_WAVES)*avgSize*average)+(boss?boss.score:0);
  return {level:n,tier:tier.tier,tierName:tier.name,endless,bossId,boss,
-  hearts:MAX_HEARTS,cover:BARRICADE_MAX,speed,hpScale,pool:tier.pool,sizes,
+  hearts:MAX_HEARTS,cover:BARRICADE_MAX,speed,hpScale,pool:n>=3&&n<=5?[...tier.pool,['stalker',1]]:tier.pool,sizes,
   waveCount,minWaves:endless?ENDLESS_MIN_WAVES:null,
   starScores:endless?null:[Math.round(base*.6),Math.round(base*.95)],
   starWaves:endless?[ENDLESS_MIN_WAVES,ENDLESS_MIN_WAVES+3,ENDLESS_MIN_WAVES+6]:null,
@@ -227,7 +228,7 @@ export function levelConfig(level){
 function weightedType(pool,picked,random){
  const counts={};
  for(const type of picked)counts[type]=(counts[type]||0)+1;
- const options=pool.filter(([type,cap])=>counts[type]<Math.min(cap,TYPE_CAPS[type]??99));
+ const options=pool.filter(([type,cap])=>(counts[type]||0)<Math.min(cap,TYPE_CAPS[type]??99));
  if(!options.length)return 'spider';
  const total=options.reduce((sum,[,cap])=>sum+cap,0);
  let roll=random()*total;
@@ -254,7 +255,7 @@ function schedule(list,config,random,offset=0){
 // Waves are generated from the tier pool with seeded randomness, so a run can
 // be replayed and tested deterministically without per-level scripts.
 export function buildWave(level,index,random=Math.random,config=levelConfig(level)){
- const size=config.sizes[Math.min(index,config.sizes.length-1)];
+ const size=config.sizes[Math.min(index,config.sizes.length-1)]+(config.endless?Math.min(8,Math.floor(index/3)):0);
  const bossWave=config.endless?index>0&&(index+1)%5===0
   :config.waveCount!==null&&index===config.waveCount-1&&!!config.boss;
  if(bossWave){

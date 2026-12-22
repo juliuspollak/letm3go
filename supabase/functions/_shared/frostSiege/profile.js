@@ -17,7 +17,7 @@ export function zeroCounters(){
 
 export function emptyProfile(){
  return {v:PROFILE_VERSION,revision:0,xp:0,highestLevel:0,levels:{},counters:zeroCounters(),
-  weapon:'slingshot',periods:{},achievements:{},outbox:[],recent:[],
+  weapon:'slingshot',periods:{},arsenal:{},combo:0,achievements:{},outbox:[],recent:[],
   settings:{sound:true,haptics:true}};
 }
 
@@ -94,7 +94,7 @@ export function achievementStates(profile){
  const inputs=achievementInputs(profile);
  return ACHIEVEMENTS.map(definition=>{
   const value=Math.min(definition.goal,Math.max(0,Number(definition.value(inputs))||0));
-  return {...definition,value,unlocked:value>=definition.goal,
+  return {...definition,value,unlocked:!!profile.achievements?.[definition.id]||value>=definition.goal,
    unlockedAt:profile?.achievements?.[definition.id]||null};
  });
 }
@@ -112,7 +112,7 @@ export function profileProgress(profile){
 }
 
 export function cloudProfile(profile){
- return {revision:Math.max(0,Math.floor(Number(profile?.revision)||0)),
+ return {achievements:profile.achievements||{},arsenal:profile.arsenal||{},combo:profile.combo||0,revision:Math.max(0,Math.floor(Number(profile?.revision)||0)),
   xp:Math.max(0,Math.round(Number(profile?.xp)||0)),
   highestLevel:Math.max(0,Math.floor(Number(profile?.highestLevel)||0)),
   levels:{...(profile?.levels||{})},counters:{...(profile?.counters||{})}};
@@ -166,6 +166,16 @@ export function applyRun(profile,summary,{now=new Date()}={}){
   settings:{sound:true,haptics:true,...(base.settings||{})},
   weapon:base.weapon||'slingshot',
  };
+ next.combo=Math.max(base.combo||0,summary.maxCombo||0);
+ next.arsenal={...base.arsenal};
+ for(const id of WEAPON_IDS){
+  const usage=summary.weaponStats?.[id];
+  if(!usage?.shots)continue;
+  const prior=base.arsenal?.[id]||{};
+  next.arsenal[id]={runs:(prior.runs||0)+1,shots:(prior.shots||0)+usage.shots,
+   hits:(prior.hits||0)+usage.hits,kills:(prior.kills||0)+usage.kills,
+   best:Math.max(prior.best||0,usage.score)};
+ }
  const record=cleanLevelRecord(previous,normalized,date);
  next.levels[String(level)]=record;
  const previousHighest=Math.max(0,Math.floor(Number(base.highestLevel)||0));

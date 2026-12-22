@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest';
 import {
  createRun,fire,fireBlock,weaponStatus,aimPath,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
- damageCover,detonateBomb,detonateNuke,triggerHazard,advanceEnemy,tick,runSummary,retreat,canRetreat,
+ damageCover,detonateBomb,triggerHazard,advanceEnemy,tick,runSummary,retreat,canRetreat,
  eventsSince,spawnEnemy,spawnBomb,spawnCrate,spawnBonus,
 } from './frostSiegeEngine.js';
 import {
@@ -166,8 +166,8 @@ it('trickles ammo back when a limited weapon runs dry',()=>{
  expect(nuke.weaponState.charges).toBe(0);
  tick(nuke,WEAPONS.nuke.cooldownMs+80);
  expect(fire(nuke,{})).toEqual({ok:false,reason:'empty'});
- tick(nuke,WEAPONS.nuke.trickleMs+80);
- expect(nuke.weaponState.charges).toBe(1);
+ tick(nuke,12000);
+ expect(nuke.weaponState.charges).toBe(0);
 });
 
 it('cools the avalanche cannon and forces a vent at full heat',()=>{
@@ -311,7 +311,7 @@ it('opens supply crates with weighted rewards',()=>{
  crate.x=100;crate.y=200;
  run.random=()=>0;
  run.weaponState.magazine=3;run.weaponState.reserve=0;
- detonateNuke(run);
+ fire(run,{direct:true,x:100,y:200});tick(run,300);
  expect(crate.dead).toBe(true);
  expect(run.weaponState.reserve).toBe(WEAPONS.rifle.magazine);
  expect(run.counters.crates).toBe(1);
@@ -321,7 +321,7 @@ it('opens supply crates with weighted rewards',()=>{
  const trap=spawnCrate(trapped);
  trap.x=100;trap.y=200;
  trapped.random=()=>.99;
- detonateNuke(trapped);
+ fire(trapped,{direct:true,x:100,y:200});tick(trapped,300);
  expect(trap.dead).toBe(true);
  expect(trapped.counters.traps).toBe(1);
  expect(trapped.cover).toBe(BARRICADE_MAX-1);
@@ -329,7 +329,7 @@ it('opens supply crates with weighted rewards',()=>{
  expect(trapped.events.find(event=>event.type==='crate').effect).toBe('trap');
 });
 
-it('detonates the frost nuke across the field and spares the barricade',()=>{
+it('detonates the frost nuke across the field and damages the barricade',()=>{
  const run=createRun({level:10,weapon:'nuke',seed:14});
  run.nextWaveAt=Infinity;
  const boss=spawnEnemy(run,'boss',2,{bossDef:run.config.boss});
@@ -345,7 +345,7 @@ it('detonates the frost nuke across the field and spares the barricade',()=>{
  expect(fire(run,{})).toEqual({ok:true,nuke:true});
  expect(types(run)).toContain('nuke');
  expect(run.counters.nukes).toBe(1);
- expect(run.cover).toBe(cover);
+ expect(run.cover).toBe(cover-2);
  expect(spider.dead).toBe(true);
  expect(brute.dead).toBe(true);
  expect(bomb.dead).toBe(true);
@@ -365,7 +365,8 @@ it('sends a friend bonus across the field for points',()=>{
  expect(bonus.name).toBe('Ada');
  bonus.x=FIELD.width/2;bonus.baseY=200;bonus.y=200;
  const result=fire(run,{x:0,y:120});
- expect(result.hit).toBe(true);
+ expect(result.ok).toBe(true);
+ expect(bonus.dead).not.toBe(true);tick(run,360);
  expect(bonus.dead).toBe(true);
  expect(run.score).toBe(BONUS.score);
  expect(run.counters.bonus).toBe(1);
@@ -417,8 +418,8 @@ it('drops an avalanche when the plug survives and stops it when the plug breaks'
  expect(saved.hazard).toBeNull();
  expect(types(saved)).toContain('avalancheStopped');
  expect(saved.score-before).toBe(200);
- advance(saved,HAZARDS.avalanche.warnMs+80);
- expect(saved.cover).toBe(BARRICADE_MAX);
+ tick(saved,HAZARDS.avalanche.warnMs+80);
+ expect(saved.cover).toBe(BARRICADE_MAX-2);
 });
 
 it('leaves off-screen enemies alone until they step onto the field',()=>{
@@ -427,8 +428,9 @@ it('leaves off-screen enemies alone until they step onto the field',()=>{
  const visible=spawnEnemy(run,'spider',2);
  visible.x=LANES[2];visible.y=40;visible.hp=2;visible.maxHp=2;
  const hidden=spawnEnemy(run,'spider',1);
- hidden.x=LANES[1];hidden.y=-10;hidden.hp=2;hidden.maxHp=2;
+ hidden.x=LANES[1];hidden.y=-50;hidden.hp=2;hidden.maxHp=2;
  expect(fire(run,{x:0,y:120}).ok).toBe(true);
+ tick(run,300);
  expect(visible.frozenUntil).toBeGreaterThan(0);
  expect(hidden.frozenUntil).toBe(0);
  expect(run.counters.frozen).toBe(1);
@@ -456,7 +458,8 @@ it('lands a solved gold shot, chills the target and counts accuracy',()=>{
  enemy.y=230;enemy.hp=10;enemy.maxHp=10;enemy.armour=0;enemy.maxArmour=0;
  const {result,pull}=shoot(run,{x:enemy.x,y:enemy.y},2500);
  expect(pull.heldMs).toBe(2500);
- expect(result).toMatchObject({ok:true,hit:true});
+ expect(result.ok).toBe(true);
+ expect(run.hits).toBe(0);tick(run,480);
  expect(run.shots).toBe(1);
  expect(run.hits).toBe(1);
  expect(run.misses).toBe(0);
@@ -494,8 +497,8 @@ it('refills limited ammo without overfilling',()=>{
  expect(cryo.weaponState.charges).toBe(WEAPONS.cryo.charges);
  const nuke=createRun({level:7,weapon:'nuke',seed:3});
  nuke.weaponState.charges=0;
- expect(refillWeapon(nuke)).toBe(true);
- expect(nuke.weaponState.charges).toBe(1);
+ expect(refillWeapon(nuke)).toBe(false);
+ expect(nuke.weaponState.charges).toBe(0);
  expect(refillWeapon(nuke)).toBe(false);
  expect(refillWeapon(createRun({level:7,weapon:'slingshot',seed:3}))).toBe(false);
 });

@@ -52,7 +52,7 @@ export default function SnowballGame(props){
  const [online,setOnline]=useState(false);
  const [real,setReal]=useState(false);
  const [siege,setSiege]=useState(false);
- if(siege)return <FrostSiege key={props.owner} owner={props.owner} people={props.people||[]} onClose={props.onClose} onBack={()=>setSiege(false)}/>;
+ if(siege)return <FrostSiege photos={props.photos} key={props.owner} owner={props.owner} people={props.people||[]} onClose={props.onClose} onBack={()=>setSiege(false)}/>;
  if(real)return <SnowballReal owner={props.owner} photos={props.photos} onClose={props.onClose} onBack={()=>setReal(false)}/>;
  return online?<SnowOnline owner={props.owner} Arena={SnowArena} photos={props.photos} onClose={props.onClose} onBack={()=>setOnline(false)}/>:
   <SnowArena {...props} onOnline={()=>setOnline(true)} onReal={()=>setReal(true)} onSiege={()=>setSiege(true)}/>;

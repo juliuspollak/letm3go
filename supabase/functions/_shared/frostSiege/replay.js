@@ -1,14 +1,14 @@
 // Deterministic step driver. The game screen and the submit function advance
 // the engine with the same fixed STEP_MS ticks and the same recorded inputs, so
 // a submitted input log replays to exactly the run that happened on the phone.
-import {createRun,fire,retreat,runSummary,tick} from './engine.js';
+import {createRun,equipWeapon,fire,retreat,runSummary,tick} from './engine.js';
 import {MAX_LEVEL,levelUnlocked,weaponUnlocked} from './profile.js';
-import {WEAPON_IDS} from './defs.js';
+import {RUN_LIMIT_MS,WEAPON_IDS} from './defs.js';
 
 export const STEP_MS=40;
 export const REPLAY_VERSION=1;
-export const MAX_STEPS=45000;
-export const MAX_INPUTS=6000;
+export const MAX_STEPS=RUN_LIMIT_MS/STEP_MS;
+export const MAX_INPUTS=MAX_STEPS;
 export const MAX_PEOPLE=8;
 const RUN_ID=/^[a-z0-9][a-z0-9-]{7,63}$/;
 
@@ -49,11 +49,19 @@ export function validateRunPayload(value){
  if(rawInputs.length>MAX_INPUTS)throw new Error('Too many inputs.');
  let previous=-1;
  const inputs=rawInputs.map(input=>{
-  const row=input&&typeof input==='object'?input:{};
+  const row=Array.isArray(input)?{step:input[0],x:input[1],y:input[2],heldMs:input[3],direct:input[4]===1}:input||{};
   const step=Math.floor(Number(row.step));
   if(!Number.isInteger(step)||step<0||step>=steps)throw new Error('Invalid input step.');
-  if(step<previous)throw new Error('Inputs out of order.');
+  if(step<=previous)throw new Error('Inputs out of order.');
+  const elapsed=(step-Math.max(0,previous))*STEP_MS;
   previous=step;
+  if(row.equip){
+   if(!WEAPON_IDS.includes(row.equip))throw new Error('Invalid switch.');
+   return {step,equip:row.equip};
+  }
+  if(row.direct)return {step,direct:true,x:number(row.x,0,360),y:number(row.y,14,390),heldMs:0};
+  const charge=Number(row.heldMs??0);
+  if(!Number.isInteger(charge)||charge<0||charge%STEP_MS!==0||charge>elapsed||charge>3600)throw new Error('Invalid charge duration.');
   if(row.retreat===true)return {step,retreat:true};
   return {step,x:number(row.x,-52,52),y:number(row.y,0,150),heldMs:number(row.heldMs,0,4000)};
  });
@@ -62,23 +70,25 @@ export function validateRunPayload(value){
  return {v:REPLAY_VERSION,id,level,weapon,seed,steps,people,inputs,playedAt};
 }
 
-// One input per step happens in the browser, but the replay accepts any number
-// of inputs sharing a step so older payloads stay replayable.
+// The browser consumes at most one command per simulation tick.
 export function replayRun(payload){
  const run=validateRunPayload(payload);
  const state=createRun({level:run.level,weapon:run.weapon,seed:run.seed,people:run.people,
   playedAt:run.playedAt||undefined,id:run.id});
- const byStep=new Map();
- for(const input of run.inputs){
-  const list=byStep.get(input.step);
-  if(list)list.push(input);else byStep.set(input.step,[input]);
- }
- let step=0;
+ let step=0,cursor=0;
  while(step<run.steps&&state.status==='playing'){
-  for(const input of byStep.get(step)||[]){
-   if(state.status!=='playing')break;
-   if(input.retreat)retreat(state);
-   else fire(state,{x:input.x,y:input.y,heldMs:input.heldMs});
+  const input=run.inputs[cursor];
+  if(input?.step===step){
+   cursor+=1;
+   if(input.equip){
+    if(!equipWeapon(state,input.equip))throw new Error('Invalid weapon change.');
+   }else if(input.retreat){
+    if(!retreat(state).ok)throw new Error('Cannot bank this wave.');
+   }
+   else {
+    if(Boolean(input.direct)===Boolean(state.weaponDef.charge))throw new Error('Invalid weapon input.');
+    fire(state,input);
+   }
   }
   if(state.status==='playing')tick(state,STEP_MS);
   step+=1;
@@ -88,9 +98,9 @@ export function replayRun(payload){
 
 // The summary is derived from the engine state, never from client claims.
 export function buildRunPayload(state,{inputs=[],steps=0}={}){
- return {v:REPLAY_VERSION,id:state.runId,level:state.level,weapon:state.weapon,seed:state.seed,
+ return {v:REPLAY_VERSION,id:state.runId,level:state.level,weapon:state.startWeapon||state.weapon,seed:state.seed,
   steps,people:(state.bonusTargets||[]).map(person=>({userId:String(person.userId||person.id||''),name:String(person.name||'Friend')})),
-  inputs:inputs.map(input=>input.retreat?{step:input.step,retreat:true}:{step:input.step,x:input.x,y:input.y,heldMs:input.heldMs}),
+  inputs:inputs.map(i=>i.equip||i.retreat?i:[i.step,i.x,i.y,i.heldMs,i.direct?1:0]),
   playedAt:state.playedAt};
 }
 
@@ -101,5 +111,5 @@ export function verifyFinishedRun(payload){
 }
 
 export function eligibleRun(profile,run){
- return levelUnlocked(profile,run.level)&&weaponUnlocked(profile,run.weapon);
+ return levelUnlocked(profile,run.level)&&weaponUnlocked(profile,run.weapon)&&(run.inputs||[]).every(i=>!i.equip||weaponUnlocked(profile,i.equip));
 }

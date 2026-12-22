@@ -78,9 +78,9 @@ it('rejects payloads the engine would never produce',()=>{
  expect(()=>validateRunPayload({...good,inputs:[{step:10,x:0,y:0,heldMs:0}]})).toThrow(/input/i);
  expect(()=>validateRunPayload({...good,inputs:[{step:4,x:0,y:0},{step:3,x:0,y:0}]})).toThrow(/order/i);
  expect(()=>validateRunPayload(null)).toThrow(/payload/i);
- // Out-of-range values are clamped instead of rejected so old logs stay playable.
- const clamped=validateRunPayload({...good,inputs:[{step:0,x:900,y:-50,heldMs:99999}],people:[{name:'No id'},{userId:'u1',name:'Ada'}]});
- expect(clamped.inputs[0]).toMatchObject({x:52,y:0,heldMs:4000});
+ expect(()=>validateRunPayload({...good,inputs:[{step:0,x:0,y:90,heldMs:2400}]})).toThrow(/charge/);
+ const clamped=validateRunPayload({...good,inputs:[{step:0,x:900,y:-50,heldMs:0}],people:[{name:'No id'},{userId:'u1',name:'Ada'}]});
+ expect(clamped.inputs[0]).toMatchObject({x:52,y:0,heldMs:0});
  expect(clamped.people).toEqual([{userId:'u1',name:'Ada'}]);
 });
 
@@ -158,4 +158,68 @@ it('requires both campaign and weapon unlocks on the stored profile',()=>{
  expect(eligibleRun({...emptyProfile(),highestLevel:1},run)).toBe(false);
  expect(eligibleRun({...emptyProfile(),xp:900},run)).toBe(false);
  expect(eligibleRun({...emptyProfile(),highestLevel:1,xp:900},run)).toBe(true);
+});
+
+it('keeps awarded accuracy achievements after a miss and aggregates weapon records',()=>{
+ const shot={level:1,shots:100,hits:80,maxCombo:14,weaponStats:{rifle:{shots:100,hits:80,kills:32,score:800}}};
+ const first=applyRun(emptyProfile(),shot,{now:NOW}).profile;
+ const next=applyRun(first,{...shot,hits:0,weaponStats:{rifle:{shots:100,hits:0,kills:0,score:0}}}).profile;
+ expect(achievementStates(next).find(a=>a.id==='sharpshooter')).toMatchObject({unlocked:true,unlockedAt:NOW.toISOString()});
+ expect(next.arsenal.rifle).toEqual({runs:2,shots:200,hits:80,kills:32,best:800});
+ expect(next.combo).toBe(14);
+});
+
+it('maintains deterministic flight and per-weapon stats through swaps',async()=>{
+ const {equipWeapon}=await import('./frostSiegeEngine.js');
+ const run=createRun({id:'fs-switch-test',seed:44,weapon:'rifle'});
+ const inputs=[];
+ for(let step=0;step<420;step++){
+  const weapon={3:'breaker',60:'avalanche',120:'cryo',180:'nuke',240:'slingshot',360:'rifle'}[step];
+  if(weapon){
+   expect(equipWeapon(run,weapon)).toBe(true);
+   inputs.push({step,equip:weapon});
+  }else if([0,14,70,74,78,130,190,340,370].includes(step)){
+   const input=step===340?{x:0,y:92,heldMs:2400}:{direct:true,x:180,y:40,heldMs:0};
+   expect(fire(run,input).ok).toBe(true);
+   inputs.push({step,...input});
+   if(step===0)expect(run.hits).toBe(0);
+   if(step===14)expect(run.projectiles.filter(s=>s.weapon==='breaker')).toHaveLength(3);
+  }
+  tick(run,STEP_MS);
+ }
+ expect(run.weaponState.magazine).toBe(6);
+ expect(run.inventory.nuke.charges).toBe(0);
+ const replay=replayRun(JSON.parse(JSON.stringify(buildRunPayload(run,{steps:420,inputs}))));
+ expect(replay.summary).toEqual(runSummary(run));
+ expect(eligibleRun({...emptyProfile(),xp:900},replay.run)).toBe(false);
+ expect(Object.keys(replay.summary.weaponStats)).toHaveLength(6);
+});
+
+it('enforces simulation-time charge and one input per step',()=>{
+ const payload={v:1,id:'fs-gesture-test',level:1,weapon:'slingshot',seed:4,steps:80};
+ for(const inputs of [
+  [[0,1,20,40,0]],[[10,1,20,0,0],[10,2,36,0,0]],
+  [[5,1,20,0,0],[60,1,20,2400,0]],[[60,1,20,1010,0]],
+ ])expect(()=>validateRunPayload({...payload,inputs})).toThrow();
+});
+
+it('banks survival at the replay ceiling and awards only earned waves',()=>{
+ const run=createRun({level:21,seed:21});
+ run.time=1799960;run.wavesCleared=run.config.minWaves;run.nextWaveAt=Infinity;
+ tick(run,40);
+ expect(runSummary(run)).toMatchObject({victory:true,durationMs:1800000,waves:4});
+});
+
+it('only applies damage when a projectile reaches the current target position',async()=>{
+ const {spawnEnemy}=await import('./frostSiegeEngine.js');
+ const state=createRun({weapon:'rifle',seed:3});
+ const target=spawnEnemy(state,'spider',2);target.y=100;
+ fire(state,{direct:true,x:180,y:100});
+ expect(target.hp).toBe(2);
+ tick(state,40);
+ expect(target.hp).toBe(2);
+ target.lane=0;
+ tick(state,160);
+ expect(target.hp).toBe(2);
+ expect(state.misses).toBe(1);
 });

@@ -84,7 +84,7 @@ export function normalizeProfile(raw){
   levels:sanitizeLevels(raw.levels),
   counters:sanitizeCounters(raw.counters),
   periods:sanitizePeriods(raw.periods),
-  achievements,
+  achievements,arsenal:raw.arsenal||{},combo:int(raw.combo,0,2e9),targets:raw.targets||[],tickets:Array.isArray(raw.tickets)?raw.tickets:[],
   weapon:WEAPON_IDS.includes(raw.weapon)?raw.weapon:'slingshot',
   recent:(Array.isArray(raw.recent)?raw.recent:[]).filter(row=>row&&typeof row==='object').slice(0,MAX_RECENT),
   outbox:sanitizeOutbox(raw.outbox),
@@ -107,6 +107,7 @@ export function saveProfile(profile,owner,storage=browserStorage()){
 // Applies a finished run locally and queues it for the submit function. The
 // queue is what lets a whole play session happen offline and sync later.
 export function recordRun(profile,{summary,payload,now=new Date()}={}){
+ if(payload&&profile.outbox.some(row=>row.id===payload.id))return {profile,events:{}};
  const applied=applyRun(profile,summary,{now});
  if(!payload||typeof payload!=='object')return {profile:applied.profile,events:applied.events};
  const entry={id:payload.id,payload,summary,queuedAt:new Date(now).toISOString()};
@@ -129,7 +130,8 @@ export function adoptCloud(cloud,local){
   counters:sanitizeCounters(row.counters),
   periods:sanitizePeriods(cloud?.periods),
   weapon:weaponUnlocked(row,local?.weapon)?local.weapon:base.weapon,
-  achievements:{...(local?.achievements||{})},
+  achievements:{...(row.achievements??local?.achievements??{})},arsenal:row.arsenal||{},combo:row.combo||0,
+  tickets:cloud.tickets??local.tickets??[],targets:cloud.targets??local.targets??[],
   recent:[...(local?.recent||[])],
   settings:{...base.settings,...(local?.settings||{})},
   outbox:[...(local?.outbox||[])],
@@ -142,7 +144,7 @@ export function rebuildFromOutbox(profile,{now=new Date()}={}){
  let next={...profile,outbox:[]};
  for(const entry of pending){
   if(!entry.summary)continue;
-  try{next=applyRun(next,entry.summary,{now}).profile;}
+  try{next=applyRun(next,entry.summary,{now:entry.payload.completedAt||entry.queuedAt||now}).profile;}
   catch{/* keep the queue even when one summary cannot be replayed */}
  }
  return {...next,outbox:pending,recent:profile.recent,
@@ -162,11 +164,12 @@ export function offlineError(message='You are offline. Progress will sync when y
 // the queue survives to the next attempt.
 export async function flushOutbox({profile,api,now=new Date(),limit=SYNC_BATCH_SIZE}={}){
  let sent=0,cloud=null;
- const errors=[],resolved=[],rejected=[];
+ const errors=[],resolved=[],rejected=[],rewards={};
  for(const entry of profile.outbox){
-  if(sent>=limit)break;
+  if(resolved.length>=limit)break;
   try{
    cloud=await api.submitRun(entry.payload);
+   rewards[entry.id]=cloud.rewards;
    sent+=1;
   }catch(error){
    errors.push(error?.message||'Run could not be saved.');
@@ -175,23 +178,31 @@ export async function flushOutbox({profile,api,now=new Date(),limit=SYNC_BATCH_S
   }
   resolved.push(entry.id);
  }
- const result={sent,errors,resolved,rejected,cloud};
+ const result={sent,errors,resolved,rejected,cloud,rewards};
  return {...result,profile:reconcileSync(profile,result,now)};
 }
 
 // Only remove IDs resolved by this request. A new run, weapon selection or
 // settings change may have been saved locally while the request was in flight.
-export function reconcileSync(local,{cloud,resolved},now=new Date()){
- const outbox=local.outbox.filter(entry=>!resolved.includes(entry.id));
+export function reconcileSync(local,{cloud,resolved,rejected=[]},now=new Date()){
+ const outbox=local.outbox.filter(entry=>!resolved.includes(entry.id)&&!cloud?.accepted?.includes(entry.id));
  if(!cloud)return {...local,outbox};
- const base=adoptCloud(cloud,{...local,outbox});
+ const confirmedRecent=local.recent.filter(r=>!rejected.includes(r.id));
+ const base=adoptCloud(cloud,{...local,outbox,recent:confirmedRecent});
  const next=rebuildFromOutbox(base,{now});
  return {...next,weapon:weaponUnlocked(next,local.weapon)?local.weapon:'slingshot'};
 }
 
 export async function syncProfile({profile,api,now=new Date()}){
  const pushed=await flushOutbox({profile,api,now});
- const cloud=await api.fetchProfile();
+ let cloud;
+ try{cloud=await api.fetchProfile(profile.outbox.map(e=>e.id));}
+ catch(error){
+  // An acknowledged post is authoritative even when the following read fails.
+  if(!pushed.cloud)throw error;
+  cloud={...pushed.cloud,tickets:(profile.tickets||[]).filter(t=>!pushed.resolved.includes(t.id))};
+  pushed.errors.push(error.message);
+ }
  const result={...pushed,cloud};
  return {...result,profile:reconcileSync(profile,result,now)};
 }

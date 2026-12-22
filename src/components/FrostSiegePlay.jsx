@@ -5,14 +5,14 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronLeft,Pause,Play as PlayIcon,Wind} from 'lucide-react';
 import {
- canRetreat,createRun,eventsSince,fire,retreat,runSummary,tick,weaponStatus,
+ canRetreat,equipWeapon,createRun,eventsSince,fire,retreat,runSummary,tick,weaponStatus,
 } from '../lib/frostSiegeEngine.js';
 import {buildRunPayload,newRunId,STEP_MS} from '../lib/frostSiegeReplay.js';
-import {advanceFx,applyEvents,createFx,drawScene,pointerPull,shotTrail,VIEW} from '../lib/frostSiegeView.js';
-import {BARRICADE_MAX} from '../lib/frostSiegeDefs.js';
+import {advanceFx,applyEvents,createFx,drawScene,pointerPull,VIEW} from '../lib/frostSiegeView.js';
+import {BARRICADE_MAX,WEAPONS,RUN_LIMIT_MS} from '../lib/frostSiegeDefs.js';
 import {buzz} from '../lib/snowFeedback.js';
 import background from '../assets/snowball/winter-background.webp';
-import crateArt from '../assets/snowball/snow-crate.webp';
+import crateArt from '../assets/snowball/blast-crate.webp';
 import iceArt from '../assets/snowball/ice-block.webp';
 import slabArt from '../assets/snowball/ice-slab.webp';
 import forkArt from '../assets/snowball/walnut-fork.webp';
@@ -23,6 +23,7 @@ const MIN_PULL=14;
 
 // Short synthesised cues keep the game audible without shipping audio files.
 const TONES={
+ shot:{freq:245,to:52,dur:.14,gain:.047,type:'triangle'},
  hit:{freq:520,dur:.09,gain:.045,type:'triangle'},
  crit:{freq:880,to:1320,dur:.16,gain:.06,type:'square'},
  blocked:{freq:170,dur:.07,gain:.035,type:'sawtooth'},
@@ -39,22 +40,22 @@ const TONES={
 function snapshot(state){
  const ws=weaponStatus(state);
  const config=state.config;
- const bossDef=state.wave?.bossDef||null;
+ const bossDef=state.enemies.find(e=>e.kind==='boss'&&!e.dead);
  const hazard=state.hazard||null;
  return {
   status:state.status, score:state.score, combo:state.combo, streak:state.streak,
   hearts:state.hearts, maxHearts:config.hearts, cover:state.cover, maxCover:BARRICADE_MAX,
   wave:Math.max(1,state.waveIndex+1), waveCount:config.waveCount, endless:config.endless,
-  wins:state.wavesCleared, boss:bossDef?bossDef.name:null,
+  wins:state.wavesCleared, boss:bossDef?bossDef.name+' · '+Math.ceil(bossDef.hp)+' HP · '+bossDef.armour+' armour':null,remaining:Math.ceil((RUN_LIMIT_MS-state.time)/1000),
   hazard:hazard?{type:hazard.type,phase:hazard.phase,wind:Number(hazard.wind)||0}:null,
   weapon:{id:ws.id,name:ws.name,short:ws.short,icon:ws.icon,tint:ws.tint,label:ws.label,
-   ammo:ws.ammo,blocked:ws.blocked,kind:ws.kind,tintColor:ws.tint},
+   ready:ws.ready,ammo:ws.ammo,blocked:ws.blocked,kind:ws.kind,tintColor:ws.tint},
   canRetreat:canRetreat(state), enemies:state.enemies.length,
  };
 }
 
-export default function FrostSiegePlay({level,weapon,seed,people,settings,onFinish,onExit}){
- const [runState]=useState(()=>createRun({level,weapon,seed,people,id:newRunId()}));
+export default function FrostSiegePlay({level,weapon,seed,people,settings,onFinish,onExit,runId,available=[weapon],photos}){
+ const [runState]=useState(()=>createRun({level,weapon,seed,people,id:runId||newRunId()}));
  const runRef=useRef(runState);
  // FX and per-step bookkeeping are mutable bags: they never drive rendering, so
  // they live in refs that are created lazily on first use (never during render).
@@ -66,7 +67,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   return playRef.current;
  }
  const viewRef=useRef({dpr:1,scale:1,ox:0,oy:0,w:VIEW.width,h:VIEW.height});
- const spritesRef=useRef({});
+ const spritesRef=useRef({fullBleed:true});
  const wrapRef=useRef(null),canvasRef=useRef(null);
  const finishRef=useRef(onFinish),settingsRef=useRef(settings),exitRef=useRef(onExit);
  useLayoutEffect(()=>{finishRef.current=onFinish;settingsRef.current=settings;exitRef.current=onExit;});
@@ -96,21 +97,32 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   }catch{/* audio is decorative: a blocked context must never stop the game */}
  },[]);
 
+ useEffect(()=>{
+  if(!window.WebGL2RenderingContext)return;
+  let closed=false;
+  const sprites=spritesRef.current;
+  import('../lib/frostSiegeModels.js').then(({createModels})=>{
+   if(!closed)sprites.models=createModels();
+  }).catch(()=>{/* Illustrated fallback on devices without WebGL. */});
+  return ()=>{closed=true;sprites.models?.dispose();delete sprites.models;};
+ },[]);
+
  // Sprites are optional: while they load (or when an asset is missing) the
  // renderer draws its vector fallbacks, so the first frame is never blank.
  useEffect(()=>{
   const sprites=spritesRef.current;
   const images=[];
-  for(const [key,src] of Object.entries(SPRITES)){
+  for(const [key,src] of Object.entries({...SPRITES,...photos})){
    if(typeof Image==='undefined')break;
    const image=new Image();
    image.decoding='async';
+   if(typeof src!=='string')continue;
    image.src=src;
    sprites[key]=image;
    images.push(image);
   }
   return ()=>{for(const image of images)image.src='';};
- },[]);
+ },[photos]);
 
  // Engine events are the single source of feedback for effects, cues and haptics.
  const react=useCallback(events=>{
@@ -142,7 +154,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   const ctx=canvas?.getContext?.('2d')||null;
   const view=viewRef.current;
   function fit(){
-   const w=Math.max(1,wrap.clientWidth||VIEW.width),h=Math.max(1,wrap.clientHeight||VIEW.height);
+   const w=Math.max(1,canvas.clientWidth||VIEW.width),h=Math.max(1,canvas.clientHeight||VIEW.height);
    const dpr=Math.min(2,window.devicePixelRatio||1);
    view.w=w;view.h=h;view.dpr=dpr;
    view.scale=Math.min(w/VIEW.width,h/VIEW.height);
@@ -155,14 +167,15 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   // jsdom has no 2D context; the scene state is still created and the harness
   // can drive fire()/tick() directly, so skip only the painting loop.
   if(!ctx)return()=>observer?.disconnect();
-  let raf=0,finishTimer=0;
+  let raf=0;
+  const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function paint(){
    const {dpr,scale,ox,oy,w,h}=view;
    ctx.setTransform(dpr,0,0,dpr,0,0);
-   ctx.fillStyle='#08102a';ctx.fillRect(0,0,w,h);
+   ctx.clearRect(0,0,w,h);
    ctx.setTransform(dpr*scale,0,0,dpr*scale,dpr*ox,dpr*oy);
    ctx.save();ctx.beginPath();ctx.rect(0,0,VIEW.width,VIEW.height);ctx.clip();
-   drawScene(ctx,state,{sprites:spritesRef.current,pull:play.pull,heldMs:play.heldMs,fx});
+   drawScene(ctx,state,{sprites:spritesRef.current,pull:play.pull,heldMs:play.heldMs,fx:reduced?null:fx,reduced,shotAt:play.shotAt});
    ctx.restore();
   }
   function finish(){
@@ -170,110 +183,132 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
    const payload=buildRunPayload(state,{inputs:play.inputs,steps:play.step});
    const summary=runSummary(state);
    setOver({outcome:state.outcome||state.status,score:state.score,waves:state.wavesCleared});
-   finishTimer=window.setTimeout(()=>finishRef.current?.({payload,summary}),560);
+   payload.completedAt=new Date().toISOString();
+   finishRef.current?.({payload,summary});
   }
   function frame(stamp){
    raf=requestAnimationFrame(frame);
    const dt=play.last?Math.min(120,Math.max(0,stamp-play.last)):0;
    play.last=stamp;
-   if(!play.paused){
-    play.tx+=dt;
-    let guard=0;
-    while(play.tx>=STEP_MS&&state.status==='playing'&&guard<12){
-     guard+=1;play.tx-=STEP_MS;
-     const pending=play.pending;
-     if(pending){
-      play.pending=null;
-      if(pending.retreat){play.inputs.push({step:play.step,retreat:true});retreat(state);}
-      else{
-       const input={step:play.step,x:pending.x,y:pending.y,heldMs:pending.heldMs};
-       const result=fire(state,input);
+   if(play.paused)return;
+   if(play.finished){advanceFx(fx,dt);paint();return;}
+   play.tx+=dt;
+   let guard=0;
+   while(play.tx>=STEP_MS&&state.status==='playing'&&guard<12){
+    guard+=1;play.tx-=STEP_MS;
+    const pending=play.pending||(play.drag&&state.weaponDef.kind==='rapid'?play.pull:null);
+    if(pending){
+     play.pending=null;
+     const input={...pending,step:play.step};
+     if(input.equip){
+      if(equipWeapon(state,input.equip))play.inputs.push(input);
+     }else if(input.retreat){
+      if(retreat(state).ok)play.inputs.push(input);
+     }else{
+      const result=fire(state,input);
+      if(result.ok){play.shotAt=state.time;cue('shot');}
+      if(result.ok||result.reason==='reloading'&&state.weaponState.reloadUntil===state.time+state.weaponDef.reloadMs){
        play.inputs.push(input);
-       if(result.ok&&result.points?.length){
-        shotTrail(fx,result.points,{color:result.hit?'#ffe27a':'#e8fbff',width:result.killed?6:4.4});
-       }
       }
      }
-     if(state.status==='playing')tick(state,STEP_MS);
-     play.step+=1;
     }
-    const events=eventsSince(state,play.eventId);
-    if(events.length){play.eventId=events[events.length-1].id;applyEvents(fx,events);react(events);}
-    advanceFx(fx,dt);
-    if(play.drag&&!play.drag.nuke&&state.weaponDef.charge)play.heldMs=Math.max(0,stamp-play.drag.at);
+    if(state.status==='playing')tick(state,STEP_MS);
+    play.step+=1;
    }
+   const events=eventsSince(state,play.eventId);
+   if(events.length){play.eventId=events[events.length-1].id;applyEvents(fx,events);react(events);}
+   advanceFx(fx,dt);
+   if(play.drag&&state.weaponDef.charge)play.heldMs=Math.max(0,state.time-play.drag.at);
+   if(state.status!=='playing'&&!play.finished){finish();paint();return;}
    paint();
-   if(state.status!=='playing'&&!play.finished)finish();
-   if(stamp-play.hudAt>90||state.status!=='playing'){
+   if(stamp-play.hudAt>90){
     play.hudAt=stamp;
-    setHud(snapshot(state));
+    const next=snapshot(state);
+    if(play.drag&&state.weaponDef.charge){
+     next.weapon.label=play.heldMs>=2400?'Gold ready':play.heldMs>=1000?'Ice charged':'Charging';
+     next.weapon.ammo=Math.min(1,play.heldMs/2400);
+    }
+    setHud(next);
    }
   }
   function onVisibility(){
-   if(document.hidden){play.paused=true;setPaused(true);}
+   if(document.hidden)interrupt();
    else{play.last=0;}
   }
+  function interrupt(){
+   if(play.finished)return;
+   resetGesture(play);play.paused=true;setPaused(true);setHud(snapshot(state));
+  }
   document.addEventListener('visibilitychange',onVisibility);
+  window.addEventListener('blur',interrupt);
   raf=requestAnimationFrame(frame);
   return ()=>{
-   cancelAnimationFrame(raf);clearTimeout(finishTimer);
+   cancelAnimationFrame(raf);
    document.removeEventListener('visibilitychange',onVisibility);
+   window.removeEventListener('blur',interrupt);
    observer?.disconnect();
   };
- },[react]);
+ },[react,cue]);
 
  useEffect(()=>()=>{try{void audioRef.current?.close?.();}catch{/* already closed */}},[]);
 
+ function resetGesture(play){
+  Object.assign(play,{drag:null,pending:null,pull:null,heldMs:0,tx:0,last:0});
+ }
  function pointerDown(event){
   const state=runRef.current,play=playBag();
-  if(state.status!=='playing'||play.paused||play.drag)return;
-  try{event.currentTarget.setPointerCapture?.(event.pointerId);}catch{/* capture is optional */}
-  const nuke=state.weaponDef.kind==='nuke';
-  play.drag={id:event.pointerId,x:event.clientX,y:event.clientY,at:performance.now(),nuke};
-  if(!nuke){play.pull={x:0,y:0};play.heldMs=0;}
+  if(state.status!=='playing'||play.paused||play.drag||play.pending||state.weapon==='nuke')return;
+  try{event.currentTarget.setPointerCapture?.(event.pointerId);}catch{/* optional */}
+  play.drag={id:event.pointerId,x:event.clientX,y:event.clientY,at:state.time};
+  pointerMove(event);
+  if(state.weaponDef.kind==='rapid')play.pending=play.pull;
  }
  function pointerMove(event){
   const play=playBag(),drag=play.drag;
-  if(!drag||drag.id!==event.pointerId||drag.nuke)return;
-  play.pull=pointerPull(event.clientX-drag.x,event.clientY-drag.y,viewRef.current.scale||1);
+  if(!drag||drag.id!==event.pointerId)return;
+  const canvas=canvasRef.current.getBoundingClientRect();
+  const {scale,ox,oy}=viewRef.current;
+  const pull=runRef.current.weaponDef.charge?pointerPull(event.clientX-drag.x,event.clientY-drag.y,scale):
+   {direct:true,x:(event.clientX-canvas.left-ox)/scale,y:(event.clientY-canvas.top-oy)/scale};
+  play.pull={...pull,x:Math.round(pull.x*10)/10,y:Math.round(pull.y*10)/10};
  }
  function pointerUp(event){
   const play=playBag(),drag=play.drag;
-  if(!drag||drag.id!==event.pointerId)return;
-  play.drag=null;
-  const state=runRef.current;
-  if(drag.nuke){
-   play.pull=null;play.heldMs=0;
-   if(state.weaponDef.kind==='nuke')play.pending={x:0,y:0,heldMs:0};
-   return;
+  if(!drag||drag.id!==event.pointerId||play.paused)return;
+  pointerMove(event);
+  const state=runRef.current,pull=play.pull;
+  if(state.weaponDef.kind!=='rapid'&&(pull.direct||pull.y>=MIN_PULL)){
+   play.pending={...pull,heldMs:pull.direct?0:Math.min(3600,state.time-drag.at)};
   }
-  const pull=play.pull;
-  const heldMs=state.weaponDef.charge?Math.max(0,performance.now()-drag.at):0;
-  play.pull=null;play.heldMs=0;
-  if(pull&&pull.y>=MIN_PULL)play.pending={x:pull.x,y:pull.y,heldMs};
+  play.pull=null;play.drag=null;play.heldMs=0;
  }
  function pointerCancel(event){
   const play=playBag();
-  if(play.drag&&play.drag.id===event.pointerId)play.drag=null;
-  play.pull=null;play.heldMs=0;
+  if(play.drag?.id===event.pointerId)resetGesture(play);
+ }
+ function selectWeapon(id){
+  const play=playBag();
+  if(play.paused||play.finished||play.pending)return;
+  resetGesture(play);
+  play.pending={equip:id};
  }
  function togglePause(){
   const play=playBag();
   if(runRef.current.status!=='playing')return;
   play.paused=!play.paused;
   play.last=0;play.tx=0;
-  if(play.paused){play.drag=null;play.pull=null;play.heldMs=0;}
+  if(play.paused){resetGesture(play);setHud(snapshot(runRef.current));}
   setPaused(play.paused);
  }
  function bank(){
   const play=playBag();
-  if(runRef.current.status!=='playing'||play.pending)return;
+  if(runRef.current.status!=='playing'||play.pending||play.paused)return;
   play.pending={retreat:true};
  }
- const waveText=hud.endless?`Wave ${hud.wave}`:`Wave ${Math.min(hud.wave,hud.waveCount||hud.wave)} / ${hud.waveCount}`;
+ const waveText=hud.endless?`Wave ${hud.wave} · ${Math.floor(hud.remaining/60)}:${String(hud.remaining%60).padStart(2,'0')}`:`Wave ${Math.min(hud.wave,hud.waveCount||hud.wave)} / ${hud.waveCount}`;
  return <div className="frost-play" ref={wrapRef}>
   <canvas ref={canvasRef} className="frost-canvas" data-testid="frost-canvas"
-   aria-label={`Frost Siege level ${level}. Drag back to aim and release to fire.`}
+   aria-label={`Frost Siege level ${level}. ${hud.weapon.name}. ${hud.weapon.kind==='charge'?'Pull back and release.':hud.weapon.kind==='rapid'?'Hold to fire.':hud.weapon.kind==='nuke'?'Use the detonate button.':'Tap a target.'}`}
    onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}
    onPointerCancel={pointerCancel} onLostPointerCapture={pointerCancel}/>
   <div className="frost-hud" aria-hidden={paused||!!over} inert={paused||!!over}>
@@ -295,13 +330,19 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
     {hud.boss&&<span className="frost-boss-label">{hud.boss}</span>}
    </div>
   </div>
+  {!paused&&!over&&<>
   <div className="frost-weapon" data-ready={hud.weapon.ready} data-kind={hud.weapon.kind} style={{'--tint':hud.weapon.tint}}>
-   <span className="frost-weapon-icon" aria-hidden="true">{hud.weapon.icon}</span>
+
    <span className="frost-weapon-name">{hud.weapon.name}</span>
-   <span className="frost-weapon-label">{hud.weapon.label}</span>
+   <span className="frost-weapon-label">{hud.weapon.blocked==='cooldown'?'Cycling…':hud.weapon.label} · {hud.weapon.kind==='charge'?'Pull back':hud.weapon.kind==='rapid'?'Hold to fire':hud.weapon.kind==='nuke'?'−2 cover':'Tap target'}</span>
    <span className="frost-ammo" aria-hidden="true"><i style={{width:`${Math.round(hud.weapon.ammo*100)}%`}}/></span>
   </div>
   {hud.canRetreat&&!over&&<button type="button" className="frost-bank" onClick={bank}>Bank run<small>+{hud.score} pts</small></button>}
+  <nav className="frost-switch" aria-label="Weapons">
+   {available.map(id=><button type="button" key={id} aria-pressed={hud.weapon.id===id} disabled={hud.weapon.id===id} onClick={()=>selectWeapon(id)}>{WEAPONS[id].short}</button>)}
+  </nav>
+  {hud.weapon.kind==='nuke'&&<button className="frost-detonate" disabled={!hud.weapon.ready} onClick={()=>{playBag().pending={direct:true,x:0,y:14,heldMs:0};}}>Detonate · −2 cover</button>}
+  </>}
   {paused&&!over&&<div className="frost-overlay">
    <strong>Paused</strong>
    <p>{waveText} · {hud.score} pts</p>

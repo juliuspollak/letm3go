@@ -132,3 +132,27 @@
 @media(prefers-reduced-motion:reduce){
  .frost-cover i{transition:none}
 }
+
+.frost-siege[open]{background:linear-gradient(180deg,#06132875,#07172fda 38%,#08142af7),url('../assets/snowball/winter-background.webp') center/cover;font-family:system-ui,sans-serif}
+.frost-siege .frost-tabs{gap:4px}
+.frost-siege .frost-tabs button{flex:1;padding:10px 5px;font-size:12px}
+.frost-tabs button[aria-pressed=true]{background:#9beaff;color:#082047}
+.frost-levels{grid-template-columns:repeat(5,minmax(0,1fr));gap:5px}
+.frost-siege .frost-level{padding:10px 0;background:linear-gradient(155deg,#295078cc,#0a1732);box-shadow:inset 0 1px #e5fcff42,0 5px 14px #030b181f}
+.frost-siege .frost-level[data-boss=true]{background:linear-gradient(155deg,#814452,#2c1b35)}
+.frost-level[data-endless=true]{grid-column:1/-1}
+.frost-siege .frost-level:disabled{opacity:.7}
+.frost-siege .frost-play{background:linear-gradient(#09173166,transparent 45%,#07152fbb),url('../assets/snowball/winter-background.webp') center/cover;isolation:isolate}
+.frost-canvas{position:absolute;inset:62px 0 112px;height:calc(100% - 174px);mask-image:linear-gradient(transparent,#000 6%,#000 94%,transparent)}
+.frost-switch{position:absolute;inset:auto 8px 8px;display:flex;gap:4px}
+.frost-siege .frost-switch button{flex:1;min-width:0;background:#0c2341de;border:1px solid #9fcfff66;border-radius:13px;padding:0 2px;font-size:11px;font-weight:700;height:44px}
+.frost-switch button[aria-pressed=true]{color:#061935;background:#91e7ff;opacity:1}
+.frost-weapon,.frost-bank{bottom:59px;max-width:57%}
+.frost-detonate{position:absolute;bottom:64px;right:9px;border:1px solid #ffac78;border-radius:12px;background:#852c1c;padding:10px;font-size:12px!important}
+.frost-hud{background:linear-gradient(#041128ed,transparent)}
+.frost-hud-row>*:not(button){pointer-events:none}
+.frost-result,.frost-reward,.frost-levels{animation:frost-rise .32s ease-out both}
+.frost-reward{animation-delay:.18s}
+.frost-xp i{transition:width .5s ease}
+@keyframes frost-rise{from{transform:translateY(9px);opacity:0}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){.frost-siege *{animation:none!important;transition:none!important}}

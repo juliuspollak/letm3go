@@ -30,7 +30,7 @@ export function loft(rows,pivot,horizontal=false){
  return geo;
 }
 
-export function createPilot(canvas,repaint){
+export function createPilot(canvas,repaint,mount){
  const renderer=new WebGLRenderer({canvas,alpha:true,antialias:true});
  renderer.setSize(480,288,false);
  const camera=new OrthographicCamera(-155,85,36,-108,1,500);camera.position.z=220;
@@ -77,7 +77,8 @@ export function createPilot(canvas,repaint){
   m.position.copy(a);m.scale.set(delta.length()/145,1,1);
   m.quaternion.setFromUnitVectors(axis,delta.normalize());
  }
- return {draw(time,x,y,firing,kick){
+ const poseEquipment=mount?.(scene,resources);
+ return {draw(time,x,y,firing,kick,weapon){
   if(!loaded)return false;
   const t=time/1000,pull=Math.min(1,y/75),breath=Math.sin(t*2.7);
   const bend=.055*pull-.07*kick;
@@ -99,7 +100,9 @@ export function createPilot(canvas,repaint){
     const dir=pouch.clone().sub(shoulder);
     hand.copy(shoulder).addScaledVector(dir.clone().normalize(),Math.min(214,Math.max(20,dir.length()-64)));
     if(firing)hand.set(282+kick*53,-118+kick*49,-9);
-    loop.visible=!firing&&pouch.distanceTo(hand)>64;
+    const armed=weapon&&weapon!=='slingshot';
+    if(armed)hand.set(...pilotPoint(-8+x*.36,23+kick*7),112);
+    loop.visible=!armed&&!firing&&pouch.distanceTo(hand)>64;
     if(loop.visible){
      loop.position.lerpVectors(hand,pouch,.5);
      loop.scale.set(5,hand.distanceTo(pouch),5);
@@ -114,6 +117,7 @@ export function createPilot(canvas,repaint){
    arm.glove.position.copy(hand);arm.glove.quaternion.copy(arm.lower.quaternion);
    arm.glove.scale.set(.88,1,1);
   }
+  poseEquipment?.(weapon,time,x,kick);
   renderer.render(scene,camera);
  },dispose(){disposed=true;resources.forEach(r=>r.dispose());renderer.dispose();renderer.forceContextLoss();}};
 }

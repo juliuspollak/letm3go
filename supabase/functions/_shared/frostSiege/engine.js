@@ -5,7 +5,7 @@
 import {snowArc,snowPower,ballScale} from './trajectory.js';
 import {
  FIELD,LANES,laneX,STOP_Y,WEAPONS,weaponById,ENEMIES,HAZARDS,CRATE,CRATE_REWARDS,BONUS,SLING_ORIGIN,
- levelPlan,buildWave,seededRandom,clamp,COUNTER_KEYS,BARRICADE_MAX,runXp,
+ RUN_LIMIT_MS,levelPlan,buildWave,seededRandom,clamp,COUNTER_KEYS,BARRICADE_MAX,runXp,
 } from './defs.js';
 
 // How each damage type meets armour. impact splats and only spills once the
@@ -36,7 +36,7 @@ export function createRun({level=1,weapon='slingshot',seed=Date.now(),people=[],
   // The fallback id uses Math.random so the seeded stream stays untouched: a
   // replay that supplies the id must draw the exact same random sequence.
   runId:id||`fs-${config.level}-${fallbackId}-${Math.floor(Math.random()*0xffffffff).toString(36)}`,
-  seed, level:config.level, config, weapon:def.id, weaponDef:def,
+  seed, level:config.level, config, startWeapon:def.id, weapon:def.id, weaponDef:def,
   random, time:0, playedAt:playedAt||new Date().toISOString(),
   status:'playing', outcome:null, retreated:false,
   hearts:config.hearts, cover:config.cover,
@@ -46,12 +46,27 @@ export function createRun({level=1,weapon='slingshot',seed=Date.now(),people=[],
   enemies:[], objects:[], nextId:1, events:[], eventSeq:0,
   waves:plan.waves, waveIndex:-1, wave:null, waveQueue:[], waveActive:false,
   waveStartedAt:0, wavesCleared:0, nextWaveAt:900,
-  weaponState:initialWeaponState(def),
+  weaponState:initialWeaponState(def),inventory:{},projectiles:[],weaponStats:{},switchAt:0,
   hazard:null, hazardAt:Object.fromEntries(config.hazards.map(type=>[type,HAZARDS[type].firstMs])),
   nextMeteorAt:4200, nextCrateAt:CRATE.firstMs, cratesLeft:config.crates,
   nextBonusAt:BONUS.firstMs, bonusTargets:targets, bonusIndex:0,
   lastShot:null, lastPull:null,
  };
+}
+
+export function equipWeapon(state,id){
+ if(!Object.hasOwn(WEAPONS,id)||state.weapon===id||state.status!=='playing'||state.time<state.switchAt)return false;
+ state.inventory[state.weapon]=state.weaponState;
+ state.weapon=id;
+ state.weaponDef=WEAPONS[id];
+ state.weaponState=state.inventory[id]??initialWeaponState(state.weaponDef);
+ state.switchAt=state.time+320;
+ state.weaponState.readyAt=Math.max(state.switchAt,state.weaponState.readyAt);
+ return true;
+}
+
+function usage(state,id){
+ return state.weaponStats[id]??={shots:0,hits:0,kills:0,score:0};
 }
 
 function initialWeaponState(def){
@@ -127,7 +142,15 @@ export function windDrift(state){
 export function aimPath(state,pull,heldMs=0){
  const def=state.weaponDef;
  const power=snowPower(def.charge?heldMs:0);
- const base=snowArc(FIELD,pull);
+ let base;
+ if(pull.direct){
+  const distance=Math.hypot(pull.x-SLING_ORIGIN.x,pull.y-SLING_ORIGIN.y);
+  const frames=Math.max(1,Math.ceil(distance/5));
+  base=Array.from({length:frames+1},(_,i)=>({
+   x:SLING_ORIGIN.x+(pull.x-SLING_ORIGIN.x)*i/frames,
+   y:SLING_ORIGIN.y+(pull.y-SLING_ORIGIN.y)*i/frames,
+  }));
+ }else base=snowArc(FIELD,pull);
  const drift=windDrift(state);
  const points=drift?base.map((point,index)=>{
   const t=index/60;
@@ -148,23 +171,37 @@ function shootableTargets(state){
  return list;
 }
 
-function castShot(state,pull,heldMs,radiusBoost){
- const def=state.weaponDef;
+function launch(state,pull,heldMs,options,volley){
  const {points,power}=aimPath(state,pull,heldMs);
- const baseRadius=def.charge?power.radius:13;
+ const weapon=state.weapon;
+ const frameMs=state.weaponDef.charge?power.frameMs:weapon==='rifle'?2:weapon==='avalanche'?3:5;
+ const radius=(state.weaponDef.charge?power.radius:13)*(options.radiusBoost??1);
+ state.projectiles.push({points,weapon,options,volley,radius,frameMs,age:0,index:0,...points[0]});
+ return {points};
+}
+
+function advanceProjectiles(state,dt){
+ if(!state.projectiles.length)return;
  const targets=shootableTargets(state);
- for(let index=1;index<points.length;index++){
-  const point=points[index];
-  if(point.y>FIELD.height+30)break;
-  const radius=baseRadius*ballScale(point.y,FIELD.height)*radiusBoost;
-  for(const target of targets){
-   if(target.dead)continue;
-   if(Math.hypot(target.x-point.x,target.y-point.y)<=target.radius+radius){
-    return {target,point,points,power,index};
-   }
+ state.projectiles=state.projectiles.filter(shot=>{
+  shot.age+=dt;
+  const end=Math.min(shot.points.length-1,Math.floor(shot.age/shot.frameMs));
+  while(shot.index<end){
+   const point=shot.points[++shot.index];
+   shot.x=point.x;shot.y=point.y;
+   const r=shot.radius*ballScale(point.y,FIELD.height);
+   const target=targets.find(t=>!t.dead&&Math.hypot(t.x-point.x,t.y-point.y)<=t.radius+r);
+   if(!target&&shot.index<shot.points.length-1)continue;
+   const before=state.score,kills=state.kills;
+   state.impactWeapon=shot.weapon;
+   resolveShot(state,{target,point,points:shot.points},shot.options,shot.volley);
+   state.impactWeapon=null;
+   const stats=usage(state,shot.weapon);
+   stats.score+=state.score-before;stats.kills+=state.kills-kills;
+   return false;
   }
- }
- return {target:null,point:points.at(-1)||SLING_ORIGIN,points,power};
+  return true;
+ });
 }
 
 function comboMultiplier(state){
@@ -181,12 +218,12 @@ function registerHit(state){
  state.combo+=1;
  state.maxCombo=Math.max(state.maxCombo,state.combo);
 }
-function resolveShot(state,pull,heldMs,options){
- const cast=castShot(state,pull,heldMs,options.radiusBoost??1);
+function resolveShot(state,cast,options,volley){
+ volley.left-=1;
  const point=cast.point;
  if(options.freezeRadius)freezeArea(state,point.x,point.y,options.freezeRadius,options.freezeMs??1800);
  if(cast.target){
-  registerHit(state);
+  if(!volley.hit){registerHit(state);usage(state,volley.weapon).hits+=1;volley.hit=true;}
   const crit=state.random()<.1;
   const target=cast.target;
   // A gold charge chills what it hits; the area-freeze weapon already froze it
@@ -198,7 +235,7 @@ function resolveShot(state,pull,heldMs,options){
   if(options.splash>0)splashDamage(state,point,options.splash,new Set([target.id]));
   return {hit:true,point,points:cast.points,killed:outcome.killed,score:outcome.score};
  }
- registerMiss(state);
+ if(!volley.left&&!volley.hit)registerMiss(state);
  if(options.splash>0)splashDamage(state,point,options.splash*.6,new Set());
  return {hit:false,point,points:cast.points,killed:false,score:0};
 }
@@ -335,11 +372,7 @@ export function refillWeapon(state,{full=false}={}){
   ws.charges=Math.min(def.charges,ws.charges+(full?def.charges:2));
   return true;
  }
- if(def.kind==='nuke'){
-  if(ws.charges>=1)return false;
-  ws.charges=1;
-  return true;
- }
+ if(def.kind==='nuke')return false;
  return false;
 }
 
@@ -387,7 +420,7 @@ export function killEnemy(state,enemy,{frozen=false,source='shot'}={}){
  if(counter)state.counters[counter]+=1;
  if(isBoss){
   state.counters.bosses+=1;
-  if(state.weapon==='slingshot')state.counters.slingshotBoss+=1;
+  if((state.impactWeapon||state.weapon)==='slingshot')state.counters.slingshotBoss+=1;
   pushEvent(state,{type:'bossDown',x:enemy.x,y:enemy.y,name:enemy.name,points});
  }
  if(frozen)state.counters.shattered+=1;
@@ -446,16 +479,16 @@ export function detonateNuke(state){
  }
  for(const object of [...state.objects]){
   if(object.dead||object.kind==='bonus')continue;
-  if(object.kind==='crate')openCrate(state,object);
+  if(object.kind==='crate'){object.dead=true;pushEvent(state,{type:'bombBlast',x:object.x,y:object.y,radius:40});}
   else if(object.kind==='plug'){object.hp=0;object.dead=true;stopAvalanche(state,object);}
   else object.dead=true;
  }
 }
 
-export function fire(state,{x=0,y=0,heldMs=0}={}){
+export function fire(state,{x=0,y=0,heldMs=0,direct=false}={}){
  if(state.status!=='playing')return {ok:false,reason:'finished'};
  const def=state.weaponDef, ws=state.weaponState, now=state.time;
- const pull={x:clamp(Number(x)||0,-52,52),y:clamp(Number(y)||0,0,150)};
+ const pull=direct&&!def.charge?{direct:true,x:clamp(x,0,360),y:clamp(y,14,390)}:{x:clamp(Number(x)||0,-52,52),y:clamp(Number(y)||0,0,150)};
  if(def.kind==='nuke'){
   const blocked=fireBlock(state);
   if(blocked)return {ok:false,reason:blocked};
@@ -463,7 +496,12 @@ export function fire(state,{x=0,y=0,heldMs=0}={}){
   ws.readyAt=now+def.cooldownMs;
   state.shots+=1;
   state.counters.nukes+=1;
+  const stats=usage(state,def.id),before=state.score,kills=state.kills;
+  stats.shots+=1;
+  if(state.enemies.some(e=>!e.dead)){stats.hits+=1;registerHit(state);}
   detonateNuke(state);
+  stats.score+=state.score-before;stats.kills+=state.kills-kills;
+  damageCover(state,2,{source:'nuke'});
   return {ok:true,nuke:true};
  }
  if(pull.y<MIN_PULL)return {ok:false,reason:'pull'};
@@ -490,28 +528,28 @@ export function fire(state,{x=0,y=0,heldMs=0}={}){
   }
  }
  state.lastPull=pull;
+ usage(state,def.id).shots+=1;
+ const volley={weapon:def.id,left:def.shards||1,hit:false};
  if(def.kind==='fan'){
   const results=[];
   for(let i=0;i<def.shards;i++){
    const offset=(i-(def.shards-1)/2)*def.spread;
-   results.push(resolveShot(state,{x:clamp(pull.x+offset,-52,52),y:pull.y},heldMs,{
-    damage:def.damage,damageType:def.damageType,armourBonus:def.armourBonus,radiusBoost:.85,
-   }));
+   results.push(launch(state,pull.direct?{...pull,x:pull.x+offset*4}:{x:clamp(pull.x+offset,-52,52),y:pull.y},heldMs,{
+    damage:offset?1:def.damage,damageType:def.damageType,armourBonus:def.armourBonus,radiusBoost:.85,
+   },volley));
   }
-  const hit=results.find(result=>result.hit);
-  const landing=hit||results[Math.floor(results.length/2)]||results[0];
-  return {ok:true,hit:!!hit,points:landing?.points||[],killed:results.some(result=>result.killed)};
+  return {ok:true,points:results[Math.floor(results.length/2)].points};
  }
  const power=def.charge?snowPower(heldMs):null;
  const tier=power?power.kind:null;
  const damage=typeof def.damage==='object'?def.damage[tier]:def.damage;
  const splash=def.splash?(typeof def.splash==='object'?def.splash[tier]:def.splash):0;
  const freezeMs=def.kind==='freeze'?def.freezeMs:(tier==='perfect'?1800:0);
- const result=resolveShot(state,pull,heldMs,{
+ const result=launch(state,pull,heldMs,{
   damage,damageType:def.damageType,radiusBoost:def.radiusBoost||1,splash,freezeMs,
   freezeRadius:def.kind==='freeze'?def.freezeRadius:0,
- });
- return {ok:true,hit:result.hit,points:result.points,killed:result.killed};
+ },volley);
+ return {ok:true,points:result.points};
 }
 
 export function canRetreat(state){
@@ -566,7 +604,7 @@ function spawnEnemy(state,type,lane,{bossDef=null,delay=0}={}){
   enemy.direction=laneIndex<2?1:-1;
   enemy.x=enemy.direction>0?-def.radius:FIELD.width+def.radius;
   enemy.y=enemy.altitude;
-  enemy.nextAttackAt=state.time+1000+state.random()*900;
+  enemy.nextAttackAt=state.time+1900+state.random()*1400;
  } else if(kind==='sniper'){
   const range=Array.isArray(def.standY)?def.standY:[126,214];
   enemy.standY=range[0]+state.random()*Math.max(1,range[1]-range[0]);
@@ -1011,6 +1049,10 @@ function startWave(state){
  const index=state.waveIndex+1;
  const wave=state.config.endless?buildWave(state.level,index,state.random,state.config):state.waves[index];
  if(!wave){finishRun(state,'victory');return;}
+ if(state.config.endless&&index>0){
+  state.config.speed=Math.min(2.4,state.config.speed+.035);
+  state.config.spawnGapMs=Math.max(320,state.config.spawnGapMs-10);
+ }
  state.waveIndex=index;
  state.wave=wave;
  waveResupply(state);
@@ -1032,11 +1074,15 @@ function advanceWaves(state){
    if(entry.boss)spawnBoss(state,entry.lane);
    else spawnEnemy(state,entry.type,entry.lane);
   }
-  const waiting=state.enemies.some(enemy=>!enemy.dead&&enemy.kind!=='meteor');
+  const waiting=state.enemies.some(enemy=>!enemy.dead&&enemy.type!=='meteor');
   if(!state.waveQueue.length&&!waiting){
    state.waveActive=false;
    state.wavesCleared+=1;
    state.counters.waves=state.wavesCleared;
+   if(state.config.tier>=3&&state.cover<BARRICADE_MAX){
+    state.cover+=1;
+    pushEvent(state,{type:'repair',amount:1});
+   }
    const bonus=40+20*Math.min(10,state.waveIndex);
    state.score+=bonus;
    pushEvent(state,{type:'waveClear',wave:state.waveIndex+1,bonus});
@@ -1063,8 +1109,8 @@ function advanceMeteors(state){
  if(!config.meteors)return;
  if(state.time<state.nextMeteorAt)return;
  const active=state.enemies.filter(enemy=>enemy.kind==='enemy'&&enemy.type==='meteor'&&!enemy.dead).length;
- if(active<1)spawnEnemy(state,'meteor',Math.floor(state.random()*LANES.length));
- const every=Math.max(4200,7200-config.meteors*680);
+ if(active<1)spawnEnemy(state,'meteor',Math.floor(state.random()*LANES.length),{delay:1400});
+ const every=Math.max(6200,11500-config.meteors*1100);
  state.nextMeteorAt=state.time+every*(.8+state.random()*.5);
 }
 
@@ -1124,7 +1170,9 @@ function advance(state,dt){
   if(enemy.dead)continue;
   advanceEnemy(state,enemy,dt);
  }
+ advanceProjectiles(state,dt);
  advanceObjects(state,dt);
+ if(state.status==='playing'&&state.time>=RUN_LIMIT_MS)finishRun(state,canRetreat(state)?'victory':'defeat');
 }
 
 export function tick(state,dtMs){
@@ -1160,7 +1208,7 @@ export function runSummary(state){
  counters.endlessWaves=config.endless?state.wavesCleared:0;
  return {
   id:state.runId, level:state.level, tier:config.tier, tierName:config.tierName, endless:config.endless,
-  weapon:state.weapon, victory, outcome:state.outcome, retreated:!!state.retreated, stars,
+  weaponStats:state.weaponStats,maxCombo:state.maxCombo,weapon:state.weapon, victory, outcome:state.outcome, retreated:!!state.retreated, stars,
   score:state.score, waves:state.wavesCleared, waveCount:config.waveCount??null,
   durationMs:Math.round(state.time), heartsLeft:state.hearts, coverLeft:state.cover,
   shots:state.shots, hits:state.hits, enemiesDefeated:state.kills,

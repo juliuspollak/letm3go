@@ -3,7 +3,7 @@
 // first and every finished run is queued for the submit function, so the whole
 // campaign works offline and syncs when a session is available.
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
-import {Snowflake,X} from 'lucide-react';
+import {Snowflake,X,Crosshair,Split,Flame,Atom,Orbit} from 'lucide-react';
 import {
  ACHIEVEMENTS,RANKS,WEAPON_IDS,levelConfig,rankForXp,weaponById,
 } from '../lib/frostSiegeDefs.js';
@@ -16,6 +16,7 @@ import {newSeed} from '../lib/frostSiegeReplay.js';
 import FrostSiegePlay from './FrostSiegePlay.jsx';
 import './frostSiege.css';
 
+const icons={slingshot:Orbit,rifle:Crosshair,breaker:Split,avalanche:Flame,cryo:Snowflake,nuke:Atom};
 const fmt=value=>Math.round(Number(value)||0).toLocaleString('en-US');
 const stars=count=>'★'.repeat(Math.max(0,Math.min(3,count||0)))+'☆'.repeat(3-Math.max(0,Math.min(3,count||0)));
 const rankXp=rankNumber=>RANKS.find(entry=>entry.rank===rankNumber)?.xp||0;
@@ -40,9 +41,9 @@ const LEVEL_META=(()=>{
 
 const TABS=[
  {id:'levels',label:'Levels'},
- {id:'weapons',label:'Weapons'},
- {id:'missions',label:'Missions'},
- {id:'goals',label:'Goals'},
+ {id:'weapons',label:'Gear'},
+ {id:'missions',label:'Tasks'},
+ {id:'goals',label:'Stats'},
  {id:'board',label:'Family'},
 ];
 
@@ -60,7 +61,7 @@ function LevelPanel({profile,onStart}){
       onClick={()=>onStart(row.level)}
       aria-label={`Level ${row.level}${row.endless?' Endless Storm':row.boss?` ${row.boss} boss`:''}${unlocked?'':' locked'}`}>
       <b>{row.endless?'∞':row.level}</b>
-      <small>{row.endless?`Endless · ${row.minWaves}+ waves`:row.boss?row.boss:`${row.waves} waves`}</small>
+      <small>{row.endless?`Endless · ${row.minWaves}+ waves`:row.boss?'Boss':`${row.waves} waves`}</small>
       <span className="frost-stars" aria-hidden="true">{record?.cleared?stars(record.stars):unlocked?'☆☆☆':'🔒'}</span>
       {record?.bestScore?<small>{fmt(record.bestScore)} pts</small>:null}
      </button>;
@@ -73,12 +74,12 @@ function LevelPanel({profile,onStart}){
 function WeaponPanel({profile,onEquip}){
  return <div className="frost-list">
   {WEAPON_IDS.map(id=>{
-   const def=weaponById(id);
+   const def=weaponById(id),Icon=icons[id];
    const unlocked=weaponUnlocked(profile,id);
    const equipped=profile?.weapon===id;
    const rankName=RANKS.find(entry=>entry.rank===def.unlockRank)?.name||'';
    return <div key={id} className="frost-card frost-weapon-card" data-equipped={equipped} style={{'--tint':def.tint}}>
-    <span className="frost-glyph" aria-hidden="true">{def.icon}</span>
+    <span className="frost-glyph" aria-hidden="true"><Icon/></span>
     <div>
      <h3>{def.name}</h3>
      <p>{def.blurb}</p>
@@ -107,7 +108,7 @@ function MissionPanel({profile}){
        <b>{mission.title}</b><span>+{mission.xp} XP</span>
       </div>
       <div className="frost-xp"><i style={{width:`${Math.round(mission.progress/Math.max(1,mission.target)*100)}%`}}/></div>
-      <small>{mission.done?(mission.awarded?'Claimed':'Complete'):`${fmt(mission.progress)} / ${fmt(mission.target)}`}</small>
+      <small>{mission.done?(mission.awarded?(profile.outbox.length?'Pending':'Claimed'):'Complete'):`${fmt(mission.progress)} / ${fmt(mission.target)}`}</small>
      </div>)}
     </div>
    </section>;
@@ -116,8 +117,21 @@ function MissionPanel({profile}){
 }
 
 function GoalPanel({profile}){
+ const c=profile.counters;
+ const duration=ms=>Math.floor(ms/60000)+'m '+Math.floor(ms/1000%60)+'s';
+ const metrics={'Top level':profile.highestLevel,'High score':c.bestScore,Games:c.runs,Victories:c.won,Defeats:c.runs-c.won,Played:duration(c.playMs),Survival:duration(c.survivalMs),Shots:c.shots,Hits:c.hits,Accuracy:Math.round(100*c.hits/(c.shots||1))+'%',Streak:c.streak,Combo:profile.combo||0,Intercepts:c.bombsIntercepted,Enemies:c.enemies,Crates:c.crates};
  const rows=achievementStates(profile);
  return <>
+  <h3 className="frost-tier">Career {profile.outbox.length?' · pending verification':''}</h3>
+  <div className="frost-result-stats">{Object.entries(metrics).map(([label,value])=><div key={label}><b>{typeof value==='number'?fmt(value):value}</b><small>{label}</small></div>)}</div>
+  <h3 className="frost-tier">Eliminations</h3>
+  <div className="frost-result-stats">{['spiders','stalkers','armoured','bombers','brutes','snipers','ufos','drones','meteors','bosses'].map(k=><div key={k}><b>{fmt(c[k])}</b><small>{k==='ufos'?'UFOs':k}</small></div>)}</div>
+  <h3 className="frost-tier">Arsenal · {profileProgress(profile).weapons.length} / 6</h3>
+  <div className="frost-list">{WEAPON_IDS.map(id=>{
+   const u=profile.arsenal?.[id];
+   return <div key={id} className="frost-card"><b>{weaponById(id).name}</b>
+    <div className="frost-stats">{u?`${u.runs} runs · ${u.hits}/${u.shots} hits (${Math.round(100*u.hits/u.shots)}%) · ${u.kills} kills · best ${u.best} pts`:'No recorded shots'}</div></div>;
+  })}</div>
   <h3 className="frost-tier">Achievements · {rows.filter(row=>row.unlocked).length} / {rows.length}</h3>
   <div className="frost-list">
    {rows.map(row=><div key={row.id} className="frost-card frost-achievement" data-unlocked={row.unlocked}>
@@ -128,15 +142,7 @@ function GoalPanel({profile}){
     </div>
    </div>)}
   </div>
-  <h3 className="frost-tier">Career</h3>
-  <div className="frost-result-stats">
-   <div><b>{fmt(profile?.counters?.shots)}</b><small>Shots</small></div>
-   <div><b>{profile?.counters?.shots?Math.round(profile.counters.hits/profile.counters.shots*100):0}%</b><small>Accuracy</small></div>
-   <div><b>{fmt(profile?.counters?.enemies)}</b><small>Enemies</small></div>
-   <div><b>{fmt(profile?.counters?.bosses)}</b><small>Bosses</small></div>
-   <div><b>{fmt(profile?.counters?.crates)}</b><small>Crates</small></div>
-   <div><b>{Math.round((profile?.counters?.playMs||0)/60000)}m</b><small>Played</small></div>
-  </div>
+
  </>
 }
 
@@ -157,7 +163,7 @@ function BoardPanel({board,owner}){
  </div>;
 }
 
-function ResultPanel({summary,events,profile,onRetry,onMap,onNext}){
+function ResultPanel({summary,events,verification,profile,onRetry,onMap,onNext}){
  const rank=rankForXp(profile?.xp);
  const earned=(events?.xp||0)+(events?.missionXp||0);
  const goals=(events?.achievements||[]).map(id=>ACHIEVEMENT_TITLES.get(id)||id);
@@ -165,6 +171,7 @@ function ResultPanel({summary,events,profile,onRetry,onMap,onNext}){
  const nextLevel=summary.victory&&summary.level<MAX_LEVEL&&levelUnlocked(profile,summary.level+1)?summary.level+1:null;
  return <div className="frost-result">
   <div className="frost-result-head">
+   <small>{verification}</small>
    <strong className={summary.victory?'frost-win':'frost-lose'}>{summary.victory?'Level cleared':'Overrun'}</strong>
    <p>{summary.tierName} · Level {summary.level} · {summary.weapon?weaponById(summary.weapon).name:''}</p>
    <div className="frost-result-stars" aria-label={`${summary.stars} of 3 stars`}>{stars(summary.stars)}</div>
@@ -183,7 +190,7 @@ function ResultPanel({summary,events,profile,onRetry,onMap,onNext}){
     <div className="frost-xp"><i style={{width:`${Math.round(rank.progress*100)}%`}}/></div>
     <small>{rank.next?`${fmt(rank.next-rank.xp)} XP to rank ${rank.nextRank}`:'Top rank reached'}{events?.rankUp?' · Rank up!':''}</small>
    </div>
-   {events?.firstClear&&<p className="frost-reward"><i>🏅</i> First clear bonus</p>}
+   {events?.firstClear&&<p className="frost-reward"><i>★</i> First clear bonus</p>}
    {events?.newBest&&<p className="frost-reward"><i>★</i> New best score</p>}
    {(events?.missions||[]).map(mission=><p key={mission.kind+mission.id} className="frost-reward">
     <i>◆</i> {mission.title} <small>+{mission.xp} XP</small></p>)}
@@ -199,7 +206,7 @@ function ResultPanel({summary,events,profile,onRetry,onMap,onNext}){
  </div>;
 }
 
-export default function FrostSiege({owner,people=[],onClose,onBack}){
+export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
  const [api]=useState(()=>createFrostApi(undefined,owner));
  const [profile,setProfile]=useState(()=>loadProfile(owner));
  const profileRef=useRef(profile);
@@ -207,6 +214,8 @@ export default function FrostSiege({owner,people=[],onClose,onBack}){
  const [tab,setTab]=useState('levels');
  const [attempt,setAttempt]=useState(null);
  const [result,setResult]=useState(null);
+ const [weekly,setWeekly]=useState(true);
+ const [boardEpoch,setBoardEpoch]=useState(0);
  const [board,setBoard]=useState({state:'idle',rows:[],error:''});
  const [storageFailed,setStorageFailed]=useState(false);
  const [sync,setSync]=useState({state:'idle',message:''});
@@ -214,8 +223,6 @@ export default function FrostSiege({owner,people=[],onClose,onBack}){
  const syncingRef=useRef(false);
  const requestedRef=useRef(false);
  const mountedRef=useRef(true);
-
-
 
  const commit=useCallback(next=>{
   profileRef.current=next;
@@ -245,8 +252,15 @@ export default function FrostSiege({owner,people=[],onClose,onBack}){
      if(!mountedRef.current)return;
      const next=reconcileSync(profileRef.current,outcome);
      commit(next);
+     setResult(previous=>{
+      if(!previous||previous.practice)return previous;
+      const id=previous.summary.id;
+      if(outcome.rejected.includes(id))return {...previous,verification:'Run declined · no XP awarded',events:{}};
+      if(!outcome.resolved.includes(id)&&!outcome.cloud.accepted?.includes(id))return previous;
+      return {...previous,verification:'Verified',events:outcome.rewards[id]||{}};
+     });
      const waiting=next.outbox.length;
-     if(outcome.rejected.length)setSync({state:'error',message:outcome.errors[0]});
+     if(outcome.rejected.length)setSync({state:waiting?'offline':'error',message:outcome.errors[0]});
      else if(waiting&&!outcome.errors.length)requestedRef.current=true;
      else setSync(waiting?{state:'offline',message:`Saved on this device. ${waiting} run${waiting===1?'':'s'} waiting to sync.`}:{state:'idle',message:'Progress synced'});
     }catch(error){
@@ -276,32 +290,50 @@ export default function FrostSiege({owner,people=[],onClose,onBack}){
  useEffect(()=>{
   if(screen!=='hub'||tab!=='board')return;
   let cancelled=false;
-  api.leaderboard().then(rows=>{
+  api.leaderboard(weekly).then(rows=>{
    if(!cancelled)setBoard({state:'ready',rows:Array.isArray(rows)?rows:[],error:''});
   }).catch(error=>{
    if(!cancelled)setBoard({state:'error',rows:[],error:error?.message||'Family leaderboard unavailable.'});
   });
   return ()=>{cancelled=true;};
- },[api,screen,tab]);
+ },[api,screen,tab,weekly,boardEpoch,profile.revision]);
 
  const start=useCallback(level=>{
+  if(!levelUnlocked(profileRef.current,level)){setScreen('hub');return;}
   const weapon=weaponUnlocked(profileRef.current,profileRef.current.weapon)?profileRef.current.weapon:'slingshot';
-  setAttempt({key:`${level}:${Date.now()}:${Math.random().toString(36).slice(2)}`,level,weapon,seed:newSeed()});
+  const unused=profileRef.current.tickets?.filter(t=>!profileRef.current.outbox.some(e=>e.id===t.id))||[];
+  const ticket=unused[Math.floor(Math.random()*unused.length)];
+  const targets=people.filter((p,i)=>profileRef.current.targets?.includes(p.userId)&&people.findIndex(other=>other.userId===p.userId)===i).slice(0,8);
+  setAttempt({ticket,targets,available:profileProgress(profileRef.current).weapons,key:`${level}:${Date.now()}:${Math.random().toString(36).slice(2)}`,level,weapon,seed:ticket?.seed??newSeed()});
   setResult(null);
   setScreen('play');
- },[]);
+ },[people]);
 
  const finish=useCallback(({payload,summary})=>{
+  if(!attempt?.ticket){
+   setResult({summary,events:{},practice:true,verification:'Practice · reconnect to earn XP'});
+   return;
+  }
   const recorded=recordRun(profileRef.current,{summary,payload});
   commit(recorded.profile);
-  setResult({summary,events:recorded.events});
-  setAttempt(null);
-  setScreen('result');
+  setResult({summary,events:recorded.events,verification:'Provisional · awaiting verification'});
   void runSync();
- },[commit,runSync]);
+ },[attempt,commit,runSync]);
+
+ // The run is already in durable storage. Only the overlay transition waits.
+ const finishedId=result?.summary.id;
+ useEffect(()=>{
+  if(!finishedId||screen!=='play')return;
+  const delay=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches?0:640;
+  const timer=window.setTimeout(()=>{setAttempt(null);setScreen('result');},delay);
+  return ()=>window.clearTimeout(timer);
+ },[finishedId,screen]);
 
  const openTab=useCallback(id=>{
-  if(id==='board')setBoard({state:'loading',rows:[],error:''});
+  if(id==='board'){
+   setBoardEpoch(n=>n+1);
+   setBoard({state:'loading',rows:[],error:''});
+  }
   setTab(id);
  },[]);
 
@@ -326,7 +358,7 @@ export default function FrostSiege({owner,people=[],onClose,onBack}){
    if(screen==='play'){setAttempt(null);setScreen('hub');}else onClose?.();}}>
   {screen==='play'&&attempt
    ?<FrostSiegePlay key={attempt.key} level={attempt.level} weapon={attempt.weapon} seed={attempt.seed}
-     people={people} settings={profile.settings} onFinish={finish}
+     available={attempt.available} photos={photos} runId={attempt.ticket?.id} people={attempt.targets} settings={profile.settings} onFinish={finish}
      onExit={()=>{setAttempt(null);setScreen('hub');}}/>
    :<>
     <header className="frost-head">
@@ -338,7 +370,7 @@ export default function FrostSiege({owner,people=[],onClose,onBack}){
     </header>
     <div className="frost-body">
      {screen==='result'&&result
-      ?<ResultPanel summary={result.summary} events={result.events} profile={profile}
+      ?<ResultPanel verification={result.verification} summary={result.summary} events={result.events} profile={profile}
         onMap={()=>{setScreen('hub');setTab('levels');}}
         onRetry={()=>start(result.summary.level)}
         onNext={start}/>
@@ -356,11 +388,15 @@ export default function FrostSiege({owner,people=[],onClose,onBack}){
          {entry.label}
         </button>)}
        </div>
+       {waiting>0&&<p className="frost-note">Provisional progress · {waiting} awaiting verification</p>}
+       {tab==='levels'&&!profile.tickets?.some(t=>!profile.outbox.some(e=>e.id===t.id))&&<p className="frost-note">Practice mode · connect to reserve ranked runs</p>}
        {tab==='levels'&&<LevelPanel profile={profile} onStart={start}/>}
        {tab==='weapons'&&<WeaponPanel profile={profile} onEquip={equip}/>}
        {tab==='missions'&&<MissionPanel profile={profile}/>}
        {tab==='goals'&&<GoalPanel profile={profile}/>}
-       {tab==='board'&&<BoardPanel board={board} owner={owner}/>}
+       {tab==='board'&&<>
+        <div className="frost-tabs">{[true,false].map(v=><button key={String(v)} aria-pressed={weekly===v} onClick={()=>{setWeekly(v);openTab('board');}}>{v?'This week · UTC':'All time'}</button>)}</div>
+        <BoardPanel board={board} owner={owner}/></>}
        <div className="frost-settings">
         <button type="button" className="frost-toggle" aria-pressed={soundOn} data-on={soundOn}
          onClick={()=>toggleSetting('sound')}>Sound · {soundOn?'On':'Off'}</button>

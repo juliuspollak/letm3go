@@ -115,3 +115,34 @@ it('round-trips a completed replay with real counters and both mission periods',
   expect(read.periods[kind]).toEqual({period,counters,awarded});
  }
 });
+
+it('isolates device reservations and commits each offline result exactly once with durable stats',async()=>{
+ const owner='55555555-5555-4555-8555-555555555555';
+ await db.exec(`reset role;insert into auth.users(id) values('${owner}')`);
+ const sync=async(device,ids=[],day='current_date')=>(await as('authenticated',owner,
+  `select public.frost_sync('${device}',array[${ids.map(id=>"'"+id+"'").join(',')}]::text[],${day}) as state`)).rows[0].state;
+ const first=await sync(a),second=await sync(b);
+ expect(first.tickets).toHaveLength(64);
+ expect(second.tickets.some(t=>first.tickets.some(other=>t.id===other.id))).toBe(false);
+ const ticket=first.tickets[0];
+ await db.exec(`reset role;update public.frost_tickets set issued=now()-interval '14 days' where owner='${owner}'`);
+ const profile={...progress(),arsenal:{rifle:{shots:20,hits:18,kills:6,runs:1,best:600}},achievements:{first_snow:'2026-12-20T00:00:00Z'},combo:9};
+ const submit=(t,who=owner,rev=0)=>`select public.frost_verified_commit('${who}',${q(run(t.id,{seed:t.seed,earned:120}))},${rev},${q(profile)},${q(periods)},now()) as result`;
+ for(const role of ['anon','authenticated']){
+  await expect(as(role,owner,submit(ticket))).rejects.toThrow(/permission denied/);
+  await expect(as(role,owner,'select * from public.frost_tickets')).rejects.toThrow(/permission denied/);
+ }
+ for(const sql of [submit(ticket,c),submit({...ticket,seed:ticket.seed+1})]){
+  expect((await as('service_role','',sql)).rows[0].result.invalid).toBe(true);
+ }
+ expect((await as('service_role','',submit(ticket))).rows[0].result.profile.revision).toBe(1);
+ expect((await as('service_role','',submit(ticket))).rows[0].result.duplicate).toBe(true);
+ expect((await as('service_role','',submit(first.tickets[1],owner,1))).rows[0].result.invalid).toBe(true);
+ const result=await sync(b,[ticket.id],"'2026-12-21'");
+ expect(result.accepted).toEqual([ticket.id]);
+ expect(result.profile).toMatchObject({achievements:profile.achievements,arsenal:profile.arsenal,combo:9});
+ expect(result.periods.weekly.awarded).toEqual(['weeklyEnemies150']);
+ const board=(await as('authenticated',owner,'select * from public.frost_weekly()')).rows;
+ expect(board).toHaveLength(1);
+ expect(board[0]).toMatchObject({user_id:owner,xp:120,runs:1,best_score:400});
+});

@@ -52,8 +52,8 @@ it('queues finished runs in order and ignores duplicate ids',()=>{
  expect(profile.outbox.map(entry=>entry.payload.id)).toEqual(['fs-run-1','fs-run-2']);
  expect(profile.outbox[0].queuedAt).toBe(NOW.toISOString());
  const again=recordRun(profile,{summary:summaryFor('fs-run-1'),payload:payloadFor('fs-run-1'),now:NOW}).profile;
- expect(again.outbox.map(entry=>entry.payload.id)).toEqual(['fs-run-2','fs-run-1']);
- expect(again.levels['1'].plays).toBe(3);
+ expect(again.outbox.map(entry=>entry.payload.id)).toEqual(['fs-run-1','fs-run-2']);
+ expect(again.levels['1'].plays).toBe(2);
 });
 
 it('flushes the queue, adopts the server profile and empties the outbox',async()=>{
@@ -186,4 +186,26 @@ it('keeps offline runs beyond one sync batch in their original order',async()=>{
  const last=await syncProfile({profile:first.profile,api,now:NOW});
  expect(last.profile.outbox).toEqual([]);
  expect(api.submitted.map(entry=>entry.id)).toEqual(ids);
+});
+
+it('does not reapply a committed run whose HTTP response was lost',async()=>{
+ const profile=queued(['fs-run-1']);
+ const api={async submitRun(){throw offlineError();},async fetchProfile(ids){
+  return {profile:{...profile,revision:1},periods:profile.periods,accepted:ids};
+ }};
+ const result=await syncProfile({profile,api,now:NOW});
+ expect(result.profile.outbox).toEqual([]);
+ expect(result.profile.xp).toBe(profile.xp);
+ expect(result.profile.counters.runs).toBe(1);
+});
+
+it('keeps the accepted prefix and pending suffix when the final read fails',async()=>{
+ const profile=queued(['fs-run-1','fs-run-2']);
+ const api=fakeApi();
+ const submit=api.submitRun;
+ api.submitRun=async payload=>{if(payload.id==='fs-run-2')throw offlineError();return submit(payload);};
+ api.fetchProfile=async()=>{throw offlineError();};
+ const result=await syncProfile({profile,api,now:NOW});
+ expect(result.profile.revision).toBe(1);
+ expect(result.profile.outbox.map(r=>r.id)).toEqual(['fs-run-2']);
 });

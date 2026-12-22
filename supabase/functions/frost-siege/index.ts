@@ -7,7 +7,7 @@ import { verifyFinishedRun, eligibleRun } from '../_shared/frostSiege/replay.js'
 import { applyRun, cloudProfile, emptyProfile } from '../_shared/frostSiege/profile.js';
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS','Content-Type':'application/json','Cache-Control':'no-store'};
 const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers});
-const MAX_BODY=400000;
+const MAX_BODY=1800000;
 const ATTEMPTS=3;
 Deno.serve(async request=>{
  if(request.method==='OPTIONS')return new Response(null,{headers});if(request.method!=='POST')return reply({error:'Method not allowed'},405);
@@ -16,27 +16,44 @@ Deno.serve(async request=>{
  const admin=createClient(url,Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,{auth:{persistSession:false}});
  try{
   const {data,error}=await caller.auth.getUser();if(error||!data.user)return reply({error:'Sign in to sync Frost Siege progress.'},401);
-  const owner=data.user.id,body=await boundedJSON(request,MAX_BODY);
+  const owner=data.user.id;
+  const body=await boundedJSON(request,MAX_BODY).catch(()=>null);
   if(body?.action!=='submit')return reply({error:'Unsupported action.'},400);
-  const {data:budget}=await admin.rpc('consume_operation',{p_key:`frost-siege:${owner}`,p_max:600});if(!budget)return reply({error:'Too many runs submitted. Try again shortly.'},429);
-  let run,summary;
-  try{
-   const replayed=verifyFinishedRun(body.payload);
-   run=replayed.run;summary=replayed.summary;
-  }catch(problem){
-   return reply({error:String((problem as Error)?.message||'Run could not be verified.')},400);
-  }
+  const {data:budget}=await admin.rpc('consume_operation',{p_key:`frost-siege:${owner}`,p_max:90});if(!budget)return reply({error:'Too many runs submitted. Try again shortly.'},429);
+  const payload=body.payload,completed=new Date(payload?.completedAt);
+  if(!Number.isFinite(+completed)||+completed>Date.now()+30000||typeof payload?.id!=='string')
+   return reply({error:'Invalid completion time or run.'},422);
+  if(typeof body.device!=='string'||!/^[0-9a-f-]{36}$/i.test(body.device))return reply({error:'Invalid device.'},422);
+  const args={p_device:body.device,p_pending:[payload.id],p_day:completed.toISOString().slice(0,10)};
+  let summary,run;
   for(let attempt=0;attempt<ATTEMPTS;attempt+=1){
-   const {data:state,error:stateError}=await caller.rpc('frost_profile_state');if(stateError)throw stateError;
+   const {data:state,error:stateError}=await caller.rpc('frost_sync',args);if(stateError)throw stateError;
+   if(state.accepted.includes(payload.id))return reply({...state,duplicate:true});
+   if(!state.tickets.some((t:{id:string,seed:number})=>t.id===payload.id&&t.seed===payload.seed))
+    return reply({error:'Run was not issued for this account.'},422);
+   if(!run){
+    if(!Array.isArray(payload.people))return reply({error:'Invalid player list.'},422);
+    if(payload.people.length){
+     const ids=new Set(state.targets);
+     if(payload.people.length>8||
+      payload.people.some((p:{userId:string})=>!p?.userId||p.userId===owner||!ids.delete(p.userId)))
+      return reply({error:'Invalid bonus player.'},422);
+    }
+    try{
+     const replay=verifyFinishedRun(payload);
+     run=replay.run;summary=replay.summary;
+    }catch(problem){return reply({error:String((problem as Error).message)},422);}
+   }
+   if(!summary)throw new Error('Missing summary');
    const stored=state?.profile||{};
-   const base={...emptyProfile(),revision:Number(stored.revision)||0,xp:Number(stored.xp)||0,
+   const base={...emptyProfile(),...stored,revision:Number(stored.revision)||0,xp:Number(stored.xp)||0,
     highestLevel:Number(stored.highestLevel)||0,weapon:stored.weapon||'slingshot',
     levels:stored.levels||{},counters:{...emptyProfile().counters,...(stored.counters||{})},periods:state?.periods||{}};
    if(!eligibleRun(base,run))return reply({error:'Level or weapon is locked.'},422);
-   const applied=applyRun(base,summary,{now:new Date()});
-   const {data:result,error:commitError}=await admin.rpc('frost_run_commit',{
+   const applied=applyRun(base,summary,{now:completed});
+   const {data:result,error:commitError}=await admin.rpc('frost_verified_commit',{p_completed:completed.toISOString(),
     p_owner:owner,
-    p_run:{id:run.id,level:summary.level,weapon:summary.weapon,seed:run.seed,steps:run.steps,
+    p_run:{earned:applied.events.xp+applied.events.missionXp,id:run.id,level:summary.level,weapon:summary.weapon,seed:run.seed,steps:run.steps,
      score:summary.score,waves:summary.waves,stars:summary.stars,victory:summary.victory,
      durationMs:Math.round(summary.durationMs)},
     p_base_revision:base.revision,
@@ -44,9 +61,10 @@ Deno.serve(async request=>{
     p_periods:{daily:applied.profile.periods.daily,weekly:applied.profile.periods.weekly},
    });
    if(commitError)throw commitError;
-   if(result?.conflict)continue;
-   return reply({ok:true,duplicate:result?.duplicate===true,profile:result?.profile,periods:result?.periods||{},
-    rewards:result?.duplicate?null:{xp:applied.events.xp,missionXp:applied.events.missionXp,missions:applied.events.missions,
+   if(result?.invalid)return reply({error:'Invalid or overlapping run.'},422);
+   if(result?.conflict||result?.duplicate)continue;
+   return reply({ok:true,duplicate:false,profile:{...cloudProfile(applied.profile),...result.profile},periods:result?.periods||{},
+    rewards:{newBest:applied.events.newBest,xp:applied.events.xp,missionXp:applied.events.missionXp,missions:applied.events.missions,
      achievements:applied.events.achievements,firstClear:applied.events.firstClear,
      stars:applied.events.stars,rank:applied.events.rankAfter,rankUp:applied.events.rankUp,
      weaponsUnlocked:applied.events.weaponsUnlocked,unlockedLevel:applied.events.unlockedLevel}});
