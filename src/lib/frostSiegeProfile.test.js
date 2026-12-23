@@ -77,10 +77,15 @@ it('rejects payloads the engine would never produce',()=>{
  expect(()=>validateRunPayload({...good,id:'bad id'})).toThrow(/run id/i);
  expect(()=>validateRunPayload({...good,level:0})).toThrow(/level/i);
  expect(()=>validateRunPayload({...good,weapon:'laser'})).toThrow(/weapon/i);
- // Rules v6 only fields the three-weapon loadout; older rules keep the six.
+ // Rules v6 and later field only the three-weapon loadout; older rules keep the six.
  expect(()=>validateRunPayload({...good,v:RULES_VERSION,weapon:'cryo'})).toThrow(/weapon/i);
  expect(validateRunPayload({...good,v:5,weapon:'cryo'}).weapon).toBe('cryo');
  expect(()=>validateRunPayload({...good,v:RULES_VERSION,inputs:[{step:2,equip:'nuke'}]})).toThrow(/switch/i);
+ // The v6 build still posts v6 payloads, so v6 keeps its own arsenal and pouch.
+ expect(validateRunPayload({...good,v:6}).v).toBe(6);
+ expect(()=>validateRunPayload({...good,v:6,weapon:'cryo'})).toThrow(/weapon/i);
+ expect(()=>validateRunPayload({...good,v:6,inputs:[{step:2,equip:'nuke'}]})).toThrow(/switch/i);
+ expect(validateRunPayload({...good,v:6,inputs:[{step:2,x:90,y:96,heldMs:0}]}).inputs[0]).toMatchObject({x:70,y:78});
  expect(()=>validateRunPayload({...good,seed:'x'})).toThrow(/seed/i);
  expect(()=>validateRunPayload({...good,steps:0})).toThrow(/length/i);
  expect(()=>validateRunPayload({...good,inputs:[{step:10,x:0,y:0,heldMs:0}]})).toThrow(/input/i);
@@ -185,6 +190,15 @@ it('requires both campaign and weapon unlocks on the stored profile',()=>{
  expect(eligibleRun({...emptyProfile(),highestLevel:1},run)).toBe(false);
  expect(eligibleRun({...emptyProfile(),xp:900},run)).toBe(false);
  expect(eligibleRun({...emptyProfile(),highestLevel:1,xp:900},run)).toBe(true);
+ // A retired weapon only counts for the six-weapon runs of v5 and earlier: v6
+ // and the current rules keep the three-weapon loadout, so a v6 build's runs
+ // verify against the same arsenal they were played with.
+ const veteran={...emptyProfile(),highestLevel:20,xp:50000};
+ expect(eligibleRun(veteran,{level:2,weapon:'cryo',v:5})).toBe(true);
+ expect(eligibleRun(veteran,{level:2,weapon:'cryo',v:6})).toBe(false);
+ expect(eligibleRun(veteran,{level:2,weapon:'cryo',v:RULES_VERSION})).toBe(false);
+ expect(eligibleRun(veteran,{level:2,weapon:'rifle',v:6})).toBe(true);
+ expect(eligibleRun(veteran,{level:2,weapon:'rifle',v:6,inputs:[{step:2,equip:'nuke'}]})).toBe(false);
 });
 
 it('keeps awarded accuracy achievements after a miss and aggregates weapon records',()=>{

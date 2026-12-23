@@ -169,10 +169,12 @@ export const CRATE_REWARDS={
 // upgrade: every projectile hits harder, wider and strips plate faster. The
 // window is measured in shots a player can actually land: the slingshot fires
 // on a drag and release, so at a deliberate pace it lands 8 shots in 9 seconds
-// against the rifle's 14. Fifteen seconds brings the unlimited weapon level
-// with the others and lifts a measured slingshot run from 3 to 7 wins in 10 on
-// level 10, while a three-weapon run barely moves (level 20: 6 to 7 wins in 8).
-export const OVERCHARGE={durationMs:15000,damage:1.75,armourBonus:1.5,splash:1.35};
+// against the rifle's 14. Rules v7 widened the window from nine seconds
+// (legacyMs) to fifteen, which brings the unlimited weapon level with the
+// others and lifts a measured slingshot run from 3 to 7 wins in 10 on level 10,
+// while a three-weapon run barely moves (level 20: 6 to 7 wins in 8). Runs
+// recorded under rules v6 keep the nine-second window they were played with.
+export const OVERCHARGE={durationMs:15000,legacyMs:9000,damage:1.75,armourBonus:1.5,splash:1.35};
 // Rules v6: the mystery crate becomes a battlefield supply drop. Every supply is
 // a shoot-to-activate container on the snow with its own emblem, colour and
 // effect; the Frost Nuke is one of them instead of a selectable weapon.
@@ -326,10 +328,15 @@ const legacyLevelConfig=level=>{
 // Version 5 restores the classic Snowball Fight slingshot arc, the flying
 // friend bubbles and crawlers that throw from range. Version 6 turns the
 // mystery crate into battlefield supplies (including the Frost Nuke), trims
-// the loadout to three weapons and adds pressure-aware supply drops. Earlier
-// versions keep their original rules so ticketed replays recorded by installed
-// builds still verify to the same result.
-export const RULES_VERSION=6;
+// the loadout to three weapons and adds pressure-aware supply drops. Version 7
+// makes supplies answer to the player's own shot (a blast or an avalanche only
+// wrecks one), reads the weapon in hand when a supply is chosen, lets an
+// emergency drop reach a camp that is down to its last heart or block, puts
+// flying friend bubbles inside the Frost Nuke, carries Overcharge into splash
+// damage and friend bubbles, and widens the Overcharge window to fifteen
+// seconds. Earlier versions keep their original rules so ticketed replays
+// recorded by installed builds still verify to the same result.
+export const RULES_VERSION=7;
 
 // Formation lanes. Every wave names its formation, so the same units arrive
 // differently from one level to the next.

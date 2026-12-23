@@ -3,7 +3,7 @@
 // to storage is always derived from that replayed summary.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import { boundedJSON } from '../_shared/media.js';
-import { verifyFinishedRun, eligibleRun, REPLAY_VERSION } from '../_shared/frostSiege/replay.js';
+import { verifyFinishedRun, eligibleRun, supportedVersion } from '../_shared/frostSiege/replay.js';
 import { applyRun, cloudProfile, emptyProfile } from '../_shared/frostSiege/profile.js';
 const headers={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'authorization,apikey,content-type,x-client-info','Access-Control-Allow-Methods':'POST,OPTIONS','Content-Type':'application/json','Cache-Control':'no-store'};
 const reply=(data:unknown,status=200)=>new Response(JSON.stringify(data),{status,headers});
@@ -23,7 +23,9 @@ Deno.serve(async request=>{
   const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
   // Pre-reservation clients used version 1 too, but had no ticket or
   // completion timestamp. Never interpret instant-hit runs as projectile runs.
-  if(![1,2,3,4,5,REPLAY_VERSION].includes(payload?.v)||!uuid.test(payload.id)||!uuid.test(body.device)||!payload.completedAt)
+  // The accepted list lives beside the replay driver, so a new rules version is
+  // added in one place and every earlier version keeps verifying.
+  if(!supportedVersion(payload?.v)||!uuid.test(payload.id)||!uuid.test(body.device)||!payload.completedAt)
    return reply({error:'This replay needs a compatible version. Keep the saved run and update the app.'},426);
   if(!Number.isFinite(+completed)||+completed>Date.now()+30000)return reply({error:'Check device time and retry.'},409);
   const args={p_device:body.device,p_id:payload.id,p_completed:completed.toISOString(),p_targets:!!payload.people?.length};

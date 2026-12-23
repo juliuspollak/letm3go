@@ -1344,10 +1344,10 @@ it('rules v6: reports every loadout weapon with its own ammo and heat',()=>{
  expect(SUPPLIES.nuke.label).toBe('Frost Nuke');
 });
 
-// A supply is opened by the player's own shot. Nothing the enemy does may set
-// one off, least of all the Frost Nuke: its two cover cost would land on a camp
-// that never chose to pay it.
-it('rules v6: a bomb blast or an avalanche wrecks a supply instead of opening it',()=>{
+// Rules v7: a supply is opened by the player's own shot. Nothing the enemy does
+// may set one off, least of all the Frost Nuke: its two cover cost would land on
+// a camp that never chose to pay it.
+it('rules v7: a bomb blast or an avalanche wrecks a supply instead of opening it',()=>{
  const run=createRun({level:10,weapon:'slingshot',seed:41});
  run.nextWaveAt=Infinity;
  const landed=(type,x,depth)=>{
@@ -1402,9 +1402,76 @@ it('rules v6: a bomb blast or an avalanche wrecks a supply instead of opening it
  expect(shot.counters.crates).toBe(1);
 });
 
-// Weapon Supplies has to read the weapon in the player's hands, and it must
-// never arrive when there is nothing for it to give.
-it('rules v6: supply selection reads the weapon in hand and skips empty ammunition',()=>{
+// Rules v6 opened a supply whatever touched it, so a v6 run recorded by an
+// installed build has to keep doing exactly that: a blast or an avalanche that
+// lands on a crate spends it, nuke and all.
+it('rules v6: a blast or an avalanche still opens a supply',()=>{
+ const run=createRun({version:6,level:10,weapon:'slingshot',seed:41});
+ run.nextWaveAt=Infinity;
+ run.hearts=MAX_HEARTS;run.cover=5;
+ const landed=(type,x,depth)=>{
+  const supply=spawnSupply(run,{type,x,depth});
+  supply.chute=false;supply.falling=false;supply.dropMs=0;supply.y=supply.dropTo;
+  return supply;
+ };
+ const nuke=landed('nuke',180,.55);
+ run.random=()=>.5;
+ const bomb=spawnBomb(run,{x:180,y:nuke.y-6,targetX:180,fallMs:120,damage:1});
+ Object.assign(bomb,{x:180,y:nuke.y,targetX:180,targetY:nuke.y});
+ tick(run,240);
+ expect(nuke.dead).toBe(true);
+ // The v6 blast set the nuke off and counted it as an opened crate.
+ expect(types(run)).toContain('nuke');
+ expect(run.counters.nukes).toBe(1);
+ expect(run.counters.crates).toBe(1);
+ expect(run.events.filter(event=>event.type==='supplyLost').length).toBe(0);
+ expect(run.cover).toBe(5-1-SUPPLY.coverDamage);
+ // An avalanche buries a crate open for the same price under v6.
+ const lane=createRun({version:6,level:16,weapon:'slingshot',seed:41});
+ lane.nextWaveAt=Infinity;
+ lane.hearts=2;lane.cover=5;
+ const buried=spawnSupply(lane,{type:'heal',x:LANES[2],depth:.5});
+ buried.chute=false;buried.falling=false;buried.dropMs=0;buried.y=buried.dropTo;
+ const wall=lane.cover;
+ lane.hazard={type:'avalanche',phase:'warn',lane:2,activeAt:lane.time};
+ tick(lane,80);
+ expect(buried.dead).toBe(true);
+ expect(lane.counters.crates).toBe(1);
+ expect(lane.hearts).toBe(3);
+ expect(lane.events.some(event=>event.type==='supplyLost'&&event.reason==='avalanche')).toBe(false);
+ expect(lane.cover).toBe(wall-HAZARDS.avalanche.damage);
+});
+
+// The rules v6 arsenal lived in the inventory, so a v6 camp that opens Weapon
+// Supplies has the missing entries written even when there was nothing to top
+// up. The v6 supply picker reads those entries, so the write is part of the v6
+// rules and a recorded v6 run depends on it.
+it('rules v6: weapon supplies still writes the inventory it inspects',()=>{
+ const open=version=>{
+  const run=createRun({version,level:6,weapon:'slingshot',seed:12});
+  run.nextWaveAt=Infinity;
+  const supply=spawnSupply(run,{type:'weapons',x:120,depth:.5});
+  supply.chute=false;supply.falling=false;supply.dropMs=0;supply.y=supply.dropTo;
+  expect(run.inventory.rifle).toBeUndefined();
+  expect(run.inventory.avalanche).toBeUndefined();
+  openSupply(run,supply);
+  return run;
+ };
+ const legacy=open(6);
+ expect(legacy.inventory.rifle).toMatchObject({magazine:WEAPONS.rifle.magazine,reserve:WEAPONS.rifle.reserve});
+ expect(legacy.inventory.avalanche).toMatchObject({heat:0});
+ expect(legacy.events.at(-1)).toMatchObject({supply:'weapons',effect:'unused'});
+ // Rules v7 reads the weapon in hand instead and never writes the inventory.
+ const current=open(7);
+ expect(current.inventory.rifle).toBeUndefined();
+ expect(current.inventory.avalanche).toBeUndefined();
+ expect(current.events.at(-1)).toMatchObject({supply:'weapons',effect:'unused'});
+});
+
+// Rules v7: Weapon Supplies has to read the weapon in the player's hands, and it
+// must never arrive when there is nothing for it to give, or when the camp
+// cannot pay the cover a nuke costs to fire.
+it('rules v7: supply selection reads the weapon in hand and skips empty ammunition',()=>{
  const run=createRun({level:6,weapon:'slingshot',seed:12});
  run.nextWaveAt=Infinity;
  const offered=state=>{
@@ -1442,9 +1509,30 @@ it('rules v6: supply selection reads the weapon in hand and skips empty ammuniti
  expect(offered(hot).has('weapons')).toBe(true);
  hot.weaponState.overheatedUntil=0;hot.weaponState.heat=0;
  expect(offered(hot).has('weapons')).toBe(false);
+ // Rules v6 read only the inventory, so untouched guns looked half spent and
+ // Weapon Supplies was always on offer, even with nothing to give.
+ const legacy=createRun({version:6,level:6,weapon:'slingshot',seed:12});
+ legacy.nextWaveAt=Infinity;
+ expect(offered(legacy).has('weapons')).toBe(true);
+ // A nuke is only in the roll once its timer allows one; so let it.
+ const withNuke=state=>{
+  const seen=new Set();
+  for(let roll=0;roll<=1;roll+=.02){
+   seen.add(pickSupplyType({...state,time:SUPPLY.nukeGapMs+1,nukeAt:0,enemies:[],objects:[],random:()=>roll}));
+  }
+  return seen;
+ };
+ // A v6 camp with no barricade left could still be handed a nuke.
+ expect(withNuke({...legacy,cover:0}).has('nuke')).toBe(true);
+ // The same state under v7 offers neither: there is nothing for Weapon Supplies
+ // to give, and no cover left to pay for a blast.
+ const current={...legacy,version:7,cover:0};
+ expect(offered(current).has('weapons')).toBe(false);
+ expect(withNuke(current).has('nuke')).toBe(false);
+ expect(withNuke({...current,cover:BARRICADE_MAX}).has('nuke')).toBe(true);
 });
 
-it('rules v6: a camp on its last heart or block still gets help beside an unrelated supply',()=>{
+it('rules v7: a camp on its last heart or block still gets help beside an unrelated supply',()=>{
  const run=createRun({level:12,weapon:'slingshot',seed:23});
  run.nextWaveAt=Infinity;
  run.cratesLeft=0;
@@ -1470,10 +1558,20 @@ it('rules v6: a camp on its last heart or block still gets help beside an unrela
   expect(run.objects.filter(object=>object.kind==='crate'&&!object.dead).length)
    .toBeLessThanOrEqual(SUPPLY.maxOnField);
  }
+ // Rules v6 only dropped for an empty field, so the same camp waited for the
+ // unrelated supply to be shot or to expire.
+ const legacy=createRun({version:6,level:12,weapon:'slingshot',seed:23});
+ legacy.nextWaveAt=Infinity;
+ legacy.cratesLeft=0;
+ const ignored=spawnSupply(legacy,{type:'freeze',x:60,depth:.5});
+ ignored.chute=false;ignored.falling=false;ignored.dropMs=0;ignored.y=ignored.dropTo;
+ legacy.hearts=1;legacy.cover=1;
+ advance(legacy,400);
+ expect(legacy.events.filter(event=>event.type==='supplySpawn').length).toBe(1);
 });
 
 
-it('rules v6: the frost nuke catches flying friend bubbles and knocks them out',()=>{
+it('rules v7: the frost nuke catches flying friend bubbles and knocks them out',()=>{
  const run=createRun({level:12,weapon:'slingshot',seed:31});
  run.nextWaveAt=Infinity;
  const friend=pinFriend(run,200,120);
@@ -1496,17 +1594,19 @@ it('rules v6: the frost nuke catches flying friend bubbles and knocks them out',
  expect(friend.shootable).toBe(true);
  expect(friend.hp).toBe(FRIEND.life);
  expect(friend.shield).toBe(FRIEND.shield);
- // Older rules left bubbles out of the blast, and they still do.
- const legacy=createRun({version:5,level:3,weapon:'slingshot',seed:31});
- legacy.nextWaveAt=Infinity;
- const bubble=spawnFriend(legacy);
- detonateNuke(legacy,{source:'weapon'});
- expect(bubble.down).toBe(false);
- expect(bubble.hp).toBe(FRIEND.life);
- expect(bubble.shield).toBe(FRIEND.shield);
+ // Rules v6 and older left bubbles out of the blast, and they still do.
+ for(const version of [5,6]){
+  const legacy=createRun({version,level:3,weapon:'slingshot',seed:31});
+  legacy.nextWaveAt=Infinity;
+  const bubble=spawnFriend(legacy);
+  detonateNuke(legacy,{source:'weapon'});
+  expect(bubble.down,`v${version}`).toBe(false);
+  expect(bubble.hp).toBe(FRIEND.life);
+  expect(bubble.shield).toBe(FRIEND.shield);
+ }
 });
 
-it('rules v6: overcharge tells the truth on splash damage and on friend bubbles',()=>{
+it('rules v7: overcharge tells the truth on splash damage and on friend bubbles',()=>{
  const run=createRun({level:12,weapon:'slingshot',seed:44});
  run.nextWaveAt=Infinity;
  run.random=()=>.5;
@@ -1556,11 +1656,42 @@ it('rules v6: overcharge tells the truth on splash damage and on friend bubbles'
  expect(bubble.hp).toBe(FRIEND.life);
  expect(hitFriend(run,bubble,{damage:1})).toMatchObject({blocked:false});
  expect(bubble.hp).toBe(FRIEND.life-1);
+ // Rules v6 left the blast and the ice shield at plain damage, however heavy
+ // the shot was.
+ const legacy=createRun({version:6,level:12,weapon:'slingshot',seed:44});
+ legacy.nextWaveAt=Infinity;
+ legacy.random=()=>.5;
+ legacy.overchargeUntil=legacy.time+OVERCHARGE.legacyMs;
+ brute(legacy,180,180);
+ const besideOld=brute(legacy,206,180);
+ shoot(legacy,{x:180,y:180},1500);
+ tick(legacy,2000);
+ const legacyHits=legacy.events.filter(event=>event.type==='enemyHit'&&event.body>0);
+ // The shot itself is overcharged under v6 too; only the blast beside it is not.
+ expect(legacyHits.some(event=>event.overcharge)).toBe(true);
+ expect(legacyHits.some(event=>!event.overcharge)).toBe(true);
+ expect(40-besideOld.hp).toBeCloseTo(1,2);
+ const oldBubble=pinFriend(legacy,150,110);
+ hitFriend(legacy,oldBubble,{damage:1,overcharge:true});
+ expect(oldBubble.shield).toBeCloseTo(FRIEND.shield-1,2);
 });
 
-it('rules v6: the overcharge window is long enough to be worth a slingshot draw',()=>{
+it('rules v7: the overcharge window is long enough to be worth a slingshot draw',()=>{
  // A deliberate player lands about eight slingshot shots in nine seconds and
  // thirteen in fifteen, so the window is sized for the slowest weapon.
  expect(OVERCHARGE.durationMs).toBeGreaterThanOrEqual(15000);
  expect(SUPPLIES.overcharge.blurb).toContain(String(OVERCHARGE.durationMs/1000));
+ // The window is version-gated: a v6 crate keeps the nine seconds it was
+ // recorded with, a v7 crate arms the fifteen-second window.
+ expect(OVERCHARGE.legacyMs).toBe(9000);
+ const window=version=>{
+  const run=createRun({version,level:10,weapon:'slingshot',seed:21});
+  run.nextWaveAt=Infinity;
+  const supply=spawnSupply(run,{type:'overcharge',x:120,depth:.5});
+  supply.chute=false;supply.falling=false;supply.dropMs=0;supply.y=supply.dropTo;
+  openSupply(run,supply);
+  return run.overchargeUntil-run.time;
+ };
+ expect(window(6)).toBe(OVERCHARGE.legacyMs);
+ expect(window(7)).toBe(OVERCHARGE.durationMs);
 });

@@ -6,13 +6,24 @@ import {MAX_LEVEL,levelUnlocked,weaponUnlocked} from './profile.js';
 import {RUN_LIMIT_MS,WEAPON_IDS,ALL_WEAPON_IDS} from './defs.js';
 
 export const STEP_MS=40;
-// Rules version 6: three-weapon loadout, pressure-aware supply drops and the
-// Frost Nuke as a shoot-to-detonate crate. Version 5 (classic slingshot arc,
-// friend bubbles, crawler throws) and versions 1-4 keep their original rules so
-// ticketed runs recorded by installed builds still verify.
-export const REPLAY_VERSION=6;
+// Rules version 7: supplies open only to the player's own shot (a blast or an
+// avalanche wrecks one), the supply picker reads the weapon in hand, emergency
+// drops reach a camp on its last heart or block, the Frost Nuke catches friend
+// bubbles, Overcharge carries into splash damage and friend bubbles, and its
+// window lasts fifteen seconds. Version 6 (three-weapon loadout, pressure-aware
+// supply drops, the shoot-to-detonate Frost Nuke) keeps its original rules, so
+// ticketed runs recorded by the v6 build still verify to the same result, and
+// versions 1-5 keep theirs.
+export const REPLAY_VERSION=7;
 // Rules that still carried the six-weapon arsenal.
 const LEGACY_ARSENAL_VERSION=5;
+// Rules that trimmed the loadout to the three weapons the app still ships.
+const THREE_WEAPON_VERSION=6;
+// Every rules version the submit function accepts, oldest first.
+export const SUPPORTED_VERSIONS=[1,2,3,4,LEGACY_ARSENAL_VERSION,THREE_WEAPON_VERSION,REPLAY_VERSION];
+export function supportedVersion(v){
+ return SUPPORTED_VERSIONS.includes(v);
+}
 export const MAX_STEPS=RUN_LIMIT_MS/STEP_MS;
 export const MAX_INPUTS=MAX_STEPS;
 export const MAX_PEOPLE=8;
@@ -35,9 +46,9 @@ const number=(value,min,max,fallback=0)=>{
 // outside the engine's own limits is rejected before a single tick is spent.
 export function validateRunPayload(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid run payload.');
- if(![1,2,3,4,LEGACY_ARSENAL_VERSION,REPLAY_VERSION].includes(value.v))throw new Error('Unsupported run version.');
- // v6 trimmed the loadout to three weapons; older rules keep their six.
- const arsenal=value.v>=REPLAY_VERSION?WEAPON_IDS:ALL_WEAPON_IDS;
+ if(!supportedVersion(value.v))throw new Error('Unsupported run version.');
+ // Rules v6 trimmed the loadout to three weapons; older rules keep their six.
+ const arsenal=value.v>=THREE_WEAPON_VERSION?WEAPON_IDS:ALL_WEAPON_IDS;
  // v5 restores the classic pouch: the drag is bounded to the sling's draw.
  const pullX=value.v>=5?70:52,pullY=value.v>=5?78:150;
  const id=String(value.id||'');
@@ -120,11 +131,11 @@ export function verifyFinishedRun(payload){
  return replay;
 }
 
-// Rules v6 runs must use an unlocked weapon from the three-weapon loadout.
+// Rules v6 and later must use an unlocked weapon from the three-weapon loadout.
 // Runs recorded under the older six-weapon rules still verify against the
 // profile that recorded them, including the weapons retired in v6.
 export function eligibleRun(profile,run){
- const legacy=(Number(run?.v)||0)<REPLAY_VERSION;
+ const legacy=(Number(run?.v)||0)<THREE_WEAPON_VERSION;
  const allowed=id=>(legacy?ALL_WEAPON_IDS.includes(id):WEAPON_IDS.includes(id))&&weaponUnlocked(profile,id);
  return levelUnlocked(profile,run.level)&&allowed(run.weapon)&&(run.inputs||[]).every(i=>!i.equip||allowed(i.equip));
 }
