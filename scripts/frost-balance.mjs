@@ -2,11 +2,11 @@
 // are deliberately independent of the engine's seeded wave generation.
 import {createRun,fire,fireBlock,tick,equipWeapon,canRetreat,retreat} from '../src/lib/frostSiegeEngine.js';
 import {seededRandom} from '../src/lib/frostSiegeDefs.js';
-import {snowArc} from '../supabase/functions/_shared/frostSiege/trajectory.js';
+import {flightArc} from '../supabase/functions/_shared/frostSiege/trajectory.js';
 const paths=[];
-for(let x=-52;x<=52;x+=4)for(let y=26;y<=140;y+=8){
+for(let x=-52;x<=52;x+=4)for(let y=20;y<=140;y+=8){
  const pull={x,y};
- for(const pt of snowArc({width:360,height:520},pull).filter((_,i)=>i%4===0))paths.push({...pt,pull});
+ for(const pt of flightArc({width:360,height:520},pull).filter((_,i)=>i%4===0))paths.push({...pt,pull});
 }
 const cache=new Map();
 function aim(x,y){
@@ -21,15 +21,20 @@ function aim(x,y){
  }
  return cache.get(key);
 }
+// One scripted player: reaction delay in ms, pointing error in field pixels.
 function simulate(level,weapon,seed,delay,error){
- const state=createRun({level,weapon:weapon==='mixed'?'breaker':weapon,seed}),random=seededRandom(seed+42);
+ const state=createRun({level,weapon:weapon==='mixed'?'breaker':weapon,seed,people:[{userId:'u1',name:'Ada'}]});
+ const random=seededRandom(seed+42);
  let ready=0;
  while(state.status==='playing'){
   if(canRetreat(state)){retreat(state);break;}
   if(state.time>=ready){
-   const targets=[...state.enemies,...state.objects.filter(o=>['plug','bomb','bolt'].includes(o.kind))]
+   const targets=[...state.enemies,...state.objects.filter(o=>['plug','bomb','bolt','bonus'].includes(o.kind))]
     .filter(o=>!o.dead&&o.y>=15&&o.x>0&&o.x<360).sort((a,b)=>b.y-a.y);
-   const target=targets[0];
+   // The friends objective is part of the level, so the bot shoots bubbles first.
+   const need=state.objective?.kind==='friends'&&(state.counters.bonus||0)<state.objective.friends;
+   const bubble=targets.find(o=>o.kind==='bonus');
+   const target=need&&bubble?bubble:targets.find(o=>o.kind!=='bonus');
    if(weapon==='mixed'&&target){
     const boss=targets.find(o=>o.kind==='boss');
     const want=boss&&targets.length>=3&&!state.counters.nukes&&state.cover>=2?'nuke':
@@ -47,15 +52,15 @@ function simulate(level,weapon,seed,delay,error){
   }
   tick(state,40);
  }
- return state.status==='victory';
+ return {win:state.status==='victory',score:state.score};
 }
 // The mixed run models switching after the full arsenal has unlocked.
 const mixed=process.argv.includes('--mixed');
-const seeds=mixed?Array.from({length:10},(_,i)=>i+1):[1,42,713];
+const seeds=mixed?Array.from({length:10},(_,i)=>i+1):[1,42,713,5,91];
+const levels=mixed?[1,5,7,10,12,15,17,20,21]:Array.from({length:20},(_,i)=>i+1);
 for(const [delay,error] of [[640,65],[360,36],[160,12]]){
  for(const weapon of mixed?['mixed']:['slingshot','rifle','breaker','avalanche','cryo','nuke']){
-  const levels=[1,5,7,10,12,15,17,20,21];
-  const wins=levels.map(level=>seeds.filter(seed=>simulate(level,weapon,seed,delay,error)).length);
+  const wins=levels.map(level=>seeds.filter(seed=>simulate(level,weapon,seed,delay,error).win).length);
   console.log(delay,weapon,wins.join(' '));
  }
 }

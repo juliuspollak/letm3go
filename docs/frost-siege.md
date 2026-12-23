@@ -4,9 +4,19 @@ Frost Siege is the only game. Open it from **❄ Play** on Home or by holding th
 
 ## Controls
 
-Pull down and release the slingshot. Hold for one second of active simulation for ice or 2.4 seconds for gold. Tap a target for the rifle, spread shot or cryo blast. Hold and steer the cannon. The nuke has a separate detonation button. Its single charge destroys crates and costs two points of cover, with excess damage going to hearts.
+Drag the pouch back and release the slingshot: the ball leaves in the opposite direction to the drag, and the dotted guide is the exact path the projectile will fly. Pulling further always throws higher and further up to the draw limit; hold for one second of active simulation for ice or 2.4 seconds for gold.
+
+The rifle, ice breaker and cryo launcher aim directly at the finger: tap a target or slide before releasing to adjust. A tap within a finger's width picks the target under it, and the reticle shows the impact point, the fan spread or the freeze blast. The avalanche cannon opens fire on contact, keeps firing while the finger stays down and follows it as it slides. The nuke has a separate detonation button. Its single charge destroys crates and costs two points of cover, with excess damage going to hearts.
 
 Switching weapons takes 320 ms and retains each weapon's ammunition and heat. The cannon cools and rifle reloads continue while stowed. Wave supplies replenish carried rifles and cryo launchers. The nuke never reloads. Losing focus or hiding the app pauses play and discards any unfinished gesture.
+
+Every shot, kill, blast, meteor and bolt leaves a mark on the field: craters, scorch marks, splats, ice chips, debris and churned snow behind walking enemies. Marks stay for the whole level and are capped, so a long run keeps a constant drawing cost. The pilot holds each weapon at its grip and support points, aims it at the target and recoils along the barrel.
+
+## Campaign and enemies
+
+Each of the twenty levels names its formations, enemy mix, pace and objective. Levels 3, 8, 12 and 18 also ask for moving friend bubbles: hit the required number of bubbles in addition to clearing the waves, and the level stays open until they are hit. Bubbles use friend avatars when the player has friends on the board and fall back to a plain snow pal otherwise, so the objective never stalls offline.
+
+Enemies pick their own tempo and stopping distance. Spiders and stalkers swarm in staggered arrivals, stalkers sidestep between lanes to flank, armoured enemies brace behind the barricade line, brutes slam from range and rush once wounded, bombers dash in to detonate, snipers stop at their own standoff depth and fire bolts that can be shot down, and saucers bomb from above. Nearby attackers coordinate their strikes. Early levels ramp up through wave size, pace and formations rather than extra health, and bosses end levels 5, 10, 15 and 20.
 
 ## Progress and verification
 
@@ -23,13 +33,14 @@ Offline verification has limits. A valid replay proves an outcome is reachable. 
 ## Release and checks
 
 1. Apply `20261221140000_frost_siege.sql`, `20261222090000_frost_campaign.sql`, `20261222120000_frost_reservations.sql` and `20261222160000_frost_personal_saves.sql` in timestamp order, skipping migrations already applied. The update keeps the existing sync signature. Check that authenticated users can call `frost_sync` and `frost_submission` and cannot write tickets or call either commit function.
-2. Deploy the `frost-siege` Edge Function with its shared replay modules. Confirm duplicate handling and ticketed replay versions 1, 2 and 3 before publishing clients. The function uses a read-only reservation check, authenticated session and service-only commit. Keep this verifier available during a client rollback.
+2. Deploy the `frost-siege` Edge Function with its shared replay modules. Confirm duplicate handling and ticketed replay versions 1, 2, 3 and 4 before publishing clients. The function uses a read-only reservation check, authenticated session and service-only commit. Keep this verifier available during a client rollback.
 3. Version 3 projects ground contact, scale and lane positions from the same field used for aiming and collisions. Earlier ticketed runs retain the previous rules. Older instant-hit replays lack a reservation and stay on the device. Personal saves never write verified scores. The campaign can run independently before the online services are available.
 4. Apply `20261223090000_retire_snow_modes.sql` with the client update that ships Frost Siege alone. It drops the retired Classic, Online, Team Battle and Real RPCs, their private broadcast policy and the snowball notification index. `snow_rooms`, `snow_players` and `snow_flights` keep their rows and stay unreachable, so nothing is deleted. Installed clients lose the retired modes and their Play button keeps opening Frost Siege; no `frost_*` RPC changes.
+5. Version 4 introduces the authored campaign, enemy roles, friend objectives, direct-fire snapping and the single slingshot arc. It needs no migration: rules versions 1, 2 and 3 keep their original tiers, enemy behaviour and trajectory, and `tests/fixtures/frost-legacy-replays.json` replays recorded logs from those builds unchanged. Deploy the Edge Function before shipping the client, because it now accepts version 4.
 
 - `npm test` covers the shared simulation, replay, UI, queue and PGlite database tests.
 - `npm run test:postgres` runs the repository's local PostgreSQL concurrency suite.
 - `npm run check:edge`, `npm run lint` and `npm run build` check the function and application bundles.
-- `node scripts/frost-balance.mjs` samples three seeds per cell. Rows identify reaction delay and starting weapon. Columns cover levels 1, 5, 7, 10, 12, 15, 17, 20 and 21. Values are wins out of three. Add `--mixed` for ten seeds with tactical weapon switching and a fully unlocked arsenal. These scripted inputs are repeatable comparisons, not human win rates.
+- `node scripts/frost-balance.mjs` samples five seeds per cell. Rows identify reaction delay and starting weapon. Columns cover levels 1 to 20 in order. Values are wins out of five. Add `--mixed` for ten seeds with tactical weapon switching and a fully unlocked arsenal. These scripted inputs are repeatable comparisons, not human win rates.
 
 Validate touch cancellation, safe areas, audio unlock, haptics, backgrounding, memory use and sustained frame rate on physical iPhones. Use two signed-in devices to check a queued run spanning a UTC reset, reconnection, family rankings and an interrupted upload against the deployed backend.

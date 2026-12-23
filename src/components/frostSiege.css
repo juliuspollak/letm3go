@@ -85,6 +85,8 @@
 .frost-cover{width:84px;height:6px;border-radius:5px;background:#ffffff26;overflow:hidden;display:block}
 .frost-cover i{display:block;height:100%;background:linear-gradient(90deg,#7cf5ff,#c8fbff);border-radius:5px;transition:width .2s}
 .frost-combo{color:#ffe27a}
+.frost-objective{color:#cfe9ff;font-weight:800}
+.frost-objective[data-done=true]{color:#9ff0ff}
 .frost-wind{display:flex;gap:3px;align-items:center;color:#bfeaff}
 .frost-wind[data-phase=active]{color:#ffe27a}
 .frost-boss-label{color:#ffb3b3}

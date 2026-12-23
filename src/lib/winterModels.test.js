@@ -43,3 +43,39 @@ it('keeps both the grip and pouch aligned through the SVG and pilot transforms',
   }
  }
 });
+
+it('keeps both hands on the weapon through every aim angle and recoil',async()=>{
+ const {weaponPose,ARSENAL,pilotRoot}=await import('./slingAnchors.js');
+ // Pilot-local (atlas) coordinates to field offsets, the inverse of pilotPoint.
+ const field=(u,v)=>({x:pilotRoot.x+u*pilotRoot.scale,y:pilotRoot.y-v*pilotRoot.scale});
+ const shoulder=field(217,-146);
+ const reach=2*145*pilotRoot.scale;
+ expect(Math.hypot(shoulder.x,shoulder.y-62)).toBeLessThan(reach+3);
+ for(const id of Object.keys(ARSENAL)){
+  for(const aim of [{x:0,y:-220},{x:150,y:60},{x:-150,y:60},{x:0,y:40}]){
+   const pose=weaponPose(id,aim,0);
+   const span=Math.hypot(pose.fore.x-pose.grip.x,pose.fore.y-pose.grip.y);
+   // The support hand stays a fixed distance from the grip, in front of it.
+   expect(span).toBeCloseTo(Math.hypot(ARSENAL[id].fore.x,ARSENAL[id].fore.y),5);
+   expect(span).toBeGreaterThan(18);
+   // Both gloves stay within the pilot's arm reach.
+   for(const hand of [pose.grip,pose.fore]){
+    expect(Math.hypot(hand.x-shoulder.x,hand.y-shoulder.y)).toBeLessThan(reach+14);
+   }
+   // The barrel swings toward the aim point and stays ahead of the grip.
+   expect(pose.muzzle.y).toBeLessThan(pose.grip.y-30);
+   if(aim.x>80)expect(pose.muzzle.x).toBeGreaterThan(pose.grip.x+8);
+   if(aim.x<-80)expect(pose.muzzle.x).toBeLessThan(pose.grip.x-8);
+   if(aim.x===0)expect(pose.muzzle.x).toBeCloseTo(pose.grip.x,5);
+   expect(Math.abs(pose.angle)).toBeLessThanOrEqual(ARSENAL[id].swing+.001);
+  }
+  // Recoil pushes the weapon back toward the shoulder and pitches the muzzle up.
+  const aimed=weaponPose(id,{x:120,y:60},0);
+  const kick=weaponPose(id,{x:120,y:60},1);
+  const forward={x:Math.sin(aimed.angle),y:-Math.cos(aimed.angle)};
+  const travel=(kick.grip.x-aimed.grip.x)*forward.x+(kick.grip.y-aimed.grip.y)*forward.y;
+  expect(travel).toBeLessThan(-2);
+  expect(kick.rotation.x).toBeLessThan(aimed.rotation.x);
+  expect(weaponPose(id,null,0).muzzle.x).toBeCloseTo(weaponPose(id,null,0).grip.x,6);
+ }
+});

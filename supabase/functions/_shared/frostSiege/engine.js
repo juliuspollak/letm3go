@@ -2,10 +2,11 @@
 // level: waves, weapons, enemy AI, hazards, rewards and scoring read their
 // numbers from defs.js. State is a plain object mutated in place so the React
 // layer can render it at animation speed without copying.
-import {snowArc,snowPower,ballScale} from './trajectory.js';
+import {snowArc,flightArc,snowPower,ballScale,PULL_MAX} from './trajectory.js';
+export {PULL_MAX};
 import {
  FIELD,LANES,laneX,groundPoint,HORIZON,FRONT,STOP_Y,WEAPONS,weaponById,ENEMIES,HAZARDS,CRATE,CRATE_REWARDS,BONUS,SLING_ORIGIN,
- RUN_LIMIT_MS,levelPlan,buildWave,seededRandom,clamp,COUNTER_KEYS,BARRICADE_MAX,runXp,
+ RUN_LIMIT_MS,levelPlan,buildWave,seededRandom,clamp,COUNTER_KEYS,BARRICADE_MAX,runXp,RULES_VERSION,ROLES,STOP_DEPTH,
 } from './defs.js';
 
 // How each damage type meets armour. impact splats and only spills once the
@@ -25,18 +26,21 @@ const MIN_PULL=14;
 
 let fallbackId=0;
 
-export function createRun({version=3,level=1,weapon='slingshot',seed=Date.now(),people=[],playedAt,id}={}){
+export function createRun({version=RULES_VERSION,level=1,weapon='slingshot',seed=Date.now(),people=[],playedAt,id}={}){
+ const rules=Number(version)||RULES_VERSION;
  const random=seededRandom(seed);
- const plan=levelPlan(level,random);
+ const plan=levelPlan(level,random,rules);
  const config=plan.config;
  const def=weaponById(weapon);
  const targets=(Array.isArray(people)?people:[]).filter(person=>person&&(person.userId||person.id)).slice(0,8);
  fallbackId+=1;
+ const goal=config.objective||{kind:'clear',friends:0};
+ const bonusAt=rules>=4?BONUS.v4.firstMs:BONUS.firstMs;
  return {
   // The fallback id uses Math.random so the seeded stream stays untouched: a
   // replay that supplies the id must draw the exact same random sequence.
   runId:id||`fs-${config.level}-${fallbackId}-${Math.floor(Math.random()*0xffffffff).toString(36)}`,
-  version,seed, level:config.level, config, startWeapon:def.id, weapon:def.id, weaponDef:def,
+  version:rules,seed, level:config.level, config, startWeapon:def.id, weapon:def.id, weaponDef:def,
   random, time:0, playedAt:playedAt||new Date().toISOString(),
   status:'playing', outcome:null, retreated:false,
   hearts:config.hearts, cover:config.cover,
@@ -49,7 +53,8 @@ export function createRun({version=3,level=1,weapon='slingshot',seed=Date.now(),
   weaponState:initialWeaponState(def),inventory:{},projectiles:[],weaponStats:{},switchAt:0,
   hazard:null, hazardAt:Object.fromEntries(config.hazards.map(type=>[type,HAZARDS[type].firstMs])),
   nextMeteorAt:4200, nextCrateAt:CRATE.firstMs, cratesLeft:config.crates,
-  nextBonusAt:BONUS.firstMs, bonusTargets:targets, bonusIndex:0,
+  nextBonusAt:bonusAt, bonusTargets:targets, bonusIndex:0,
+  objective:{kind:goal.kind||'clear',friends:goal.kind==='friends'?goal.friends||0:0},
   lastShot:null, lastPull:null,
  };
 }
@@ -139,18 +144,41 @@ export function windDrift(state){
  return state.hazard?.type==='blizzard'&&state.hazard.phase==='active'?state.hazard.wind:0;
 }
 
+// How far a tap may land from a target and still pick it. Rules v4 only: a
+// finger is wider than a lane, so direct-fire weapons snap to the nearest
+// shootable target inside that reach. The aim guide and the shot both resolve
+// their aim through this function, so they can never disagree.
+const SNAP_REACH={rapid:14,rounds:26,fan:30,freeze:34};
+const DEFAULT_SNAP=16;
+
+export function aimPoint(state,pull){
+ const rawX=Number(pull.x)||0,rawY=Number(pull.y)||0;
+ // Older rules aimed straight at the recorded coordinate, even when a fan
+ // shard sat a few pixels outside the field.
+ if(state.version<4)return {x:rawX,y:rawY};
+ const x=clamp(rawX,0,FIELD.width),y=clamp(rawY,14,390);
+ const reach=SNAP_REACH[state.weaponDef.kind]??DEFAULT_SNAP;
+ let best=null,gap=Infinity;
+ for(const target of shootableTargets(state)){
+  const distance=Math.hypot(target.x-x,target.y-y)-target.radius;
+  if(distance<=reach&&distance<gap){gap=distance;best=target;}
+ }
+ return best?{x:best.x,y:best.y,snapped:best.id}:{x,y};
+}
+
 export function aimPath(state,pull,heldMs=0){
  const def=state.weaponDef;
  const power=snowPower(def.charge?heldMs:0);
  let base;
  if(pull.direct){
-  const distance=Math.hypot(pull.x-SLING_ORIGIN.x,pull.y-SLING_ORIGIN.y);
+  const aim=aimPoint(state,pull);
+  const distance=Math.hypot(aim.x-SLING_ORIGIN.x,aim.y-SLING_ORIGIN.y);
   const frames=Math.max(1,Math.ceil(distance/5));
   base=Array.from({length:frames+1},(_,i)=>({
-   x:SLING_ORIGIN.x+(pull.x-SLING_ORIGIN.x)*i/frames,
-   y:SLING_ORIGIN.y+(pull.y-SLING_ORIGIN.y)*i/frames,
+   x:SLING_ORIGIN.x+(aim.x-SLING_ORIGIN.x)*i/frames,
+   y:SLING_ORIGIN.y+(aim.y-SLING_ORIGIN.y)*i/frames,
   }));
- }else base=snowArc(FIELD,pull);
+ }else base=state.version>=4?flightArc(FIELD,pull):snowArc(FIELD,pull);
  const drift=windDrift(state);
  const points=drift?base.map((point,index)=>{
   const t=index/60;
@@ -406,6 +434,10 @@ export function damageEnemy(state,enemy,options={}){
  pushEvent(state,{type:'enemyHit',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:enemy.name,
   body:Math.round(body*100)/100,crit:!!options.crit,blocked,frozen,damageType,splash:!!options.splash});
  if(enemy.hp<=1e-6)return killEnemy(state,enemy,{frozen});
+ // v4: light enemies flinch away from a hit that does not kill them.
+ if(state.version>=4&&enemy.kind==='enemy'&&(enemy.role==='flanker'||enemy.role==='sniper')&&state.random()<.45){
+  enemy.retreatUntil=state.time+560;
+ }
  return {blocked,killed:false,score:0};
 }
 
@@ -489,6 +521,16 @@ export function detonateNuke(state){
  }
 }
 
+// Shard pulls for a fan shot, shared by fire() and the aim preview.
+export function shardPulls(state,pull){
+ const def=state.weaponDef;
+ const shards=Math.max(1,def.shards||1);
+ return Array.from({length:shards},(_,i)=>{
+  const offset=(i-(shards-1)/2)*(def.spread||0);
+  return {centre:!offset,pull:pull.direct?{...pull,x:pull.x+offset*4}:{x:clamp(pull.x+offset,-52,52),y:pull.y}};
+ });
+}
+
 export function fire(state,{x=0,y=0,heldMs=0,direct=false}={}){
  if(state.status!=='playing')return {ok:false,reason:'finished'};
  const def=state.weaponDef, ws=state.weaponState, now=state.time;
@@ -508,7 +550,10 @@ export function fire(state,{x=0,y=0,heldMs=0,direct=false}={}){
   damageCover(state,2,{source:'nuke'});
   return {ok:true,nuke:true};
  }
- if(pull.y<MIN_PULL)return {ok:false,reason:'pull'};
+ // A pull is measured along the finger's drag: v4 accepts any direction as
+ // long as the pouch actually moved, earlier rules only counted vertical pull.
+ const pulled=state.version>=4?Math.hypot(pull.x,pull.y):pull.y;
+ if(pulled<MIN_PULL)return {ok:false,reason:'pull'};
  if(def.kind==='rounds'&&ws.magazine<=0){
   if(ws.reserve>0){startReload(state);return {ok:false,reason:'reloading'};}
   return {ok:false,reason:'empty'};
@@ -536,10 +581,9 @@ export function fire(state,{x=0,y=0,heldMs=0,direct=false}={}){
  const volley={weapon:def.id,left:def.shards||1,hit:false};
  if(def.kind==='fan'){
   const results=[];
-  for(let i=0;i<def.shards;i++){
-   const offset=(i-(def.shards-1)/2)*def.spread;
-   results.push(launch(state,pull.direct?{...pull,x:pull.x+offset*4}:{x:clamp(pull.x+offset,-52,52),y:pull.y},heldMs,{
-    damage:offset?1:def.damage,damageType:def.damageType,armourBonus:def.armourBonus,radiusBoost:.85,
+  for(const shard of shardPulls(state,pull)){
+   results.push(launch(state,shard.pull,heldMs,{
+    damage:shard.centre?def.damage:1,damageType:def.damageType,armourBonus:def.armourBonus,radiusBoost:.85,
    },volley));
   }
   return {ok:true,points:results[Math.floor(results.length/2)].points};
@@ -611,7 +655,8 @@ function spawnEnemy(state,type,lane,{bossDef=null,delay=0}={}){
   enemy.y=enemy.altitude;
   enemy.nextAttackAt=state.time+1900+state.random()*1400;
  } else if(kind==='sniper'){
-  const range=Array.isArray(def.standY)?def.standY:[126,214];
+  // v4 snipers pick their own standoff depth, so no two shoot from the same spot.
+  const range=state.version>=4?[110,296]:Array.isArray(def.standY)?def.standY:[126,214];
   enemy.standY=range[0]+state.random()*Math.max(1,range[1]-range[0]);
   enemy.speed=56*Math.min(1.4,config.speed);
  } else if(kind==='meteor'){
@@ -622,13 +667,44 @@ function spawnEnemy(state,type,lane,{bossDef=null,delay=0}={}){
   enemy.y=enemy.dropFrom;
   pushEvent(state,{type:'meteorSpawn',x:enemy.x,y:enemy.dropFrom,until:enemy.dropAt+enemy.dropMs});
  }
+ if(state.version>=4){
+  // Rules v4: every enemy gets its own role, tempo and speed so a wave spreads
+  // out even when the same types keep coming.
+  const role=boss?'boss':(ROLES[type]||'walker');
+  enemy.role=role;
+  enemy.laneFloat=laneIndex;
+  enemy.laneGoal=laneIndex;
+  enemy.speedJitter=Math.round((.94+state.random()*.26)*1000)/1000;
+  enemy.stopDepth=role==='walker'||role==='flanker'?1:STOP_DEPTH[role]??1;
+  enemy.guardUntil=0;enemy.charged=false;
+  enemy.nextLaneAt=state.time+(role==='flanker'?380+state.random()*380:1100+state.random()*1600);
+  if(role==='flanker'&&(laneIndex===0||laneIndex===LANES.length-1)){
+   // Flankers step in from the edge of the field.
+   enemy.laneFloat=laneIndex+(laneIndex===0?-.55:.55);
+   enemy.laneGoal=laneIndex;
+  }
+ }
  if(state.version>=3&&!['drone','saucer','meteor'].includes(kind)){
   if(kind==='sniper')enemy.standDepth=(enemy.standY+def.radius)/(STOP_Y+def.radius);
+  if(state.version>=4&&kind==='sniper')enemy.stopDepth=enemy.standDepth;
   Object.assign(enemy,groundPoint(laneX(laneIndex),0,def.radius));
+  if(state.version>=4&&enemy.laneFloat!==laneIndex)Object.assign(enemy,groundPoint(lanePosition(enemy.laneFloat),0,def.radius));
  }
  if(boss)pushEvent(state,{type:'bossSpawn',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:def.name,title:def.title,hp:enemy.maxHp});
  state.enemies.push(enemy);
  return enemy;
+}
+
+// Field x for a fractional lane index, so flankers and drifting walkers move
+// smoothly between lanes instead of snapping. A value just outside the lanes
+// puts an enemy at the very edge of the field.
+function lanePosition(value){
+ const max=LANES.length-1;
+ const v=clamp(Number(value)||0,-.72,max+.72);
+ if(v<0)return LANES[0]+v*(LANES[1]-LANES[0]);
+ if(v>max)return LANES[max]+(v-max)*(LANES[max]-LANES[max-1]);
+ const lower=Math.floor(v),upper=Math.min(max,lower+1),t=v-lower;
+ return LANES[lower]+(LANES[upper]-LANES[lower])*t;
 }
 
 function spawnBoss(state,lane=2){
@@ -669,16 +745,24 @@ function spawnCrate(state){
 }
 
 function spawnBonus(state){
- const targets=state.bonusTargets;
- if(!targets.length)return null;
- const person=targets[state.bonusIndex%targets.length];
- state.bonusIndex+=1;
+ const targets=state.bonusTargets||[];
+ const fast=state.version>=4;
+ let person=null;
+ if(targets.length){
+  person=targets[state.bonusIndex%targets.length];
+  state.bonusIndex+=1;
+ }else if(fast)person={name:'Snow pal',userId:null};
+ else return null;
  const direction=state.random()<.5?1:-1;
- const baseY=78+state.random()*118;
+ // v4 bubbles cross the sky above the snow line so they never hide behind the
+ // advancing line of enemies.
+ const baseY=fast?56+state.random()*(HORIZON-96):78+state.random()*118;
  const object={id:state.nextId++,kind:'bonus',shootable:true,
-  name:person.name||'Friend',userId:person.userId||person.id||null,radius:BONUS.radius,
-  x:direction>0?16:FIELD.width-16,baseY,y:baseY,direction,speed:BONUS.speed,
-  expiresAt:state.time+13000,phase:state.random()*Math.PI*2};
+  name:person.name||(fast?'Snow pal':'Friend'),userId:person.userId||person.id||null,
+  radius:fast?BONUS.v4.radius:BONUS.radius,
+  x:direction>0?16:FIELD.width-16,baseY,y:baseY,direction,
+  speed:fast?BONUS.v4.speed:BONUS.speed,
+  expiresAt:state.time+(fast?BONUS.v4.ttlMs:13000),phase:state.random()*Math.PI*2};
  state.objects.push(object);
  pushEvent(state,{type:'bonusSpawn',x:object.x,y:object.y,name:object.name});
  return object;
@@ -806,6 +890,7 @@ function advanceObjects(state,dt){
 const walkerStop=enemy=>enemy.def.kind==='bomber'?STOP_Y-22:enemy.kind==='boss'?STOP_Y-18:STOP_Y;
 
 export function advanceEnemy(state,enemy,dt){
+ if(state.version>=4)return advanceEnemyV4(state,enemy,dt);
  const now=state.time;
  if(enemy.frozenUntil>now){
   enemy.state='frozen';
@@ -973,6 +1058,204 @@ function advanceDrone(state,enemy){
   until:enemy.strikeAt,name:enemy.name});
 }
 
+// ---------------------------------------------------------------------------
+// Rules v4 enemy behaviour. Every role still walks the same perspective ground
+// field (groundPoint), but each one stops, sidesteps, flanks, shoots or rushes
+// on its own terms instead of marching straight down a single lane.
+function advanceEnemyV4(state,enemy,dt){
+ const now=state.time;
+ if(enemy.frozenUntil>now){enemy.state='frozen';return;}
+ if(enemy.state==='frozen')enemy.state='approach';
+ const kind=enemy.def.kind,role=enemy.role;
+ if(kind==='meteor'){advanceMeteor(state,enemy);return;}
+ if(enemy.kind==='boss'){
+  if(enemy.depth!=null)moveGroundV4(state,enemy,dt);
+  else moveFlyer(state,enemy,dt);
+  advanceBoss(state,enemy);
+  return;
+ }
+ if(role==='saucer'||role==='drone')moveFlyer(state,enemy,dt);
+ else moveGroundV4(state,enemy,dt);
+ if(role==='bomber')advanceBomberV4(state,enemy);
+ else if(role==='sniper')advanceSniperV4(state,enemy);
+ else if(role==='saucer')advanceSaucerV4(state,enemy);
+ else if(role==='drone')advanceDrone(state,enemy);
+ else if(role==='guard'||role==='brute')advanceHeavyV4(state,enemy);
+ else advanceWalkerAttackV4(state,enemy);
+}
+
+function moveGroundV4(state,enemy,dt){
+ if(enemy.state==='windup'||enemy.state==='arming'||enemy.state==='guard')return;
+ const now=state.time;
+ // Keep the spawn lane authoritative if something moves an enemy directly.
+ if(enemy.lane!==clamp(Math.round(enemy.laneFloat),0,LANES.length-1)){
+  enemy.laneFloat=enemy.lane;enemy.laneGoal=enemy.lane;
+ }
+ // Flankers pick a neighbouring lane and step across it while they advance.
+ if(enemy.nextLaneAt&&now>=enemy.nextLaneAt){
+  if(enemy.role==='flanker'&&(enemy.travel||0)<.8){
+   const step=state.random()<.5?-1:1;
+   const goal=clamp(Math.round(enemy.laneFloat)+step,0,LANES.length-1);
+   enemy.laneGoal=Math.abs(goal-enemy.laneFloat)<.5?clamp(Math.round(enemy.laneFloat)-step,0,LANES.length-1):goal;
+   enemy.nextLaneAt=now+1100+state.random()*1100;
+  } else {
+   enemy.laneGoal=enemy.lane;
+   enemy.nextLaneAt=now+(enemy.role==='flanker'?700:1400)+state.random()*1600;
+  }
+ }
+ const lateral=enemy.role==='flanker'?1.8:.5;
+ const gap=enemy.laneGoal-enemy.laneFloat;
+ if(gap)enemy.laneFloat+=Math.sign(gap)*Math.min(Math.abs(gap),lateral*dt/1000);
+ enemy.lane=clamp(Math.round(enemy.laneFloat),0,LANES.length-1);
+ const slow=state.hazard?.type==='blizzard'&&state.hazard.phase==='active'?HAZARDS.blizzard.slow:1;
+ const distance=walkerStop(enemy)+enemy.def.radius;
+ const rushing=enemy.rushingUntil&&now<enemy.rushingUntil;
+ if(enemy.retreatUntil&&now<enemy.retreatUntil){
+  const floor=Math.max(.1,(enemy.stopDepth??1)-.2);
+  enemy.travel=Math.max(floor,(enemy.travel||0)-96*dt/1000/distance);
+ } else {
+  const limit=Math.max(.2,rushing?1:enemy.stopDepth??1);
+  const pace=enemy.speed*enemy.speedJitter*(rushing?1.55:1)*slow;
+  enemy.travel=Math.max(enemy.travel||0,Math.min(limit,(enemy.travel||0)+pace*dt/1000/distance));
+ }
+ const depth=enemy.travel/(1+(1-enemy.travel)*.7);
+ const sway=Math.sin((now+enemy.bobPhase*700)/540)*(enemy.role==='flanker'?2.5:5);
+ Object.assign(enemy,groundPoint(lanePosition(enemy.laneFloat)+sway,depth,enemy.def.radius));
+}
+
+// Starts a telegraphed strike and pulls one nearby ally into the same beat.
+function windupV4(state,enemy,damage,windupMs,kind){
+ const now=state.time;
+ enemy.state='windup';
+ enemy.strikeAt=now+windupMs;
+ enemy.pendingAttack={damage};
+ pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind,x:enemy.x,y:enemy.y,
+  until:enemy.strikeAt,name:enemy.name,damage});
+ for(const ally of state.enemies){
+  if(ally===enemy||ally.dead||ally.kind!=='enemy')continue;
+  if(ally.state==='windup'||ally.state==='frozen'||ally.state==='arming'||ally.state==='guard')continue;
+  if(!['walker','flanker','guard','brute'].includes(ally.role))continue;
+  if(Math.abs(ally.x-enemy.x)>96||Math.abs(ally.y-enemy.y)>74)continue;
+  if((ally.travel??0)<(ally.stopDepth??1)-.05)continue;
+  if(ally.nextAttackAt&&ally.nextAttackAt<enemy.strikeAt)continue;
+  ally.nextAttackAt=enemy.strikeAt+60;
+  pushEvent(state,{type:'coordinate',enemyId:ally.id,x:ally.x,y:ally.y});
+  break;
+ }
+}
+
+function resolveStrikeV4(state,enemy){
+ const now=state.time,attack=enemy.pendingAttack;
+ enemy.pendingAttack=null;
+ enemy.state='approach';
+ const damage=attack?.damage??enemy.damage;
+ enemy.nextAttackAt=now+Math.max(900,(enemy.def.intervalMs||2400)*.85);
+ pushEvent(state,{type:'strike',enemyId:enemy.id,x:enemy.x,y:enemy.y,damage,name:enemy.name});
+ damageCover(state,damage,{source:enemy.type});
+}
+
+function advanceWalkerAttackV4(state,enemy){
+ const now=state.time;
+ if(enemy.state==='windup'){
+  if(now<enemy.strikeAt)return;
+  resolveStrikeV4(state,enemy);
+  return;
+ }
+ if((enemy.travel??0)<(enemy.stopDepth??1)-.01)return;
+ if(!enemy.nextAttackAt)enemy.nextAttackAt=now+420+state.random()*480;
+ if(now<enemy.nextAttackAt)return;
+ windupV4(state,enemy,enemy.damage,enemy.def.windupMs||900,'walker');
+}
+
+// Armoured guards brace behind the barricade line and brutes slam from range
+// (and rush once wounded) instead of only attacking from the front.
+function advanceHeavyV4(state,enemy){
+ const now=state.time;
+ if(enemy.state==='windup'){
+  if(now<enemy.strikeAt)return;
+  resolveStrikeV4(state,enemy);
+  return;
+ }
+ if(enemy.state==='guard'){
+  if(now<enemy.guardUntil)return;
+  enemy.state='approach';
+  enemy.guardUntil=0;
+ }
+ if((enemy.travel??0)<(enemy.stopDepth??1)-.01)return;
+ if(enemy.role==='guard'&&!enemy.guarded){
+  enemy.guarded=true;
+  enemy.state='guard';
+  enemy.guardUntil=now+900+state.random()*600;
+  enemy.nextAttackAt=enemy.guardUntil+260+state.random()*260;
+  pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'armoured',x:enemy.x,y:enemy.y,
+   until:enemy.guardUntil,name:enemy.name,damage:0});
+  return;
+ }
+ if(enemy.role==='brute'&&!enemy.charged&&enemy.hp<enemy.maxHp*.65){
+  enemy.charged=true;
+  enemy.rushingUntil=now+2800;
+  enemy.nextAttackAt=Math.max(enemy.nextAttackAt||0,now+420);
+  pushEvent(state,{type:'charge',enemyId:enemy.id,x:enemy.x,y:enemy.y});
+ }
+ if(!enemy.nextAttackAt)enemy.nextAttackAt=now+620+state.random()*520;
+ if(now<enemy.nextAttackAt)return;
+ windupV4(state,enemy,enemy.damage,enemy.def.windupMs||1100,enemy.role);
+}
+
+function advanceBomberV4(state,enemy){
+ const now=state.time;
+ if(enemy.state==='arming'){
+  if(now<enemy.armingUntil)return;
+  enemy.dead=true;
+  pushEvent(state,{type:'bomberBlast',x:enemy.x,y:enemy.y,damage:enemy.damage});
+  damageCover(state,enemy.damage,{source:'bomber'});
+  return;
+ }
+ if((enemy.travel??0)>=enemy.stopDepth-.01){
+  enemy.state='arming';
+  enemy.armingUntil=now+(enemy.def.fuseMs||520);
+  pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'bomber',x:enemy.x,y:enemy.y,
+   until:enemy.armingUntil,name:enemy.name,damage:enemy.damage});
+ }
+}
+
+// Snipers stop at their own standoff depth, wait out a long telegraphed
+// windup, fire a bolt the player can intercept, then step back.
+function advanceSniperV4(state,enemy){
+ const now=state.time;
+ if(enemy.state==='windup'){
+  if(now<enemy.strikeAt)return;
+  enemy.state='approach';
+  enemy.pendingAttack=null;
+  enemy.nextAttackAt=now+(enemy.def.intervalMs||4800);
+  const lane=Math.floor(state.random()*LANES.length);
+  spawnBolt(state,{x:enemy.x,y:enemy.y+enemy.radius*.4,targetX:laneX(lane),windupMs:0,travelMs:720});
+  enemy.retreatUntil=now+900;
+  pushEvent(state,{type:'boltFire',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:enemy.name});
+  return;
+ }
+ if((enemy.travel??0)<enemy.stopDepth-.01)return;
+ if(!enemy.nextAttackAt)enemy.nextAttackAt=now+900+state.random()*700;
+ if(now<enemy.nextAttackAt)return;
+ enemy.state='windup';
+ enemy.strikeAt=now+(enemy.def.windupMs||1500);
+ enemy.pendingAttack={damage:enemy.damage};
+ pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'sniper',x:enemy.x,y:enemy.y,
+  until:enemy.strikeAt,name:enemy.name,damage:enemy.damage});
+}
+
+function advanceSaucerV4(state,enemy){
+ const now=state.time;
+ if(now<enemy.nextAttackAt)return;
+ if(enemy.x<28||enemy.x>FIELD.width-28)return;
+ const lane=Math.round((enemy.x-44)/68);
+ spawnBomb(state,{x:enemy.x,y:enemy.y+enemy.radius*.55,targetX:laneX(lane)+(state.random()-.5)*30,
+  fallMs:enemy.def.bombMs||3400,damage:enemy.damage});
+ pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'saucer',x:enemy.x,y:enemy.y,
+  until:now+260,name:enemy.name});
+ enemy.nextAttackAt=now+(enemy.def.intervalMs||4300);
+}
+
 function advanceBoss(state,enemy){
  const now=state.time;
  const def=enemy.def;
@@ -1008,8 +1291,10 @@ function advanceBoss(state,enemy){
  const phase=phases[enemy.phaseIndex];
  const attack=phase.attacks[enemy.attackIndex%phase.attacks.length];
  enemy.attackIndex+=1;
- // Leave a recovery window between late-game attacks on touch screens.
- enemy.nextAttackAt=now+phase.intervalMs+(state.version>=2&&state.level>=15?420:0);
+ // Leave a recovery window between late-game attacks on touch screens. Rules
+ // v4 fights keep the boss on a tighter beat so every phase asks for a decision.
+ const tempo=state.version>=4?.84:1;
+ enemy.nextAttackAt=now+Math.round(phase.intervalMs*tempo)+(state.version>=2&&state.level>=15?420:0);
  executeBossAttack(state,enemy,attack);
 }
 
@@ -1100,8 +1385,17 @@ function startWave(state){
   bossName:wave.bossDef?.name||null,size:wave.enemies.length});
 }
 
+// A friends objective keeps the level open after the last wave until enough
+// moving friend bubbles have been hit.
+function objectiveMet(state){
+ const goal=state.objective;
+ if(!goal||goal.kind!=='friends')return true;
+ return (state.counters.bonus||0)>=goal.friends;
+}
+
 function advanceWaves(state){
  const now=state.time;
+ const lastWave=!state.config.endless&&state.waveIndex+1>=(state.config.waveCount??0);
  if(state.waveActive){
   while(state.waveQueue.length&&state.waveQueue[0].spawnAt<=now){
    const entry=state.waveQueue.shift();
@@ -1120,19 +1414,25 @@ function advanceWaves(state){
    const bonus=40+20*Math.min(10,state.waveIndex);
    state.score+=bonus;
    pushEvent(state,{type:'waveClear',wave:state.waveIndex+1,bonus});
-   if(!state.config.endless&&state.waveIndex+1>=(state.config.waveCount??0)){
-    finishRun(state,'victory');
+   if(lastWave){
+    if(objectiveMet(state)){
+     finishRun(state,'victory');
+     return;
+    }
+    // Hold the finale open while the remaining friend bubbles are still due.
+    state.nextWaveAt=now+1500;
+    pushEvent(state,{type:'finale',need:(state.objective?.friends||0)-(state.counters.bonus||0)});
     return;
    }
    state.nextWaveAt=now+(state.config.endless?3000:1500);
   }
   return;
  }
- if(now<state.nextWaveAt)return;
- if(!state.config.endless&&state.waveIndex+1>=(state.config.waveCount??0)){
-  finishRun(state,'victory');
+ if(lastWave){
+  if(objectiveMet(state)){finishRun(state,'victory');return;}
   return;
  }
+ if(now<state.nextWaveAt)return;
  startWave(state);
 }
 
@@ -1151,6 +1451,20 @@ function advanceMeteors(state){
 function advanceRewards(state){
  const now=state.time;
  if(state.cratesLeft>0&&now>=state.nextCrateAt)spawnCrate(state);
+ if(state.version>=4){
+  // Bubbles are part of the fight: one is always around, and a friends
+  // objective keeps two in the air until the target count is reached.
+  const goal=state.objective;
+  const need=goal?.kind==='friends'&&(state.counters.bonus||0)<goal.friends;
+  const limit=need?2:1;
+  const live=state.objects.filter(object=>object.kind==='bonus'&&!object.dead).length;
+  if(now>=state.nextBonusAt&&live<limit){
+   spawnBonus(state);
+   const every=Math.max(2600,state.config.bubbles||BONUS.v4.everyMs);
+   state.nextBonusAt=now+every*(.85+state.random()*.3);
+  }
+  return;
+ }
  if(state.bonusTargets.length&&now>=state.nextBonusAt){
   spawnBonus(state);
   state.nextBonusAt=now+BONUS.everyMs*(.85+state.random()*.4);
@@ -1247,6 +1561,9 @@ export function runSummary(state){
  counters.endlessWaves=config.endless?state.wavesCleared:0;
  return {
   id:state.runId, level:state.level, tier:config.tier, tierName:config.tierName, endless:config.endless,
+  rules:state.version,
+  objective:{kind:state.objective?.kind||'clear',friends:state.objective?.friends||0,
+   hit:state.counters.bonus||0,done:objectiveMet(state)},
   weaponStats:state.weaponStats,maxCombo:state.maxCombo,weapon:state.weapon, victory, outcome:state.outcome, retreated:!!state.retreated, stars,
   score:state.score, waves:state.wavesCleared, waveCount:config.waveCount??null,
   durationMs:Math.round(state.time), heartsLeft:state.hearts, coverLeft:state.cover,

@@ -1,9 +1,9 @@
 import {expect,it} from 'vitest';
 import {
- VIEW,pointerPull,createFx,applyEvents,advanceFx,drawScene,drawEnemy,drawObject,drawAim,drawFx,shotTrail,
+ VIEW,pointerPull,screenToField,pouchPoint,stampMark,MAX_MARKS,createFx,applyEvents,advanceFx,drawScene,drawEnemy,drawObject,drawAim,drawFx,shotTrail,
 } from './frostSiegeView.js';
 import {createRun,tick} from './frostSiegeEngine.js';
-import {ENEMIES,FIELD,LANES,STOP_Y} from './frostSiegeDefs.js';
+import {ENEMIES,FIELD,LANES,SLING_ORIGIN,STOP_Y} from './frostSiegeDefs.js';
 
 // Records every draw call so tests can assert both "it did not throw" and "it
 // actually drew the thing".
@@ -215,6 +215,88 @@ it('turns pointer drags into bounded pulls and draws the engine aim path',()=>{
  expect(calls.some(call=>call[0]==='moveTo')).toBe(true);
  expect(calls.some(call=>call[0]==='lineTo')).toBe(true);
  expect(calls.some(call=>call[0]==='setLineDash')).toBe(true);
+});
+
+it('maps touches through the same fit and offset the frame was drawn with',()=>{
+ // iPhone 13 Pro Max canvas box: 428 wide, 700 tall, centred field.
+ const large={scale:428/360,ox:0,oy:(700-520*(428/360))/2};
+ const rect={left:0,top:118};
+ const point=screenToField(214,468,rect,large);
+ expect(point.x).toBeCloseTo((214-0)/large.scale,4);
+ expect(point.y).toBeCloseTo((468-118-large.oy)/large.scale,4);
+ // iPhone SE: narrower field with side margins.
+ const small={scale:493/520,ox:(375-360*(493/520))/2,oy:0};
+ const edge=screenToField(375,600,{left:0,top:62},small);
+ expect(edge.x).toBeCloseTo((375-small.ox)/small.scale,4);
+ expect(edge.y).toBeCloseTo((600-62)/small.scale,4);
+ // The pouch stops at the same draw radius the arc saturates at.
+ const far=pouchPoint({x:0,y:150});
+ expect(far.x).toBeCloseTo(SLING_ORIGIN.x,6);
+ expect(far.y-SLING_ORIGIN.y).toBeCloseTo(78,6);
+ const sideways=pouchPoint({x:78,y:0});
+ expect(sideways.x-SLING_ORIGIN.x).toBeCloseTo(78,6);
+ expect(sideways.y).toBeCloseTo(SLING_ORIGIN.y,6);
+});
+
+it('draws a reticle for direct fire and shows the fan and blast areas',()=>{
+ const {ctx,calls}=recorder();
+ const rifle={...fakeState(),weaponDef:{id:'rifle',kind:'rounds',charge:false,tint:'#8fe9ff'}};
+ expect(drawAim(ctx,rifle,{direct:true,x:120,y:180})).toBe(true);
+ expect(calls.some(call=>call[0]==='lineTo')).toBe(true);
+ expect(calls.filter(call=>call[0]==='stroke').length).toBeGreaterThanOrEqual(2);
+ const cryo={...fakeState(),weaponDef:{id:'cryo',kind:'freeze',charge:false,tint:'#a9f7ff',freezeRadius:98}};
+ const before=calls.length;
+ expect(drawAim(ctx,cryo,{direct:true,x:120,y:180})).toBe(true);
+ // The freeze blast ring sits at the aim point.
+ expect(calls.slice(before).some(call=>call[0]==='arc'&&call[3]===98)).toBe(true);
+ const breaker={...fakeState(),weaponDef:{id:'breaker',kind:'fan',charge:false,tint:'#b8f4ff',shards:3,spread:12}};
+ const start=calls.length;
+ expect(drawAim(ctx,breaker,{direct:true,x:120,y:180})).toBe(true);
+ expect(calls.slice(start).filter(call=>call[0]==='lineTo').length).toBeGreaterThanOrEqual(4);
+});
+
+it('leaves persistent craters, splats and debris that outlast the effects',()=>{
+ const fx=createFx();
+ applyEvents(fx,[
+  {type:'bombBlast',x:120,y:240,radius:78,intercepted:false},
+  {type:'meteorImpact',x:200,y:260},
+  {type:'kill',x:90,y:200,points:25},
+  {type:'hit',x:100,y:210,score:25,crit:true},
+  {type:'strike',x:150,y:STOP_Y},
+ ]);
+ const kinds=fx.marks.map(mark=>mark.type);
+ expect(kinds).toContain('crater');
+ expect(kinds).toContain('splat');
+ expect(kinds).toContain('debris');
+ expect(kinds).toContain('ice');
+ for(let frame=0;frame<200;frame+=1)advanceFx(fx,50);
+ // Everything transient expires, but the battlefield keeps its scars.
+ expect(fx.particles.length).toBe(0);
+ expect(fx.rings.length).toBe(0);
+ expect(fx.marks.length).toBeGreaterThan(3);
+ // Long runs stay bounded.
+ for(let index=0;index<400;index+=1)stampMark(fx,'crater',10+index%300,100+index%200,{r:20});
+ expect(fx.marks.length).toBeLessThanOrEqual(MAX_MARKS);
+ const {ctx}=recorder();
+ expect(()=>drawScene(ctx,{...fakeState(),enemies:[],objects:[]},{fx})).not.toThrow();
+});
+
+it('marks the snow behind walking enemies without redrawing the whole trail',()=>{
+ const fx=createFx();
+ const state=fakeState();
+ const walker=state.enemies.find(enemy=>enemy.type==='spider');
+ walker.foot=300;walker.radius=18;
+ const {ctx}=recorder();
+ drawScene(ctx,state,{fx});
+ const first=fx.marks.length;
+ expect(first).toBeGreaterThan(0);
+ expect(fx.marks.every(mark=>mark.type==='scuff')).toBe(true);
+ // A big jump in position adds one mark, not one per frame.
+ walker.foot=340;
+ drawScene(ctx,state,{fx});
+ expect(fx.marks.length).toBe(first+1);
+ drawScene(ctx,state,{fx});
+ expect(fx.marks.length).toBe(first+1);
 });
 
 it('keeps trails, enemy and object drawing safe on their own',()=>{

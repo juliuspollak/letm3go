@@ -26,7 +26,8 @@ const LEVEL_META=(()=>{
  for(let level=1;level<=MAX_LEVEL;level+=1){
   const config=levelConfig(level);
   rows.push({level,tier:config.tier,tierName:config.tierName,endless:config.endless,
-   boss:config.boss?config.boss.name:null,waves:config.waveCount,minWaves:config.minWaves});
+   boss:config.boss?config.boss.name:null,waves:config.waveCount,minWaves:config.minWaves,
+   objective:config.objective||{kind:'clear',friends:0}});
  }
  const tiers=[];
  for(const row of rows){
@@ -54,12 +55,14 @@ function LevelPanel({profile,onStart}){
     {tier.rows.map(row=>{
      const unlocked=levelUnlocked(profile,row.level);
      const record=records[String(row.level)]||null;
+     const label=row.endless?`Endless · ${row.minWaves}+ waves`:row.boss?'Boss':row.objective.kind==='friends'?`${row.waves} waves + ${row.objective.friends} friends`:`${row.waves} waves`;
      return <button key={row.level} type="button" className="frost-level" disabled={!unlocked}
       data-boss={!!row.boss} data-cleared={!!record?.cleared} data-endless={row.endless}
+      data-objective={row.objective.kind}
       onClick={()=>onStart(row.level)}
-      aria-label={`Level ${row.level}${row.endless?' Endless Storm':row.boss?` ${row.boss} boss`:''}${unlocked?'':' locked'}`}>
+      aria-label={`Level ${row.level}${row.endless?' Endless Storm':row.boss?` ${row.boss} boss`:''}${row.objective.kind==='friends'?` and ${row.objective.friends} friend bubbles`:''}${unlocked?'':' locked'}`}>
       <b>{row.endless?'∞':row.level}</b>
-      <small>{row.endless?`Endless · ${row.minWaves}+ waves`:row.boss?'Boss':`${row.waves} waves`}</small>
+      <small>{label}</small>
       <span className="frost-stars" aria-hidden="true">{record?.cleared?stars(record.stars):unlocked?'☆☆☆':'🔒'}</span>
       {record?.bestScore?<small>{fmt(record.bestScore)} pts</small>:null}
      </button>;
@@ -184,6 +187,7 @@ function ResultPanel({summary,events,profile,onRetry,onMap,onNext}){
     <div className="frost-xp"><i style={{width:`${Math.round(rank.progress*100)}%`}}/></div>
     <small>{rank.next?`${fmt(rank.next-rank.xp)} XP to rank ${rank.nextRank}`:'Top rank reached'}{events?.rankUp?' · Rank up!':''}</small>
    </div>
+   {summary.objective?.kind==='friends'&&<p className="frost-reward"><i>{summary.objective.done?'◆':'◇'}</i> Friends rescued {Math.min(summary.objective.hit,summary.objective.friends)} / {summary.objective.friends}</p>}
    {events?.firstClear&&<p className="frost-reward"><i>★</i> First clear bonus</p>}
    {events?.newBest&&<p className="frost-reward"><i>★</i> New best score</p>}
    {(events?.missions||[]).map(mission=><p key={mission.kind+mission.id} className="frost-reward">
@@ -377,7 +381,7 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
         <h2>Frost Siege</h2>
         <p>{nextLevel.tierName} · {nextLevel.endless?'Endless Storm':`Level ${level} · ${nextLevel.waveCount} waves`}</p>
         <button type="button" disabled={!loaded} onClick={()=>start(level)}>{profile.counters.runs?'Continue':'Play'}</button>
-        {!tab&&<small>{weaponById(profile.weapon).charge?'Pull down and release to shoot. Hold to charge.':weaponById(profile.weapon).blurb}</small>}
+        {!tab&&<small>{weaponById(profile.weapon).charge?'Pull the pouch back and release. Hold to charge ice or gold.':weaponById(profile.weapon).kind==='rapid'?'Hold and slide to aim the cannon.':'Tap a target to fire, or slide to adjust the aim.'}</small>}
        </div>
        <div className="frost-card frost-rank">
         <div className="frost-rank-top"><b>{rank.name}</b><span>{fmt(profile.xp)} XP</span></div>

@@ -8,7 +8,7 @@ import {
  canRetreat,equipWeapon,createRun,eventsSince,fire,retreat,runSummary,tick,weaponStatus,
 } from '../lib/frostSiegeEngine.js';
 import {buildRunPayload,newRunId,STEP_MS} from '../lib/frostSiegeReplay.js';
-import {advanceFx,applyEvents,createFx,drawScene,pointerPull,VIEW} from '../lib/frostSiegeView.js';
+import {advanceFx,applyEvents,createFx,drawScene,pointerPull,screenToField,VIEW} from '../lib/frostSiegeView.js';
 import {BARRICADE_MAX,WEAPONS,RUN_LIMIT_MS} from '../lib/frostSiegeDefs.js';
 import {buzz} from '../lib/snowFeedback.js';
 import background from '../assets/snowball/winter-background.webp';
@@ -42,6 +42,7 @@ function snapshot(state){
  const config=state.config;
  const bossDef=state.enemies.find(e=>e.kind==='boss'&&!e.dead);
  const hazard=state.hazard||null;
+ const goal=state.objective||{kind:'clear',friends:0};
  return {
   status:state.status, score:state.score, combo:state.combo, streak:state.streak,
   hearts:state.hearts, maxHearts:config.hearts, cover:state.cover, maxCover:BARRICADE_MAX,
@@ -49,7 +50,9 @@ function snapshot(state){
   wins:state.wavesCleared, boss:bossDef?bossDef.name+' · '+Math.ceil(bossDef.hp)+' HP · '+bossDef.armour+' armour':null,remaining:Math.ceil((RUN_LIMIT_MS-state.time)/1000),
   hazard:hazard?{type:hazard.type,phase:hazard.phase,wind:Number(hazard.wind)||0}:null,
   weapon:{id:ws.id,name:ws.name,short:ws.short,icon:ws.icon,tint:ws.tint,label:ws.label,
-   ready:ws.ready,ammo:ws.ammo,blocked:ws.blocked,kind:ws.kind,tintColor:ws.tint},
+   ready:ws.ready,ammo:ws.ammo,blocked:ws.blocked,kind:ws.kind,tintColor:ws.tint,charge:!!state.weaponDef.charge},
+  objective:{kind:goal.kind,friends:goal.friends||0,hit:state.counters.bonus||0,
+   done:goal.kind!=='friends'||(state.counters.bonus||0)>=goal.friends},
   canRetreat:canRetreat(state), enemies:state.enemies.length,
  };
 }
@@ -155,8 +158,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   const ctx=canvas?.getContext?.('2d')||null;
   const view=viewRef.current;
   function fit(){
-   if(play.paused)return;
-   const w=Math.max(1,canvas.clientWidth||VIEW.width),h=Math.max(1,canvas.clientHeight||VIEW.height);
+   const w=Math.max(1,canvas?.clientWidth||VIEW.width),h=Math.max(1,canvas?.clientHeight||VIEW.height);
    const dpr=Math.min(2,window.devicePixelRatio||1);
    view.w=w;view.h=h;view.dpr=dpr;
    view.scale=Math.min(w/VIEW.width,h/VIEW.height);
@@ -166,9 +168,15 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   fit();
   const observer=typeof ResizeObserver!=='undefined'?new ResizeObserver(fit):null;
   observer?.observe(wrap);
+  window.addEventListener('resize',fit);
+  window.addEventListener('orientationchange',fit);
   // jsdom has no 2D context; the scene state is still created and the harness
   // can drive fire()/tick() directly, so skip only the painting loop.
-  if(!ctx)return()=>observer?.disconnect();
+  if(!ctx)return()=>{
+   window.removeEventListener('resize',fit);
+   window.removeEventListener('orientationchange',fit);
+   observer?.disconnect();
+  };
   let raf=0;
   const reduced=window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   function paint(){
@@ -259,6 +267,8 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
    pauseLoop.current=null;
    document.removeEventListener('visibilitychange',onVisibility);
    window.removeEventListener('blur',interrupt);
+   window.removeEventListener('resize',fit);
+   window.removeEventListener('orientationchange',fit);
    observer?.disconnect();
   };
  },[react,cue,runId]);
@@ -268,30 +278,43 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
  function resetGesture(play){
   Object.assign(play,{drag:null,pending:null,pull:null,heldMs:0,tx:0,last:0});
  }
+ // One place decides what a touch means: the slingshot reads the drag as a
+ // pull vector reversed into the shot, everything else aims straight at the
+ // finger in field units (the canvas is fitted and centred by the renderer).
+ function readPointer(event,drag){
+  const state=runRef.current,view=viewRef.current;
+  if(state.weaponDef.charge){
+   const pull=pointerPull(event.clientX-drag.x,event.clientY-drag.y,view.scale);
+   return {x:Math.round(pull.x*10)/10,y:Math.round(pull.y*10)/10};
+  }
+  const rect=canvasRef.current.getBoundingClientRect();
+  const point=screenToField(event.clientX,event.clientY,rect,view);
+  return {direct:true,x:Math.round(point.x*10)/10,y:Math.round(point.y*10)/10};
+ }
  function pointerDown(event){
   const state=runRef.current,play=playBag();
   if(state.status!=='playing'||play.paused||play.drag||play.pending||state.weapon==='nuke')return;
   try{event.currentTarget.setPointerCapture?.(event.pointerId);}catch{/* optional */}
   play.drag={id:event.pointerId,x:event.clientX,y:event.clientY,at:state.time};
   pointerMove(event);
+  // The cannon opens fire on contact and keeps firing while the finger holds.
   if(state.weaponDef.kind==='rapid')play.pending=play.pull;
  }
  function pointerMove(event){
   const play=playBag(),drag=play.drag;
   if(!drag||drag.id!==event.pointerId)return;
-  const canvas=canvasRef.current.getBoundingClientRect();
-  const {scale,ox,oy}=viewRef.current;
-  const pull=runRef.current.weaponDef.charge?pointerPull(event.clientX-drag.x,event.clientY-drag.y,scale):
-   {direct:true,x:(event.clientX-canvas.left-ox)/scale,y:(event.clientY-canvas.top-oy)/scale};
-  play.pull={...pull,x:Math.round(pull.x*10)/10,y:Math.round(pull.y*10)/10};
+  play.pull=readPointer(event,drag);
  }
  function pointerUp(event){
   const play=playBag(),drag=play.drag;
   if(!drag||drag.id!==event.pointerId||play.paused)return;
   pointerMove(event);
   const state=runRef.current,pull=play.pull;
-  if(state.weaponDef.kind!=='rapid'&&(pull.direct||pull.y>=MIN_PULL)){
-   play.pending={...pull,heldMs:pull.direct?0:Math.min(3600,state.time-drag.at)};
+  if(pull&&state.weaponDef.kind!=='rapid'){
+   if(pull.direct)play.pending={...pull,heldMs:0};
+   else if(state.version>=4?Math.hypot(pull.x,pull.y)>=MIN_PULL:pull.y>=MIN_PULL){
+    play.pending={...pull,heldMs:Math.min(3600,state.time-drag.at)};
+   }
   }
   play.pull=null;play.drag=null;play.heldMs=0;
  }
@@ -320,9 +343,10 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   play.pending={retreat:true};
  }
  const waveText=hud.endless?`Wave ${hud.wave} · ${Math.floor(hud.remaining/60)}:${String(hud.remaining%60).padStart(2,'0')}`:`Wave ${Math.min(hud.wave,hud.waveCount||hud.wave)} / ${hud.waveCount}`;
+ const hint=hud.weapon.charge?'Pull back and release':hud.weapon.kind==='rapid'?'Hold and slide to aim':hud.weapon.kind==='nuke'?'Use the detonate button':'Tap a target, slide to adjust';
  return <div className="frost-play" ref={wrapRef}>
   <canvas ref={canvasRef} className="frost-canvas" data-testid="frost-canvas"
-   aria-label={`Frost Siege level ${level}. ${hud.weapon.name}. ${hud.weapon.kind==='charge'?'Pull back and release.':hud.weapon.kind==='rapid'?'Hold to fire.':hud.weapon.kind==='nuke'?'Use the detonate button.':'Tap a target.'}`}
+   aria-label={`Frost Siege level ${level}. ${hud.weapon.name}. ${hint}.`}
    onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp}
    onPointerCancel={pointerCancel} onLostPointerCapture={pointerCancel}/>
   <div className="frost-hud" aria-hidden={paused||!!over} inert={paused||!!over}>
@@ -340,6 +364,8 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
      <i style={{width:`${Math.round(hud.cover/hud.maxCover*100)}%`}}/>
     </span>
     {hud.combo>1&&<span className="frost-combo">×{1+Math.min(4,Math.floor(hud.combo/4))} combo</span>}
+    {hud.objective.kind==='friends'&&<span className="frost-objective" data-done={hud.objective.done}
+     aria-label={`Friends ${hud.objective.hit} of ${hud.objective.friends}`}>❄ Friends {Math.min(hud.objective.hit,hud.objective.friends)}/{hud.objective.friends}</span>}
     {hud.hazard?.type==='blizzard'&&<span className="frost-wind" data-phase={hud.hazard.phase}><Wind size={14}/> {hud.hazard.phase==='active'?`${hud.hazard.wind>0?'→':'←'} wind`:'Blizzard'}</span>}
     {hud.boss&&<span className="frost-boss-label">{hud.boss}</span>}
    </div>
@@ -348,7 +374,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   <div className="frost-weapon" data-ready={hud.weapon.ready} data-kind={hud.weapon.kind} style={{'--tint':hud.weapon.tint}}>
 
    <span className="frost-weapon-name">{hud.weapon.name}</span>
-   <span className="frost-weapon-label">{hud.weapon.blocked==='cooldown'?'Cycling…':hud.weapon.label} · {hud.weapon.kind==='charge'?'Pull back':hud.weapon.kind==='rapid'?'Hold to fire':hud.weapon.kind==='nuke'?'−2 cover':'Tap target'}</span>
+   <span className="frost-weapon-label">{hud.weapon.blocked==='cooldown'?'Cycling…':hud.weapon.label} · {hud.weapon.charge?'Pull & release':hud.weapon.kind==='rapid'?'Hold & aim':hud.weapon.kind==='nuke'?'−2 cover':'Tap or slide'}</span>
    <span className="frost-ammo" aria-hidden="true"><i style={{width:`${Math.round(hud.weapon.ammo*100)}%`}}/></span>
   </div>
   {hud.canRetreat&&!over&&<button type="button" className="frost-bank" onClick={bank}>Bank run<small>+{hud.score} pts</small></button>}

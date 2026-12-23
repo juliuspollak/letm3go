@@ -2,6 +2,7 @@ import {WebGLRenderer,Scene,OrthographicCamera,DirectionalLight,HemisphereLight,
 import {winterGrain} from './winterMaterial.js';
 import {createPilot} from './slingPilot.js';
 import {createCrawler} from './frostCrawler.js';
+import {ARSENAL,weaponPose} from './slingAnchors.js';
 
 // Three shared WebGL contexts, independent of enemy count. Cache animation frames
 // in 2D surfaces because a WebGL drawing buffer is discarded after compositing.
@@ -122,16 +123,25 @@ function mountArsenal(scene,resources){
    }
   }
   for(const h of [4,12,32])tube(10.5,2,0,h,0,h===12?copper:steel);
-  parts.set(id,{gun,rotor});
+  // A short muzzle flare so every shot reads as coming out of the barrel.
+  const flash=new Mesh(own(new ConeGeometry(5.5,17,10)),core);
+  flash.position.set(0,-(ARSENAL[id]?.muzzle?.y??-80),0);
+  flash.visible=false;gun.add(flash);
+  parts.set(id,{gun,rotor,flash});
  }
- return (id,time,x,kick)=>{
+ // The pilot computes one weapon pose and hands it in, so the model below and
+ // the gloves above always share the same grip, aim and recoil.
+ return (id,time,x,kick,pose)=>{
   if(id!=='slingshot'&&!parts.has(id))build(id);
-  for(const [key,{gun,rotor}] of parts){
+  const frame=pose||weaponPose(id,null,kick);
+  for(const [key,{gun,rotor,flash}] of parts){
    gun.visible=key===id;
    if(!gun.visible)continue;
-   gun.position.set(0,-61-kick*6,23);
-   gun.rotation.set(-.34-kick*.16,.42,-x*.011+.13);
+   gun.position.set(frame.pivot.x,-frame.pivot.y,frame.pivot.z);
+   gun.rotation.set(frame.rotation.x,frame.rotation.y,frame.rotation.z);
    rotor.rotation.y=time*.002+kick*1.4;
+   flash.visible=kick>.08;
+   flash.scale.setScalar(kick>.08?.6+kick*.9:.001);
   }
  };
 }

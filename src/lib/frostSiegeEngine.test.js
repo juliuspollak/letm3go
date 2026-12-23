@@ -1,14 +1,15 @@
 import {it,expect} from 'vitest';
 import {
- createRun,equipWeapon,fire,fireBlock,weaponStatus,aimPath,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
+ createRun,equipWeapon,fire,fireBlock,weaponStatus,aimPath,aimPoint,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
  damageCover,detonateBomb,triggerHazard,advanceEnemy,tick,runSummary,retreat,canRetreat,
  eventsSince,spawnEnemy,spawnBomb,spawnCrate,spawnBonus,
 } from './frostSiegeEngine.js';
 import {
  WEAPONS,ENEMIES,HORIZON,FRONT,groundPoint,HAZARDS,CRATE_REWARDS,BONUS,FIELD,LANES,MAX_HEARTS,BARRICADE_MAX,
- levelConfig,levelPlan,buildWave,seededRandom,bossForLevel,missionsFor,rankForXp,runXp,
+ SLING_ORIGIN,levelConfig,levelPlan,buildWave,seededRandom,bossForLevel,missionsFor,rankForXp,runXp,
  unlockedWeaponIds,WEAPON_IDS,ACHIEVEMENTS,COUNTER_KEYS,
 } from './frostSiegeDefs.js';
+import {snowArc} from '../../supabase/functions/_shared/frostSiege/trajectory.js';
 
 // Coarse aim solver: enough to land a shot in tests without copying the bot.
 function pullFor(state,target,heldMs=0){
@@ -333,6 +334,7 @@ it('detonates the frost nuke across the field and damages the barricade',()=>{
  const run=createRun({level:10,weapon:'nuke',seed:14});
  run.nextWaveAt=Infinity;
  const boss=spawnEnemy(run,'boss',2,{bossDef:run.config.boss});
+ const bossMax=boss.maxHp;
  const brute=spawnEnemy(run,'brute',3);
  brute.y=180;brute.hp=8;brute.maxHp=8;brute.armour=8;brute.maxArmour=8;
  const spider=spawnEnemy(run,'spider',0);
@@ -353,7 +355,7 @@ it('detonates the frost nuke across the field and damages the barricade',()=>{
  // 14 boss damage is multiplied by the 1.5 brittle bonus and armour soaks 12.
  expect(boss.frozenUntil).toBeGreaterThan(0);
  expect(boss.armour).toBe(0);
- expect(boss.hp).toBe(30-(14*1.5*2-12)/2);
+ expect(boss.hp).toBe(bossMax-(14*1.5*2-12)/2);
  expect(boss.dead).not.toBe(true);
  expect(run.status).toBe('playing');
 });
@@ -376,6 +378,8 @@ it('sends a friend bonus across the field for points',()=>{
 it('warns, drifts shots, then lifts a blizzard',()=>{
  const run=createRun({level:11,weapon:'slingshot',seed:31});
  const calm=createRun({level:11,weapon:'slingshot',seed:31});
+ // Keep the field empty so the test only measures the hazard.
+ run.nextWaveAt=Infinity;calm.nextWaveAt=Infinity;
  const pull={x:0,y:120};
  expect(triggerHazard(run,'blizzard')).toBe(true);
  expect(triggerHazard(run,'blizzard')).toBe(false);
@@ -719,6 +723,170 @@ it('keeps ticketed v1 timing while v2 cools and resupplies stowed weapons',()=>{
   expect(state.inventory.cryo.charges).toBe(version===2?14:3);
   expect(state.inventory.avalanche.heat<80).toBe(version===2);
  }
+});
+
+it('launches every slingshot pull away from the finger in one continuous arc',()=>{
+ const run=createRun({level:1,weapon:'slingshot',seed:5});
+ run.nextWaveAt=Infinity;
+ // Drag down and to the right: the ball leaves up and to the left.
+ const right=aimPath(run,{x:40,y:60},0).points;
+ expect(right.length).toBeGreaterThan(20);
+ expect(right.at(-1).x).toBeLessThan(SLING_ORIGIN.x-10);
+ expect(right.at(-1).y).toBeLessThan(SLING_ORIGIN.y);
+ // Mirroring the drag mirrors the arc, so direction is never reversed.
+ const left=aimPath(run,{x:-40,y:60},0).points;
+ expect(left.at(-1).x).toBeGreaterThan(SLING_ORIGIN.x+10);
+ expect(right.at(-1).x+left.at(-1).x).toBeCloseTo(SLING_ORIGIN.x*2,5);
+ // Longer pulls always reach at least as high: no gravity switch, no drop back.
+ const apex=pull=>Math.min(...aimPath(run,pull,0).points.map(point=>point.y));
+ expect(apex({x:0,y:25})).toBeLessThan(apex({x:0,y:18}));
+ expect(apex({x:0,y:35})).toBeLessThan(apex({x:0,y:25}));
+ expect(apex({x:0,y:50})).toBeLessThan(apex({x:0,y:35}));
+ expect(apex({x:0,y:78})).toBeLessThan(apex({x:0,y:50}));
+ // Pulling past the draw limit cannot change the shot.
+ expect(aimPath(run,{x:0,y:150},0).points).toEqual(aimPath(run,{x:0,y:78},0).points);
+ // A sideways pull is a fair shot, not a rejected gesture.
+ expect(apex({x:34,y:4})).toBeLessThan(SLING_ORIGIN.y);
+});
+
+it('draws the exact path the projectile will fly',()=>{
+ for(const version of [3,4]){
+  const run=createRun({version,level:7,weapon:'slingshot',seed:9});
+  run.nextWaveAt=Infinity;
+  const pull={x:-22,y:70};
+  const guide=aimPath(run,pull,1200).points;
+  expect(fire(run,pull)).toMatchObject({ok:true});
+  const shot=run.projectiles[0];
+  expect(shot.points).toEqual(guide);
+  expect(shot.points[0]).toEqual({x:SLING_ORIGIN.x,y:SLING_ORIGIN.y});
+ }
+ const legacy=createRun({version:3,level:7,weapon:'slingshot',seed:9});
+ legacy.nextWaveAt=Infinity;
+ expect(aimPath(legacy,{x:0,y:120},0).points).toEqual(snowArc({width:FIELD.width,height:FIELD.height},{x:0,y:120}));
+});
+
+it('snaps direct fire to the target under the finger and keeps earlier rules exact',()=>{
+ const run=createRun({level:2,weapon:'rifle',seed:4});
+ run.nextWaveAt=Infinity;
+ const spider=spawnEnemy(run,'spider',2);
+ spider.x=180;spider.y=210;
+ const near=aimPoint(run,{x:196,y:222});
+ expect(near).toMatchObject({x:180,y:210,snapped:spider.id});
+ const far=aimPoint(run,{x:280,y:222});
+ expect(far).toEqual({x:280,y:222});
+ const aimed=aimPath(run,{direct:true,x:196,y:222},0).points;
+ expect(aimed.at(-1)).toEqual({x:180,y:210});
+ expect(fire(run,{direct:true,x:196,y:222})).toMatchObject({ok:true});
+ expect(run.projectiles[0].points).toEqual(aimed);
+ // Rules v3 never snap: the shot lands exactly where the finger was.
+ const legacy=createRun({version:3,level:2,weapon:'rifle',seed:4});
+ legacy.nextWaveAt=Infinity;
+ const old=spawnEnemy(legacy,'spider',2);
+ old.x=180;old.y=210;
+ expect(aimPoint(legacy,{x:196,y:222})).toEqual({x:196,y:222});
+});
+
+it('asks for moving friend bubbles on selected levels and holds them open until they are hit',()=>{
+ expect(levelConfig(3).objective).toMatchObject({kind:'friends',friends:2});
+ expect(levelConfig(8).objective).toMatchObject({kind:'friends',friends:3});
+ expect(levelConfig(12).objective.kind).toBe('friends');
+ expect(levelConfig(18).objective).toMatchObject({kind:'friends',friends:4});
+ expect(levelConfig(1).objective.kind).toBe('clear');
+ expect(levelConfig(5).objective.kind).toBe('boss');
+ const run=createRun({level:3,weapon:'slingshot',seed:12,people:[{userId:'u-ada',name:'Ada'}]});
+ expect(run.objective).toEqual({kind:'friends',friends:2});
+ // Bubbles arrive regularly and drift above the snow line.
+ advance(run,BONUS.v4.firstMs+120);
+ const bubbles=run.objects.filter(object=>object.kind==='bonus');
+ expect(bubbles.length).toBeGreaterThan(0);
+ expect(bubbles[0].radius).toBe(BONUS.v4.radius);
+ expect(bubbles[0].y).toBeLessThan(HORIZON);
+ expect(bubbles[0].name).toBe('Ada');
+ // Clear every wave; the level waits for the friend targets.
+ clearRun(run);
+ expect(run.status).toBe('playing');
+ expect(run.wavesCleared).toBe(run.config.waveCount);
+ run.counters.bonus=2;
+ tick(run,40);
+ expect(run.status).toBe('victory');
+ expect(runSummary(run).objective).toEqual({kind:'friends',friends:2,hit:2,done:true});
+ const solo=createRun({level:3,weapon:'slingshot',seed:12,people:[]});
+ solo.nextWaveAt=Infinity;
+ advance(solo,BONUS.v4.firstMs+120);
+ expect(solo.objects.some(object=>object.kind==='bonus'&&object.name==='Snow pal')).toBe(true);
+ expect(solo.bonusTargets).toEqual([]);
+});
+
+it('gives every level its own formations, pace and objective',()=>{
+ const shapes=[];
+ for(let level=1;level<=20;level+=1){
+  const config=levelConfig(level);
+  const plan=levelPlan(level,seededRandom(`shape-${level}`));
+  shapes.push(JSON.stringify([config.tier,config.objective,config.crates,config.meteors,config.hazards,
+   plan.waves.map(wave=>wave.enemies.map(entry=>[entry.type,entry.lane,entry.at]))]));
+  // Bosses still close levels 5, 10, 15 and 20.
+  expect(!!config.boss).toBe(level%5===0);
+  expect(plan.waves.at(-1).boss).toBe(!!config.boss);
+  // Early levels ramp up without simply inflating enemy health.
+  expect(config.hpScale).toBe(1);
+ }
+ expect(new Set(shapes).size).toBe(shapes.length);
+ const size=level=>levelPlan(level,seededRandom('size')).waves.reduce((sum,wave)=>sum+wave.enemies.length,0);
+ expect(size(20)).toBeGreaterThan(size(1));
+});
+
+it('moves enemies on their own terms: flanks, standoff fire, guards and coordinated strikes',()=>{
+ const run=createRun({level:9,weapon:'slingshot',seed:31});
+ run.nextWaveAt=Infinity;
+ // Same type, different tempos, so arrivals do not march in lockstep.
+ const squad=[0,1,2,3].map(lane=>spawnEnemy(run,'spider',lane));
+ expect(new Set(squad.map(enemy=>enemy.speedJitter)).size).toBeGreaterThan(1);
+ // A flanker changes lane while it advances, and stays on the snow field.
+ const flanker=spawnEnemy(run,'stalker',0);
+ const start=flanker.laneFloat;
+ advanceEnemy(run,flanker,40);
+ for(let step=0;step<80;step+=1){run.time+=40;advanceEnemy(run,flanker,40);}
+ expect(Math.abs(flanker.laneFloat-start)).toBeGreaterThan(.4);
+ expect(flanker.foot).toBeGreaterThanOrEqual(HORIZON);
+ expect(flanker.y+flanker.radius).toBeCloseTo(flanker.foot,5);
+ // A sniper stops short and fires a bolt the player can shoot down.
+ const sniper=spawnEnemy(run,'sniper',4);
+ let fired=false;
+ for(let step=0;step<400&&!fired;step+=1){
+  run.time+=40;advanceEnemy(run,sniper,40);
+  fired=run.objects.some(object=>object.kind==='bolt');
+ }
+ expect(fired).toBe(true);
+ expect(sniper.depth).toBeLessThan(.9);
+ expect(sniper.travel).toBeLessThanOrEqual(sniper.stopDepth+.001);
+ // Armoured enemies brace before striking, brutes slam from range and rush once hurt.
+ const guard=spawnEnemy(run,'armoured',2);
+ for(let step=0;step<1400&&guard.state!=='guard';step+=1){run.time+=40;advanceEnemy(run,guard,40);}
+ expect(guard.state).toBe('guard');
+ expect(guard.depth).toBeLessThan(1);
+ expect(guard.stopDepth).toBeLessThan(1);
+ const brute=spawnEnemy(run,'brute',3);
+ brute.travel=brute.stopDepth;
+ for(let step=0;step<120;step+=1){run.time+=40;advanceEnemy(run,brute,40);}
+ expect(brute.nextAttackAt).toBeGreaterThan(0);
+ const hurt=createRun({level:16,weapon:'slingshot',seed:7});
+ hurt.nextWaveAt=Infinity;
+ const wounded=spawnEnemy(hurt,'brute',1);
+ wounded.travel=wounded.stopDepth;wounded.hp=2;
+ for(let step=0;step<80;step+=1){hurt.time+=40;advanceEnemy(hurt,wounded,40);}
+ expect(wounded.charged).toBe(true);
+ expect(types(hurt)).toContain('charge');
+ // Two nearby attackers are pulled into the same beat.
+ const pair=createRun({level:1,weapon:'slingshot',seed:3});
+ pair.nextWaveAt=Infinity;
+ const [first,second]=[spawnEnemy(pair,'spider',1),spawnEnemy(pair,'spider',2)];
+ pair.time=1000;first.travel=1;second.travel=1;
+ first.nextAttackAt=1000;second.nextAttackAt=51000;
+ advanceEnemy(pair,second,40);
+ advanceEnemy(pair,first,40);
+ expect(first.state).toBe('windup');
+ expect(types(pair)).toContain('coordinate');
+ expect(second.nextAttackAt-first.strikeAt).toBeLessThanOrEqual(80);
 });
 
 it('projects every footstep, hit radius and crate onto the snow while flyers stay above it',()=>{

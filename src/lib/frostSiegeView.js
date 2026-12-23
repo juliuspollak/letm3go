@@ -2,7 +2,7 @@
 // state, never mutates it, and falls back to vector art when a sprite has not
 // loaded, so the whole layer is testable with a recording 2D context.
 import {BARRICADE_MAX,FIELD,LANES,HORIZON,FRONT,groundPoint,SLING_ORIGIN,STOP_Y} from './frostSiegeDefs.js';
-import {aimPath,projectileRadius} from './frostSiegeEngine.js';
+import {aimPath,projectileRadius,shardPulls,PULL_MAX} from './frostSiegeEngine.js';
 
 export const VIEW={width:FIELD.width,height:FIELD.height};
 const TAU=Math.PI*2;
@@ -16,8 +16,33 @@ export function pointerPull(dx,dy,scale=1){
  return {x:clamp(dx/step,-52,52),y:clamp(dy/step,0,150)};
 }
 
+// Canvas pixels to field units. The renderer fits the 360x520 field inside the
+// canvas box and centres it, so a touch has to be offset by that margin before
+// it is divided by the same scale the frame was drawn with.
+export function screenToField(clientX,clientY,rect,view){
+ const scale=Math.max(.05,Number(view?.scale)||1);
+ const left=Number(rect?.left)||0,top=Number(rect?.top)||0;
+ return {x:(clientX-left-(Number(view?.ox)||0))/scale,y:(clientY-top-(Number(view?.oy)||0))/scale};
+}
+
+export const MAX_MARKS=150;
+
 export function createFx(){
- return {particles:[],floaters:[],rings:[],trails:[],shake:0,flash:0,flashTint:'#ffffff'};
+ return {particles:[],floaters:[],rings:[],trails:[],marks:[],tracks:{},shake:0,flash:0,flashTint:'#ffffff'};
+}
+
+// Battlefield damage persists for the whole level: craters, splats, scorch
+// marks, ice chips, debris and churned snow. The list is capped so a long run
+// keeps a constant drawing cost.
+export function stampMark(fx,type,x,y,options={}){
+ if(!fx||!Number.isFinite(x)||!Number.isFinite(y))return null;
+ const marks=fx.marks??(fx.marks=[]);
+ const mark={type,x:Math.round(x*10)/10,y:Math.round(y*10)/10,
+  r:options.r??14,seed:options.seed??marks.length*.6180339887%1,alpha:options.alpha??1,
+  depth:options.depth??0};
+ marks.push(mark);
+ if(marks.length>MAX_MARKS)marks.splice(0,marks.length-MAX_MARKS);
+ return mark;
 }
 
 // Optional decorative trails are independent of simulated projectile positions.
@@ -54,9 +79,11 @@ export function applyEvents(fx,events){
   const x=Number(event.x)||0,y=Number(event.y)||0;
   switch(event.type){
    case 'hit':{
-    if(event.blocked){burst(fx,x,y,{count:5,color:'#cfe2ff',speed:90,size:2.4});float(fx,x,y-12,'BLOCKED','#9db8dd',12);break;}
+    if(event.blocked){burst(fx,x,y,{count:5,color:'#cfe2ff',speed:90,size:2.4});float(fx,x,y-12,'BLOCKED','#9db8dd',12);
+     stampMark(fx,'splat',x,y,{r:7});break;}
     burst(fx,x,y,{count:event.crit?16:10,color:event.crit?'#ffe27a':'#e8fbff',speed:event.crit?210:150,size:event.crit?3.6:3});
     ring(fx,x,y,{to:event.crit?30:22,color:event.crit?'#ffe27a':'#a8e8ff'});
+    stampMark(fx,event.crit?'ice':'splat',x,y,{r:event.crit?14:10});
     if(event.score>0)float(fx,x,y-14,`+${event.score}`,event.crit?'#ffe27a':'#ffffff',event.crit?18:15);
     fx.shake=Math.max(fx.shake,event.crit?4:2);
     break;
@@ -64,12 +91,16 @@ export function applyEvents(fx,events){
    case 'kill':
     burst(fx,x,y,{count:event.boss?36:16,color:event.frozen?'#bff4ff':'#dceeff',speed:event.boss?260:190,size:event.boss?5:3.4});
     ring(fx,x,y,{to:event.boss?90:34,color:event.frozen?'#9ff0ff':'#ffffff',life:event.boss?720:420});
+    stampMark(fx,'splat',x,y,{r:event.boss?44:20});
+    stampMark(fx,event.frozen?'ice':'debris',x,y,{r:event.boss?38:19});
     float(fx,x,y-18,`+${event.points}`,'#ffe27a',event.boss?22:16);
     fx.shake=Math.max(fx.shake,event.boss?10:3);
     break;
    case 'bossDown':
     burst(fx,x,y,{count:50,color:'#ffe27a',speed:320,size:6,life:900});
     ring(fx,x,y,{to:150,color:'#ffe27a',life:900,width:5});
+    stampMark(fx,'crater',x,y,{r:56});
+    stampMark(fx,'debris',x,y,{r:40});
     float(fx,x,y-30,`${event.name} down!`,'#ffe27a',20);
     fx.flash=Math.max(fx.flash,.5);fx.flashTint='#ffe27a';fx.shake=Math.max(fx.shake,14);
     break;
@@ -79,28 +110,43 @@ export function applyEvents(fx,events){
     fx.flash=Math.max(fx.flash,.32+event.amount*.12);fx.flashTint='#ff6b6b';
     float(fx,VIEW.width/2,STOP_Y+40,event.lost?`-${event.lost} heart${event.lost>1?'s':''}`:`-${event.absorbed}`,'#ff9b9b',17);
     burst(fx,VIEW.width/2,STOP_Y+8,{count:14,color:'#cfe6ff',speed:200,size:3.4,up:90});
+    stampMark(fx,'splat',VIEW.width/2,STOP_Y+4,{r:26});
     break;
    case 'strike':
     burst(fx,event.x,event.y+10,{count:10,color:'#ffd0a8',speed:150,size:3,up:60});
     float(fx,event.x,event.y-16,'Strike!','#ffc08a',14);fx.shake=Math.max(fx.shake,5);
+    stampMark(fx,'splat',event.x,event.y+8,{r:16});
+    stampMark(fx,'debris',event.x,event.y+10,{r:12});
     break;
    case 'bomberBlast':
     ring(fx,x,y,{to:58,color:'#ffb066',life:460,width:4});
     burst(fx,x,y,{count:18,color:'#ffc27a',speed:200,size:3.6});fx.shake=Math.max(fx.shake,8);
+    stampMark(fx,'crater',x,y,{r:26});
+    stampMark(fx,'debris',x,y,{r:18});
     break;
    case 'bombBlast':
     ring(fx,x,y,{to:event.radius||78,color:event.intercepted?'#9ff0ff':'#ff9c6b',life:480,width:4});
     burst(fx,x,y,{count:event.chain?26:16,color:event.intercepted?'#d6f7ff':'#ffb27a',speed:230,size:3.6});
+    stampMark(fx,'crater',x,y,{r:(event.radius||78)*.42});
+    stampMark(fx,event.intercepted?'ice':'scorch',x,y,{r:(event.radius||78)*.3});
+    stampMark(fx,'debris',x,y,{r:(event.radius||78)*.34});
     if(event.points)float(fx,x,y-16,`+${event.points}`,'#9ff0ff',17);
     fx.shake=Math.max(fx.shake,event.intercepted?5:9);
     break;
    case 'meteorImpact':
     ring(fx,x,y,{to:70,color:'#cfe6ff',life:480,width:4});
     burst(fx,x,y,{count:22,color:'#e6f4ff',speed:220,size:4});fx.shake=Math.max(fx.shake,9);
+    stampMark(fx,'crater',x,y-4,{r:34});
+    stampMark(fx,'ice',x,y-4,{r:30});
+    break;
+   case 'impact':
+    // A bolt or meteor landing on the snow leaves a small scorch and chips.
+    if(event.kind==='bolt'){stampMark(fx,'scorch',x,y,{r:13});stampMark(fx,'debris',x,y,{r:11});}
     break;
    case 'crate':
     burst(fx,x,y,{count:14,color:event.color||'#ffe27a',speed:180,size:3.2});
     float(fx,x,y-18,`${event.label||'Crate'}${event.score?` +${event.score}`:''}`,event.color||'#ffe27a',14);
+    stampMark(fx,'debris',x,y,{r:15});
     break;
    case 'crateSpawn':ring(fx,x,y,{to:26,color:'#ffe27a',life:520});break;
    case 'crateLost':float(fx,x,y,'Crate lost','#9db8dd',12);break;
@@ -112,21 +158,28 @@ export function applyEvents(fx,events){
    case 'frozen':
     ring(fx,x,y,{to:30,color:'#8fe9ff',life:420});
     float(fx,x,y-20,'Frozen!','#9ff0ff',13);
+    stampMark(fx,'ice',x,y,{r:16});
     break;
    case 'armourBroken':
     burst(fx,x,y,{count:16,color:'#e6f4ff',speed:190,size:3.4});
     float(fx,x,y-18,'Armour broken','#ffffff',13);
+    stampMark(fx,'debris',x,y,{r:18});
     break;
-   case 'boltDown':float(fx,x,y,`+${event.score}`,'#ffe27a',14);burst(fx,x,y,{count:8,color:'#cfe6ff',size:2.6});break;
-   case 'plugHit':float(fx,x,y-18,`${event.hp}/${event.maxHp}`,'#9ff0ff',12);break;
+   case 'boltDown':
+    float(fx,x,y,`+${event.score}`,'#ffe27a',14);burst(fx,x,y,{count:8,color:'#cfe6ff',size:2.6});
+    stampMark(fx,'ice',x,y,{r:12});break;
+   case 'plugHit':float(fx,x,y-18,`${event.hp}/${event.maxHp}`,'#9ff0ff',12);stampMark(fx,'ice',x,y,{r:9});break;
    case 'avalancheStopped':
     ring(fx,x,y,{to:60,color:'#9ff0ff',life:520,width:4});
     float(fx,x,y-22,`Plug stopped! +${event.points}`,'#9ff0ff',16);
+    stampMark(fx,'ice',x,y,{r:26});
     break;
    case 'avalanche':
     fx.shake=Math.max(fx.shake,16);fx.flash=Math.max(fx.flash,.55);fx.flashTint='#ffffff';
     burst(fx,x,STOP_Y,{count:34,color:'#ffffff',speed:280,size:5});
     ring(fx,x,STOP_Y,{to:120,color:'#ffffff',life:620,width:5});
+    stampMark(fx,'crater',x,STOP_Y,{r:44});
+    stampMark(fx,'splat',x,STOP_Y+6,{r:38});
     break;
    case 'repair':float(fx,180,366,'+1 COVER','#95ffc1',14);break;
    case 'nuke':
@@ -134,7 +187,9 @@ export function applyEvents(fx,events){
     for(let i=0;i<8;i++){
      const angle=i*TAU/8;
      burst(fx,x+Math.cos(angle)*94,y+Math.sin(angle)*94,{count:12,color:i%2?'#b9fbff':'#ffc573',speed:205,size:4,life:1050});
+     stampMark(fx,'crater',x+Math.cos(angle)*84,y+Math.sin(angle)*84,{r:24});
     }
+    stampMark(fx,'crater',x,y,{r:52});
     fx.shake=Math.max(fx.shake,18);fx.flash=Math.max(fx.flash,.8);fx.flashTint='#ffe9f4';
     ring(fx,x,y,{to:340,color:'#ffe27a',life:900,width:7});
     ring(fx,x,y,{to:220,color:'#bfefff',life:700,width:5});
@@ -148,6 +203,8 @@ export function applyEvents(fx,events){
     float(fx,VIEW.width/2,110,event.boss?`${event.bossName||'Boss'} arrives!`:`Wave ${event.wave}`,event.boss?'#ffb3b3':'#ffffff',20);
     break;
    case 'waveClear':float(fx,VIEW.width/2,140,`Wave cleared +${event.bonus}`,'#9ff0ff',17);break;
+   case 'finale':float(fx,VIEW.width/2,120,`${event.need} friend${event.need===1?'':'s'} still out there`,'#ffe27a',18);break;
+   case 'charge':float(fx,event.x,event.y-22,'Brute rush!','#ffb3b3',15);break;
    case 'bossPhase':fx.shake=Math.max(fx.shake,8);float(fx,event.x,event.y-30,`Phase ${event.phase}`,'#ffb3b3',17);break;
    case 'bossSpawn':
     fx.shake=Math.max(fx.shake,12);fx.flash=Math.max(fx.flash,.36);fx.flashTint='#ffb3b3';
@@ -546,9 +603,14 @@ function drawHazard(ctx,state,time){
 function drawLauncher(ctx,state,sprites,pull,kick,still){
  const {x,y}=SLING_ORIGIN;
  const id=state.weapon,tint=state.weaponDef.tint;
- const dx=pull?.direct?(pull.x-x)*.2:pull?.x||0;
- const dy=pull?.direct?24:Math.min(88,pull?.y||0);
- const pilot=sprites.models?.pilot('pilot'+id,state.time,still?0:state.time,dx,dy,kick>0,kick,id);
+ const direct=!!pull?.direct;
+ const pouch=pouchPoint(pull);
+ const dx=direct?0:pouch.x-x;
+ const dy=direct?0:pouch.y-y;
+ // Armed weapons aim at the finger, or straight up the field when idle, so
+ // the barrel, the hands and the recoil all point where the shot will go.
+ const aim=direct?{x:pull.x-x,y:pull.y-y}:(state.weaponDef?.charge?null:{x:0,y:-220});
+ const pilot=sprites.models?.pilot('pilot'+id,state.time,still?0:state.time,dx,dy,kick>0,kick,id,aim);
  if(pilot)ctx.drawImage(pilot,x-155,y-36,240,144);
  else sprite(ctx,sprites.explorer,x-73,y+49,119);
  ctx.save();ctx.translate(x,y);
@@ -563,7 +625,9 @@ function drawLauncher(ctx,state,sprites,pull,kick,still){
   snow.addColorStop(0,'white');snow.addColorStop(1,'#7ea8d0');
   ctx.fillStyle=snow;ctx.beginPath();ctx.arc(dx,dy,12,0,TAU);ctx.fill();
  }else if(!pilot){
-  ctx.translate(0,57);ctx.rotate?.(dx*.009);ctx.translate(0,kick*9);
+  // Illustrated fallback: tilt the barrel toward the same aim the model uses.
+  const tilt=direct?Math.max(-.62,Math.min(.62,Math.atan2(aim.x,-aim.y))):0;
+  ctx.translate(0,57);ctx.rotate?.(tilt);ctx.translate(0,kick*9);
   const barrel=(x,y,w,h,color)=>{
    const steel=ctx.createLinearGradient(x,0,x+w,0);
    for(const [p,c] of [[0,'#081527'],[.15,color],[.3,'#d3edff'],[.48,color],[.8,'#142136'],[1,'#050e19']])steel.addColorStop(p,c);
@@ -598,11 +662,57 @@ function drawLauncher(ctx,state,sprites,pull,kick,still){
  ctx.restore();
 }
 
+// Where the pouch (and the ball resting in it) sits for a pull. The draw
+// length is capped at the same radius the arc saturates at, so the band, the
+// pouch and the strength readout all stop at the same point.
+export function pouchPoint(pull){
+ const x=Number(pull?.x)||0,y=Math.max(0,Number(pull?.y)||0);
+ const length=Math.hypot(x,y);
+ const scale=length>PULL_MAX?PULL_MAX/length:1;
+ return {x:SLING_ORIGIN.x+x*scale,y:SLING_ORIGIN.y+y*scale};
+}
+
 export function drawAim(ctx,state,pull,heldMs=0){
- if(!pull||pull.y<14)return false;
+ if(!pull)return false;
+ const def=state.weaponDef||{};
+ const direct=!!pull.direct;
+ if(!direct&&(state.version>=4?Math.hypot(Number(pull.x)||0,Number(pull.y)||0):pull.y)<14)return false;
  const aim=aimPath(state,pull,heldMs);
  const points=aim.points;
+ if(!points?.length)return false;
  ctx.save();
+ if(direct){
+  // Direct-fire weapons: a sight line to the exact impact point, a reticle and
+  // the blast area that will be covered there.
+  const end=points[points.length-1];
+  const tint=def.tint||'#9ff0ff';
+  ctx.setLineDash?.([5,6]);
+  ctx.strokeStyle='rgba(190,238,255,.45)';ctx.lineWidth=1.8;
+  ctx.beginPath();ctx.moveTo(points[0].x,points[0].y);ctx.lineTo(end.x,end.y);ctx.stroke();
+  ctx.setLineDash?.([]);
+  for(const shard of def.kind==='fan'?shardPulls(state,pull):[]){
+   const path=aimPath(state,shard.pull,heldMs).points;
+   const tip=path[path.length-1];
+   ctx.strokeStyle='rgba(184,244,255,.38)';ctx.lineWidth=1.6;
+   ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);ctx.lineTo(tip.x,tip.y);ctx.stroke();
+  }
+  const blast=def.kind==='freeze'?(def.freezeRadius||0):def.kind==='fan'?24:def.splash||0;
+  if(blast>0){
+   ctx.strokeStyle='rgba(159,240,255,.5)';ctx.lineWidth=1.6;
+   ctx.beginPath();ctx.arc(end.x,end.y,blast,0,TAU);ctx.stroke();
+  }
+  ctx.strokeStyle=tint;ctx.lineWidth=2.4;
+  ctx.beginPath();ctx.arc(end.x,end.y,11,0,TAU);ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(end.x-17,end.y);ctx.lineTo(end.x-5,end.y);
+  ctx.moveTo(end.x+5,end.y);ctx.lineTo(end.x+17,end.y);
+  ctx.moveTo(end.x,end.y-17);ctx.lineTo(end.x,end.y-5);
+  ctx.moveTo(end.x,end.y+5);ctx.lineTo(end.x,end.y+17);
+  ctx.stroke();
+  ctx.restore();
+  return true;
+ }
+ // Slingshot: the guide is the exact point list the projectile will fly.
  ctx.setLineDash?.([3,7]);
  ctx.strokeStyle='rgba(190,238,255,.5)';ctx.lineWidth=2.2;
  ctx.beginPath();
@@ -615,13 +725,17 @@ export function drawAim(ctx,state,pull,heldMs=0){
   ctx.fillStyle=`rgba(226,248,255,${(.85-index/points.length*.6).toFixed(2)})`;
   ctx.beginPath();ctx.arc(point.x,point.y,2.4,0,TAU);ctx.fill();
  }
+ const tint=aim.power.charge>=.66?'#ffe27a':aim.power.charge>=.28?'#9ff0ff':'#ffffff';
+ const pouch=pouchPoint(pull);
+ ctx.strokeStyle='rgba(255,226,122,.4)';ctx.lineWidth=1.4;
+ ctx.setLineDash?.([2,5]);
+ ctx.beginPath();ctx.moveTo(pouch.x,pouch.y);ctx.lineTo(points[0].x,points[0].y);ctx.stroke();
+ ctx.setLineDash?.([]);
  const last=points[points.length-1]||points[0];
- ctx.strokeStyle=aim.power.charge>=.66?'#ffe27a':aim.power.charge>=.28?'#9ff0ff':'#ffffff';
- ctx.lineWidth=2.4;
+ ctx.strokeStyle=tint;ctx.lineWidth=2.4;
  ctx.beginPath();ctx.arc(last.x,last.y,9+aim.power.charge*8,0,TAU);ctx.stroke();
- const ballRadius=state.weaponDef?.charge?aim.power.radius*.82:11;
- ctx.fillStyle=ctx.strokeStyle;
- if(!state.weaponDef.charge){ctx.beginPath();ctx.arc(points[0].x,points[0].y,ballRadius*.6,0,TAU);ctx.fill();}
+ ctx.fillStyle=tint;
+ ctx.beginPath();ctx.arc(pouch.x,pouch.y,Math.max(4,(def.charge?aim.power.radius:11)*.78),0,TAU);ctx.fill();
  ctx.restore();
  return true;
 }
@@ -645,6 +759,71 @@ function drawBackground(ctx,sprites,mx,my){
  ctx.fillStyle=sky;ctx.fillRect(0,0,VIEW.width,VIEW.height);
  ctx.fillStyle='rgba(255,255,255,.85)';
  ctx.beginPath();ctx.arc(VIEW.width*.78,86,26,0,TAU);ctx.fill();
+}
+
+// Persistent battlefield damage. Each mark is a handful of flat shapes so a
+// full cap of marks costs a fraction of one enemy draw.
+function drawMarks(ctx,marks){
+ if(!marks?.length)return;
+ ctx.save();
+ for(const mark of marks){
+  const r=mark.r,seed=mark.seed;
+  if(mark.type==='crater'){
+   ctx.fillStyle='rgba(9,22,50,.44)';
+   ctx.beginPath();ctx.ellipse(mark.x,mark.y,r,r*.42,0,0,TAU);ctx.fill();
+   ctx.strokeStyle='rgba(208,236,255,.3)';ctx.lineWidth=Math.max(1.3,r*.11);
+   ctx.beginPath();ctx.ellipse(mark.x,mark.y,r*.92,r*.36,0,0,TAU);ctx.stroke();
+  }else if(mark.type==='scorch'){
+   ctx.fillStyle='rgba(18,12,28,.32)';
+   ctx.beginPath();ctx.ellipse(mark.x,mark.y,r*.8,r*.34,0,0,TAU);ctx.fill();
+  }else if(mark.type==='splat'){
+   ctx.fillStyle='rgba(224,244,255,.46)';
+   ctx.beginPath();ctx.ellipse(mark.x,mark.y,r*.9,r*.34,0,0,TAU);ctx.fill();
+   ctx.fillStyle='rgba(255,255,255,.3)';
+   ctx.beginPath();ctx.ellipse(mark.x-r*.22,mark.y-r*.05,r*.3,r*.13,0,0,TAU);ctx.fill();
+  }else if(mark.type==='ice'){
+   ctx.fillStyle='rgba(150,232,255,.62)';
+   for(let i=0;i<5;i+=1){
+    const angle=seed*TAU+i*1.37;
+    const reach=r*(.2+.62*((seed+i*.37)%1));
+    const size=Math.max(1.6,r*(.18+.2*((seed*2+i*.21)%1)));
+    const cx=mark.x+Math.cos(angle)*reach,cy=mark.y+Math.sin(angle)*reach*.55;
+    ctx.beginPath();
+    ctx.moveTo(cx-size,cy+size*.6);ctx.lineTo(cx+size*.3,cy-size);ctx.lineTo(cx+size,cy+size*.7);
+    ctx.closePath();ctx.fill();
+   }
+  }else if(mark.type==='debris'){
+   ctx.fillStyle='rgba(88,120,164,.6)';
+   for(let i=0;i<4;i+=1){
+    const angle=seed*TAU+i*1.9;
+    const reach=r*(.2+.5*((seed+i*.53)%1));
+    const size=Math.max(1.5,r*(.13+.15*((seed*3+i*.29)%1)));
+    ctx.fillRect(mark.x+Math.cos(angle)*reach-size*.5,mark.y+Math.sin(angle)*reach*.55-size*.35,size,size*.7);
+   }
+  }else if(mark.type==='scuff'){
+   ctx.fillStyle='rgba(28,56,104,.22)';
+   ctx.beginPath();ctx.ellipse(mark.x,mark.y,r*.9,r*.36,0,0,TAU);ctx.fill();
+  }
+ }
+ ctx.restore();
+}
+
+// Ground enemies churn the snow as they move. Footprints are throttled by
+// distance so a walking enemy adds a few marks, not one per frame.
+function trackScuffs(fx,enemies){
+ if(!fx||!Array.isArray(enemies))return;
+ const tracks=fx.tracks??(fx.tracks={});
+ for(const enemy of enemies){
+  if(enemy.dead||enemy.foot==null)continue;
+  const last=tracks[enemy.id];
+  if(last&&Math.hypot(enemy.x-last.x,enemy.foot-last.y)<17)continue;
+  tracks[enemy.id]={x:enemy.x,y:enemy.foot};
+  if(!last&&enemy.foot<=HORIZON+2)continue;
+  stampMark(fx,'scuff',enemy.x+(enemy.id%2?5:-5),enemy.foot,{r:Math.max(4,enemy.radius*.32)});
+ }
+ // Forget enemies that have left the field so a long run keeps a bounded map.
+ const keys=Object.keys(tracks);
+ if(keys.length>240)for(const key of keys.slice(0,keys.length-120))delete tracks[key];
 }
 
 function drawLanes(ctx,time,margin){
@@ -822,6 +1001,8 @@ export function drawScene(ctx,state,{marginX=0,marginY=0,sprites={},pull=null,he
   }
  }
  drawLanes(ctx,reduced?0:time,marginX);
+ trackScuffs(fx,state.enemies);
+ drawMarks(ctx,fx?.marks);
  drawBarricade(ctx,state,sprites);
  drawHazard(ctx,state,time);
  const layers=[...state.enemies,...state.objects].sort((a,b)=>(a.foot??a.y)-(b.foot??b.y));

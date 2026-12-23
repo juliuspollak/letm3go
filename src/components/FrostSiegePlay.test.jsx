@@ -5,6 +5,84 @@ import {verifyFinishedRun} from '../lib/frostSiegeReplay.js';
 
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
+// Drives the play surface the way the phone does: stub animation frames,
+// painted engine frames and pointer events in canvas pixels.
+function mountPlay({weapon='slingshot',level=20,seed=41,people=[]}={}){
+ let frame,stamp=1000;
+ vi.stubGlobal('requestAnimationFrame',fn=>{frame=fn;return 1;});
+ vi.stubGlobal('cancelAnimationFrame',vi.fn());
+ vi.stubGlobal('matchMedia',()=>({matches:true}));
+ vi.stubGlobal('PointerEvent',MouseEvent);
+ const noop=()=>{};
+ const gradient=()=>({addColorStop:noop});
+ const context=new Proxy({createLinearGradient:gradient,createRadialGradient:gradient},{get:(target,key)=>target[key]??noop});
+ vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context);
+ const finish=vi.fn();
+ render(<FrostSiegePlay level={level} weapon={weapon} seed={seed} runId="fs-controls-01" people={people}
+  settings={{sound:false,haptics:false}} onFinish={finish}/>);
+ const canvas=screen.getByTestId('frost-canvas');
+ const frames=count=>act(()=>{for(let i=0;i<count&&!finish.mock.calls.length;i+=1)frame(stamp+=120);});
+ const runUntilFinished=()=>{for(let i=0;i<60&&!finish.mock.calls.length;i+=1)frames(50);};
+ return {canvas,finish,frames,runUntilFinished};
+}
+
+it('records a slingshot pull as a reversed drag, and ignores a tap',()=>{
+ const {canvas,finish,frames,runUntilFinished}=mountPlay({weapon:'slingshot'});
+ frames(2);
+ // A tap that barely moves the pouch is cancelled, not fired.
+ fireEvent.pointerDown(canvas,{clientX:180,clientY:300,pointerId:1});
+ fireEvent.pointerMove(canvas,{clientX:184,clientY:303,pointerId:1});
+ fireEvent.pointerUp(canvas,{clientX:184,clientY:303,pointerId:1});
+ frames(2);
+ // A real pull: down and to the right, held for a moment.
+ fireEvent.pointerDown(canvas,{clientX:180,clientY:300,pointerId:2});
+ fireEvent.pointerMove(canvas,{clientX:220,clientY:360,pointerId:2});
+ frames(3);
+ fireEvent.pointerUp(canvas,{clientX:220,clientY:360,pointerId:2});
+ runUntilFinished();
+ const {payload}=finish.mock.calls[0][0];
+ expect(payload.v).toBe(4);
+ const shots=payload.inputs.filter(Array.isArray);
+ expect(shots).toHaveLength(1);
+ expect(shots[0].slice(1,3)).toEqual([40,60]);
+ expect(shots[0][4]).toBe(0);
+ expect(shots[0][3]).toBeGreaterThan(0);
+ expect(shots[0][3]%40).toBe(0);
+});
+
+it('aims direct-fire weapons at the finger, following it before the release',()=>{
+ const {canvas,finish,frames,runUntilFinished}=mountPlay({weapon:'rifle'});
+ frames(2);
+ fireEvent.pointerDown(canvas,{clientX:120,clientY:200,pointerId:1});
+ fireEvent.pointerMove(canvas,{clientX:140,clientY:220,pointerId:1});
+ frames(1);
+ fireEvent.pointerMove(canvas,{clientX:200,clientY:150,pointerId:1});
+ fireEvent.pointerUp(canvas,{clientX:200,clientY:150,pointerId:1});
+ runUntilFinished();
+ const {payload}=finish.mock.calls[0][0];
+ const shots=payload.inputs.filter(Array.isArray);
+ expect(shots).toHaveLength(1);
+ expect(shots[0].slice(1)).toEqual([200,150,0,1]);
+});
+
+it('fires the avalanche cannon continuously while the finger stays down and tracks it',()=>{
+ const {canvas,finish,frames,runUntilFinished}=mountPlay({weapon:'avalanche'});
+ frames(2);
+ fireEvent.pointerDown(canvas,{clientX:120,clientY:200,pointerId:1});
+ frames(4);
+ fireEvent.pointerMove(canvas,{clientX:250,clientY:170,pointerId:1});
+ frames(4);
+ fireEvent.pointerUp(canvas,{clientX:250,clientY:170,pointerId:1});
+ runUntilFinished();
+ const {payload}=finish.mock.calls[0][0];
+ const shots=payload.inputs.filter(Array.isArray);
+ expect(shots.length).toBeGreaterThanOrEqual(4);
+ expect(shots.every(shot=>shot[4]===1)).toBe(true);
+ expect(new Set(shots.map(shot=>shot[1])).size).toBeGreaterThan(1);
+ // Every shot is a direct aim at the finger, never a slingshot pull.
+ expect(shots.some(shot=>shot[1]===250&&shot[2]===170)).toBe(true);
+});
+
 it('cancels interrupted gestures and saves a terminal tick without waiting for an animation',()=>{
  let frame,stamp=1000;
  vi.stubGlobal('requestAnimationFrame',fn=>{frame=fn;return 1;});

@@ -6,7 +6,10 @@ import {MAX_LEVEL,levelUnlocked,weaponUnlocked} from './profile.js';
 import {RUN_LIMIT_MS,WEAPON_IDS} from './defs.js';
 
 export const STEP_MS=40;
-export const REPLAY_VERSION=3;
+// Rules version 4: authored campaign, new slingshot arc, enemy roles and
+// friend objectives. Versions 1-3 keep their original rules so ticketed runs
+// recorded by installed builds still verify.
+export const REPLAY_VERSION=4;
 export const MAX_STEPS=RUN_LIMIT_MS/STEP_MS;
 export const MAX_INPUTS=MAX_STEPS;
 export const MAX_PEOPLE=8;
@@ -29,7 +32,7 @@ const number=(value,min,max,fallback=0)=>{
 // outside the engine's own limits is rejected before a single tick is spent.
 export function validateRunPayload(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid run payload.');
- if(![1,2,REPLAY_VERSION].includes(value.v))throw new Error('Unsupported run version.');
+ if(![1,2,3,REPLAY_VERSION].includes(value.v))throw new Error('Unsupported run version.');
  const id=String(value.id||'');
  if(!RUN_ID.test(id))throw new Error('Invalid run id.');
  const level=Math.floor(Number(value.level));

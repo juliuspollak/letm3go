@@ -156,7 +156,16 @@ export const CRATE_REWARDS={
  points:{label:'Bonus points',color:'#ffe27a',score:150},
  trap:{label:'Booby trap!',color:'#ff8a6a',score:0},
 };
-export const BONUS={firstMs:22000,everyMs:26000,score:150,radius:19,speed:22};
+export const BONUS={firstMs:22000,everyMs:26000,score:150,radius:19,speed:22,
+ // Rules v4: friend bubbles are a regular part of the fight, not a rare extra.
+ v4:{firstMs:4200,everyMs:12000,radius:21,speed:42,ttlMs:9500}};
+
+// Rules v4 roles. Each role reads its own movement and attack pattern in the
+// engine, so a wave's composition decides how the fight plays out.
+export const ROLES={spider:'walker',stalker:'flanker',armoured:'guard',bomber:'bomber',
+ brute:'brute',sniper:'sniper',saucer:'saucer',drone:'drone',meteor:'meteor'};
+// Depth on the snow where each role stops and fights (1 is the barricade).
+export const STOP_DEPTH={guard:.94,bomber:.88,brute:.86};
 
 export const RANKS=[
  {rank:1,name:'Snow Scout',xp:0},
@@ -206,7 +215,7 @@ export function tierForLevel(level){
  const n=clamp(Math.floor(Number(level)||1),1,999);
  return TIERS.find(t=>n>=t.from&&n<=t.to)||TIERS.at(-1);
 }
-export function levelConfig(level){
+const legacyLevelConfig=level=>{
  const n=clamp(Math.floor(Number(level)||1),1,999);
  const tier=tierForLevel(n);
  const endless=n>=ENDLESS_FROM;
@@ -227,14 +236,125 @@ export function levelConfig(level){
  const average=tier.pool.reduce((sum,[type,cap])=>sum+ENEMIES[type].score*cap,0)/tier.pool.reduce((sum,[,cap])=>sum+cap,0);
  const avgSize=sizes.reduce((a,b)=>a+b,0)/sizes.length;
  const base=Math.round((waveCount??ENDLESS_MIN_WAVES)*avgSize*average)+(boss?boss.score:0);
- return {level:n,tier:tier.tier,tierName:tier.name,endless,bossId,boss,
+ return {level:n,tier:tier.tier,tierName:tier.name,endless,bossId,boss,rules:3,
   hearts:MAX_HEARTS,cover:BARRICADE_MAX,speed,hpScale,pool:n>=3&&n<=5?[...tier.pool,['stalker',1]]:tier.pool,sizes,
   waveCount,minWaves:endless?ENDLESS_MIN_WAVES:null,
   starScores:endless?null:[Math.round(base*.6),Math.round(base*.95)],
   starWaves:endless?[ENDLESS_MIN_WAVES,ENDLESS_MIN_WAVES+3,ENDLESS_MIN_WAVES+6]:null,
   hazards:[...tier.hazards],crates:tier.crates,meteors:tier.meteors,
+  objective:{kind:boss?'boss':'clear',friends:0},bubbles:0,plans:null,
   spawnGapMs:Math.max(460,760-tier.tier*40-position*10)};
-}
+};
+
+// ---------------------------------------------------------------------------
+// Rules version 4: an authored campaign, enemy roles and friend objectives.
+// Earlier versions keep the tier tables above so ticketed replays recorded by
+// installed builds still verify to the same result.
+export const RULES_VERSION=4;
+
+// Formation lanes. Every wave names its formation, so the same units arrive
+// differently from one level to the next.
+const FORMATIONS={
+ line:[0,1,2,3,4],
+ stagger:[2,0,4,1,3],
+ pincer:[0,4,1,3,2],
+ cascade:[1,3,0,4,2],
+ flank:[0,4,0,4,1,3,2],
+ rush:[2,1,3,2,0,4,1,3],
+};
+const PACE={line:1,stagger:.92,pincer:.86,cascade:.8,flank:.82,rush:.6};
+
+// The campaign is authored wave by wave: every level changes its formation,
+// enemy mix, pace or objective. Bosses end levels 5, 10, 15 and 20. A
+// `friends` objective asks for moving friend bubbles on top of the waves and
+// spawns them much more often.
+const V4_LEVELS=[
+ {objective:{kind:'clear'},crates:1,meteors:0,hazards:[],
+  waves:[{form:'line',gap:520,units:[['spider',5]]},
+   {form:'stagger',gap:430,units:[['spider',6]]},
+   {form:'pincer',gap:390,units:[['spider',7]]}]},
+ {objective:{kind:'clear'},crates:1,meteors:0,hazards:[],
+  waves:[{form:'rush',gap:430,units:[['spider',6],['stalker',2]]},
+   {form:'cascade',gap:400,units:[['spider',6],['stalker',3]]},
+   {form:'flank',gap:380,units:[['spider',7],['stalker',3]]}]},
+ {objective:{kind:'friends',friends:2},crates:1,meteors:0,hazards:[],bubbles:4000,
+  waves:[{form:'pincer',gap:430,units:[['spider',6]]},
+   {form:'stagger',gap:380,units:[['spider',5],['stalker',4]]}]},
+ {objective:{kind:'clear'},crates:2,meteors:1,hazards:[],
+  waves:[{form:'flank',gap:400,units:[['spider',5],['stalker',4]]},
+   {form:'rush',gap:360,units:[['spider',5],['stalker',5]]},
+   {form:'cascade',gap:380,units:[['spider',6],['stalker',4]]}]},
+ {objective:{kind:'boss'},crates:1,meteors:0,hazards:[],
+  waves:[{form:'line',gap:430,units:[['spider',6],['stalker',3]]},
+   {form:'pincer',gap:380,units:[['stalker',6],['spider',2]]},
+   {form:'cascade',gap:600,units:[['boss',1],['spider',4],['stalker',3]]}]},
+ {objective:{kind:'clear'},crates:2,meteors:0,hazards:[],
+  waves:[{form:'line',gap:420,units:[['armoured',4],['spider',4]]},
+   {form:'rush',gap:350,units:[['spider',6],['bomber',3]]},
+   {form:'pincer',gap:380,units:[['armoured',4],['bomber',4]]}]},
+ {objective:{kind:'clear'},crates:2,meteors:1,hazards:[],
+  waves:[{form:'flank',gap:390,units:[['spider',6],['bomber',4]]},
+   {form:'cascade',gap:370,units:[['armoured',4],['stalker',3],['spider',3]]},
+   {form:'line',gap:400,units:[['armoured',4],['bomber',4],['stalker',3]]}]},
+ {objective:{kind:'friends',friends:3},crates:2,meteors:1,hazards:[],bubbles:3800,
+  waves:[{form:'stagger',gap:390,units:[['spider',6],['bomber',4]]},
+   {form:'pincer',gap:370,units:[['armoured',4],['stalker',3]]},
+   {form:'line',gap:400,units:[['armoured',4],['bomber',4]]}]},
+ {objective:{kind:'clear'},crates:2,meteors:2,hazards:[],
+  waves:[{form:'line',gap:420,units:[['sniper',3],['armoured',4]]},
+   {form:'flank',gap:360,units:[['bomber',4],['stalker',4]]},
+   {form:'pincer',gap:400,units:[['sniper',3],['spider',4]]},
+   {form:'rush',gap:330,units:[['armoured',3],['stalker',5]]}]},
+ {objective:{kind:'boss'},crates:2,meteors:2,hazards:[],
+  waves:[{form:'line',gap:400,units:[['armoured',4],['spider',4]]},
+   {form:'pincer',gap:400,units:[['bomber',4],['sniper',3]]},
+   {form:'cascade',gap:650,units:[['boss',1],['armoured',4],['stalker',2]]}]},
+ {objective:{kind:'clear'},crates:2,meteors:2,hazards:['blizzard'],
+  waves:[{form:'line',gap:420,units:[['sniper',3],['spider',5]]},
+   {form:'cascade',gap:450,units:[['saucer',3],['spider',5]]},
+   {form:'pincer',gap:400,units:[['drone',3],['bomber',4]]}]},
+ {objective:{kind:'friends',friends:3},crates:2,meteors:2,hazards:['blizzard'],bubbles:3800,
+  waves:[{form:'stagger',gap:420,units:[['saucer',3],['stalker',5]]},
+   {form:'flank',gap:390,units:[['drone',3],['bomber',5]]},
+   {form:'line',gap:410,units:[['sniper',3],['armoured',4]]}]},
+ {objective:{kind:'clear'},crates:2,meteors:2,hazards:['blizzard'],
+  waves:[{form:'rush',gap:390,units:[['saucer',3],['drone',3],['bomber',4]]},
+   {form:'pincer',gap:390,units:[['sniper',3],['armoured',4],['spider',3]]},
+   {form:'cascade',gap:390,units:[['saucer',4],['stalker',4]]},
+   {form:'line',gap:410,units:[['drone',4],['bomber',4]]}]},
+ {objective:{kind:'clear'},crates:3,meteors:3,hazards:['blizzard'],
+  waves:[{form:'pincer',gap:400,units:[['sniper',3],['saucer',3],['drone',3]]},
+   {form:'rush',gap:350,units:[['bomber',5],['stalker',4]]},
+   {form:'line',gap:400,units:[['armoured',5],['drone',3]]},
+   {form:'cascade',gap:410,units:[['saucer',4],['sniper',3],['spider',3]]}]},
+ {objective:{kind:'boss'},crates:2,meteors:2,hazards:['blizzard'],
+  waves:[{form:'line',gap:420,units:[['saucer',3],['drone',3]]},
+   {form:'pincer',gap:390,units:[['sniper',3],['bomber',5]]},
+   {form:'cascade',gap:620,units:[['boss',1],['drone',4]]}]},
+ {objective:{kind:'clear'},crates:3,meteors:3,hazards:['blizzard','avalanche'],
+  waves:[{form:'line',gap:420,units:[['brute',3],['spider',5]]},
+   {form:'flank',gap:370,units:[['bomber',5],['stalker',4]]},
+   {form:'pincer',gap:400,units:[['sniper',3],['saucer',3]]},
+   {form:'cascade',gap:390,units:[['drone',3],['armoured',4]]}]},
+ {objective:{kind:'clear'},crates:3,meteors:3,hazards:['blizzard','avalanche'],
+  waves:[{form:'rush',gap:380,units:[['brute',3],['spider',5]]},
+   {form:'line',gap:400,units:[['armoured',5],['sniper',3]]},
+   {form:'pincer',gap:390,units:[['saucer',4],['drone',3]]},
+   {form:'cascade',gap:350,units:[['bomber',5],['stalker',4]]}]},
+ {objective:{kind:'friends',friends:4},crates:3,meteors:3,hazards:['blizzard','avalanche'],bubbles:3600,
+  waves:[{form:'line',gap:420,units:[['brute',3],['sniper',3]]},
+   {form:'pincer',gap:390,units:[['saucer',3],['stalker',5]]},
+   {form:'cascade',gap:370,units:[['drone',3],['bomber',5]]}]},
+ {objective:{kind:'clear'},crates:3,meteors:3,hazards:['blizzard','avalanche'],
+  waves:[{form:'line',gap:400,units:[['brute',3],['armoured',4],['sniper',3]]},
+   {form:'rush',gap:340,units:[['bomber',5],['stalker',4]]},
+   {form:'pincer',gap:390,units:[['saucer',4],['drone',4]]},
+   {form:'cascade',gap:380,units:[['brute',3],['armoured',4]]}]},
+ {objective:{kind:'boss'},crates:3,meteors:3,hazards:['blizzard','avalanche'],
+  waves:[{form:'line',gap:420,units:[['brute',4],['sniper',3]]},
+   {form:'pincer',gap:390,units:[['saucer',4],['drone',4]]},
+   {form:'cascade',gap:650,units:[['boss',1],['armoured',4],['brute',2]]}]},
+];
 
 function weightedType(pool,picked,random){
  const counts={};
@@ -266,6 +386,7 @@ function schedule(list,config,random,offset=0){
 // Waves are generated from the tier pool with seeded randomness, so a run can
 // be replayed and tested deterministically without per-level scripts.
 export function buildWave(level,index,random=Math.random,config=levelConfig(level)){
+ if(config.rules>=4)return buildWaveV4(level,index,random,config);
  const size=config.sizes[Math.min(index,config.sizes.length-1)]+(config.endless?Math.min(8,Math.floor(index/3)):0);
  const bossWave=config.endless?index>0&&(index+1)%5===0
   :config.waveCount!==null&&index===config.waveCount-1&&!!config.boss;
@@ -285,11 +406,115 @@ export function buildWave(level,index,random=Math.random,config=levelConfig(leve
  for(let i=0;i<size;i++)picked.push(weightedType(config.pool,picked,random));
  return {index,boss:false,bossDef:null,enemies:schedule(picked,config,random)};
 }
-export function levelPlan(level,random=Math.random){
- const config=levelConfig(level);
+export function levelPlan(level,random=Math.random,version=RULES_VERSION){
+ const config=levelConfig(level,version);
  const waves=[];
  if(!config.endless)for(let i=0;i<config.waveCount;i++)waves.push(buildWave(level,i,random,config));
  return {config,waves};
+}
+
+// A wave spec becomes timed lane entries. Formations decide where each unit
+// enters; the seeded jitter keeps repeated runs of a level identical while
+// still staggering individual arrivals.
+function expandWave(spec,config,random){
+ const lanes=FORMATIONS[spec.form]||FORMATIONS.stagger;
+ const pace=PACE[spec.form]??1;
+ const list=[];
+ for(const [type,count] of spec.units)for(let i=0;i<count;i++)list.push(type);
+ const shift=spec.form==='stagger'?Math.floor(random()*lanes.length):0;
+ const entries=[];
+ let at=0;
+ list.forEach((type,i)=>{
+  const lane=lanes[(i+shift)%lanes.length];
+  const jitter=spec.form==='rush'?0:Math.round((random()-.5)*120);
+  entries.push({type,at:Math.max(0,Math.round(at+jitter)),lane});
+  at+=spec.gap*pace;
+ });
+ return entries;
+}
+
+function buildWaveV4(level,index,random,config){
+ if(config.endless)return buildEndlessWaveV4(level,index,random,config);
+ const spec=config.plans?.[index];
+ if(!spec)return {index,boss:false,bossDef:null,enemies:[]};
+ let boss=false;
+ const units=[];
+ for(const [type,count] of spec.units){
+  if(type==='boss'){boss=true;continue;}
+  units.push([type,count]);
+ }
+ const enemies=expandWave({...spec,units},config,random);
+ if(!boss)return {index,boss:false,bossDef:null,enemies};
+ // The boss enters first and its escort follows.
+ return {index,boss:true,bossDef:config.boss,
+  enemies:[{type:'boss',at:520,lane:2},...enemies.map(entry=>({...entry,at:entry.at+1500}))]};
+}
+
+function buildEndlessWaveV4(level,index,random,config){
+ const size=config.sizes[Math.min(index,config.sizes.length-1)]+Math.min(8,Math.floor(index/3));
+ const bossWave=index>0&&(index+1)%5===0;
+ if(bossWave){
+  const id=BOSS_ORDER[Math.floor(index/5)%BOSS_ORDER.length];
+  const boost=1+Math.floor(index/5)*.22;
+  const bossDef={...BOSSES[id],hp:Math.round(BOSSES[id].hp*boost),armour:Math.round(BOSSES[id].armour*boost),
+   score:Math.round(BOSSES[id].score*boost)};
+  const escorts=[];
+  for(let i=0;i<Math.min(3,1+Math.floor(index/4));i++)escorts.push(weightedType(config.pool,escorts,random));
+  return {index,boss:true,bossDef,enemies:[{type:'boss',at:400,lane:2},...schedule(escorts,config,random,1500)]};
+ }
+ const picked=[];
+ for(let i=0;i<size;i++)picked.push(weightedType(config.pool,picked,random));
+ return {index,boss:false,bossDef:null,enemies:schedule(picked,config,random)};
+}
+
+function endlessConfigV4(n){
+ const tier=tierForLevel(n);
+ const cycle=Math.floor((n-ENDLESS_FROM)/4);
+ const bossId=bossForLevel(n);
+ const scale=1+Math.floor((n-1)/20)*.35;
+ const definition=bossId?BOSSES[bossId]:null;
+ const boss=definition?{...definition,
+  hp:Math.round(definition.hp*scale*1.15),
+  armour:Math.round(definition.armour*Math.min(2,scale)),
+  score:Math.round(definition.score*Math.min(3,scale))}:null;
+ return {level:n,tier:5,tierName:tier.name,endless:true,bossId,boss,rules:4,
+  hearts:MAX_HEARTS,cover:BARRICADE_MAX,
+  speed:Math.round((1.3+cycle*.09)*100)/100,hpScale:1+cycle*.06,
+  pool:tier.pool,sizes:tier.sizes,waveCount:null,minWaves:ENDLESS_MIN_WAVES,
+  starScores:null,starWaves:[ENDLESS_MIN_WAVES,ENDLESS_MIN_WAVES+3,ENDLESS_MIN_WAVES+6],
+  hazards:[...tier.hazards],crates:tier.crates,meteors:tier.meteors,
+  objective:{kind:'clear',friends:0},bubbles:11000,
+  spawnGapMs:Math.max(340,520-cycle*24),plans:null};
+}
+
+function levelConfigV4(level){
+ const n=clamp(Math.floor(Number(level)||1),1,999);
+ if(n>=ENDLESS_FROM)return endlessConfigV4(n);
+ const tier=tierForLevel(n);
+ const row=V4_LEVELS[n-1];
+ const bossId=bossForLevel(n);
+ const bossDefinition=bossId?BOSSES[bossId]:null;
+ const scale=1+Math.floor((n-1)/20)*.35;
+ const boss=bossDefinition?{...bossDefinition,
+  hp:Math.round(bossDefinition.hp*scale*1.3),
+  armour:Math.round(bossDefinition.armour*Math.min(2,scale)),
+  score:Math.round(bossDefinition.score*Math.min(3,scale))}:null;
+ const plans=row.waves.map(spec=>({...spec,units:spec.units.map(([type,count])=>[type,count])}));
+ const waveScore=spec=>spec.units.reduce((sum,[type,count])=>sum+(type==='boss'?(boss?.score||0):(ENEMIES[type]?.score||0)*count),0);
+ const waveBonuses=plans.reduce((sum,_,index)=>sum+40+20*Math.min(10,index),0);
+ const base=Math.round(plans.reduce((sum,spec)=>sum+waveScore(spec),0)+waveBonuses);
+ return {level:n,tier:tier.tier,tierName:tier.name,endless:false,bossId,boss,rules:4,
+  hearts:MAX_HEARTS,cover:BARRICADE_MAX,
+  speed:Math.round((.98+.022*n)*100)/100,hpScale:1,pool:tier.pool,sizes:tier.sizes,
+  waveCount:plans.length,minWaves:null,
+  starScores:[Math.round(base*.55),Math.round(base*.9)],starWaves:null,
+  hazards:[...row.hazards],crates:row.crates,meteors:row.meteors,
+  objective:{kind:row.objective.kind==='boss'?'boss':row.objective.kind,friends:row.objective.friends||0},
+  bubbles:row.bubbles||0,spawnGapMs:Math.max(360,600-(n-1)*10),plans};
+}
+
+export function levelConfig(level,version=RULES_VERSION){
+ return Number(version)>=4?levelConfigV4(level):legacyLevelConfig(level);
 }
 
 export function hashString(text){

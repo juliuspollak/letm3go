@@ -1,7 +1,7 @@
 import {BufferGeometry,Float32BufferAttribute,Scene,Group,Mesh,OrthographicCamera,
  WebGLRenderer,MeshStandardMaterial,MeshBasicMaterial,TextureLoader,SRGBColorSpace,
  CylinderGeometry,Vector3,DirectionalLight,HemisphereLight,PointLight} from 'three';
-import {pilotRoot,pilotPoint,grip as handle} from './slingAnchors.js';
+import {pilotRoot,pilotPoint,grip as handle,weaponPose} from './slingAnchors.js';
 import artwork from '../assets/snowball/explorer.webp';
 
 // Each row describes an elliptical cross section of a solid in the 468px
@@ -77,15 +77,29 @@ export function createPilot(canvas,repaint,mount){
   m.position.copy(a);m.scale.set(delta.length()/145,1,1);
   m.quaternion.setFromUnitVectors(axis,delta.normalize());
  }
+ // Two-bone elbow solve so a short reach bends the arm instead of folding it
+ // through the body. Segments are 145 atlas units, like the lofted sleeves.
+ function elbowAt(shoulder,hand,grip,dropScale){
+  const gap=shoulder.distanceTo(hand);
+  const half=Math.min(144,Math.max(0,gap/2));
+  const drop=Math.sqrt(Math.max(0,145*145-half*half));
+  const elbow=shoulder.clone().lerp(hand,.5);
+  elbow.y-=drop*(grip?.57:dropScale??.85);
+  elbow.z+=grip?17:-24;
+  return elbow;
+ }
  const poseEquipment=mount?.(scene,resources);
- return {draw(time,x,y,firing,kick,weapon){
+ return {draw(time,x,y,firing,kick,weapon,aim){
   if(!loaded)return false;
-  const t=time/1000,pull=Math.min(1,y/75),breath=Math.sin(t*2.7);
-  const bend=.055*pull-.07*kick;
+  const t=time/1000;
+  const armed=!!weapon&&weapon!=='slingshot';
+  const weaponPoseResult=armed?weaponPose(weapon,aim||{x:0,y:-160},kick):null;
+  const pull=armed?0:Math.min(1,y/75),breath=Math.sin(t*2.7);
+  const bend=armed?weaponPoseResult.angle*.34-.05*kick:.055*pull-.07*kick;
   body.rotation.z=bend;
   body.position.set(180-180*Math.cos(bend)-240*Math.sin(bend)+kick*10,
    -240-180*Math.sin(bend)+240*Math.cos(bend)-pull*12+breath*4,0);
-  head.rotation.y=.13*Math.sin(t*1.65)+x*.002;
+  head.rotation.y=.13*Math.sin(t*1.65)+x*.002+(armed?weaponPoseResult.angle*.22:0);
   head.rotation.z=-.21*pull+.12*kick+.026*breath;
   parka.rotation.y=.08*pull;pack.rotation.z=.05*breath+pull*.09;
   lamp.rotation.z=.1*Math.sin(t*3.1)+kick*.52;
@@ -94,30 +108,36 @@ export function createPilot(canvas,repaint,mount){
   for(const arm of arms){
    const grip=arm.side>0;
    const shoulder=new Vector3(217,-146,grip?77:-19).applyMatrix4(body.matrix);
-   const pouch=new Vector3(...pilotPoint(x,y),20);
-   const hand=new Vector3(...pilotPoint(handle.x,handle.y),85);
-   if(!grip){
-    const dir=pouch.clone().sub(shoulder);
-    hand.copy(shoulder).addScaledVector(dir.clone().normalize(),Math.min(214,Math.max(20,dir.length()-64)));
-    if(firing)hand.set(282+kick*53,-118+kick*49,-9);
-    const armed=weapon&&weapon!=='slingshot';
-    if(armed)hand.set(...pilotPoint(-8+x*.36,23+kick*7),112);
-    loop.visible=!armed&&!firing&&pouch.distanceTo(hand)>64;
-    if(loop.visible){
-     loop.position.lerpVectors(hand,pouch,.5);
-     loop.scale.set(5,hand.distanceTo(pouch),5);
-     loop.quaternion.setFromUnitVectors(up,dir.copy(pouch).sub(hand).normalize());
-    }
+   const hand=new Vector3();
+   if(armed){
+    // Both gloves sit on the weapon's own grip and support points, so they
+    // follow the aim and the recoil with the model.
+    const anchor=grip?weaponPoseResult.grip:weaponPoseResult.fore;
+    const [px,py]=pilotPoint(anchor.x,anchor.y);
+    hand.set(px,py,grip?88:104);
+    loop.visible=false;
+   }else{
+    const pouch=new Vector3(...pilotPoint(x,y),20);
+    hand.set(...pilotPoint(handle.x,handle.y),85);
+    if(!grip){
+     const dir=pouch.clone().sub(shoulder);
+     hand.copy(shoulder).addScaledVector(dir.clone().normalize(),Math.min(214,Math.max(20,dir.length()-64)));
+     if(firing)hand.set(282+kick*53,-118+kick*49,-9);
+     loop.visible=!firing&&pouch.distanceTo(hand)>64;
+     if(loop.visible){
+      loop.position.lerpVectors(hand,pouch,.5);
+      loop.scale.set(5,hand.distanceTo(pouch),5);
+      loop.quaternion.setFromUnitVectors(up,dir.copy(pouch).sub(hand).normalize());
+     }
+    }else loop.visible=false;
    }
-   const elbow=shoulder.clone().lerp(hand,.5);
-   elbow.y-=Math.sqrt(Math.max(0,100**2-shoulder.distanceToSquared(hand)/4))*(grip?.57:.85);
-   elbow.z+=grip?17:-24;
+   const elbow=elbowAt(shoulder,hand,grip);
    const wrist=hand.clone().addScaledVector(elbow.clone().sub(hand).normalize(),35);
    pose(arm.upper,shoulder,elbow);pose(arm.lower,elbow,wrist);
    arm.glove.position.copy(hand);arm.glove.quaternion.copy(arm.lower.quaternion);
    arm.glove.scale.set(.88,1,1);
   }
-  poseEquipment?.(weapon,time,x,kick);
+  poseEquipment?.(weapon,time,x,kick,weaponPoseResult);
   renderer.render(scene,camera);
  },dispose(){disposed=true;resources.forEach(r=>r.dispose());renderer.dispose();if(!renderer.getContext().isContextLost())renderer.forceContextLoss();}};
 }

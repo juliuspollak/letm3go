@@ -41,7 +41,7 @@ it('replays a recorded run to exactly the summary the live engine produced',()=>
  const live=liveRun();
  expect(live.inputs.length).toBeGreaterThan(3);
  const payload=buildRunPayload(live.state,{inputs:live.inputs,steps:live.steps});
- expect(payload.v).toBe(3);
+ expect(payload.v).toBe(4);
  const replayed=replayRun(payload);
  expect(replayed.summary).toEqual(runSummary(live.state));
  expect(replayed.finished).toBe(live.state.status!=='playing');
@@ -70,7 +70,7 @@ it('banks an Endless Storm run only after the minimum waves and logs the retreat
 it('rejects payloads the engine would never produce',()=>{
  const good={v:1,id:'fs-valid-id-1',level:1,weapon:'slingshot',seed:5,steps:10,people:[],inputs:[{step:2,x:0,y:40,heldMs:0}]};
  expect(validateRunPayload(good)).toMatchObject({id:'fs-valid-id-1',steps:10});
- expect(()=>validateRunPayload({...good,v:4})).toThrow(/version/i);
+ expect(()=>validateRunPayload({...good,v:5})).toThrow(/version/i);
  expect(()=>validateRunPayload({...good,id:'bad id'})).toThrow(/run id/i);
  expect(()=>validateRunPayload({...good,level:0})).toThrow(/level/i);
  expect(()=>validateRunPayload({...good,weapon:'laser'})).toThrow(/weapon/i);
