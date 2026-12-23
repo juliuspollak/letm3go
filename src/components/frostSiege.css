@@ -121,9 +121,9 @@
 .frost-result-stats small{font-size:10px;color:#a8cdf0;text-transform:uppercase;letter-spacing:.06em}
 .frost-reward{display:flex;gap:8px;align-items:center;font-size:13px}
 .frost-reward i{font-style:normal;color:#ffe27a}
-.frost-result-actions{display:flex;gap:8px;margin-top:4px}
+.frost-result-actions{position:sticky;bottom:0;display:flex;gap:8px;margin-top:4px}
 .frost-result-actions button{flex:1;padding:12px 10px;border-radius:20px;font-size:14px;font-weight:800;border:1px solid #ffffff33;background:#12214dcc}
-.frost-result-actions button.frost-primary{border:none}
+.frost-result-actions button.frost-primary{border:none;background:#7cf5ff;color:#062036}
 @media(max-height:560px){
  .frost-hud{padding:6px 8px}
  .frost-hud .frost-icon{width:32px;height:32px}
@@ -142,8 +142,8 @@
 .frost-siege .frost-level[data-boss=true]{background:linear-gradient(155deg,#814452,#2c1b35)}
 .frost-level[data-endless=true]{grid-column:1/-1}
 .frost-siege .frost-level:disabled{opacity:.7}
-.frost-siege .frost-play{background:linear-gradient(#09173166,transparent 45%,#07152fbb),url('../assets/snowball/winter-background.webp') center/cover;isolation:isolate}
-.frost-canvas{position:absolute;inset:62px 0 112px;height:calc(100% - 174px);mask-image:linear-gradient(transparent,#000 6%,#000 94%,transparent)}
+.frost-siege .frost-play{background:linear-gradient(#06122c,#163762 53%,#081631);isolation:isolate}
+.frost-canvas{position:absolute;inset:62px 0 112px;height:calc(100% - 174px);mask-image:linear-gradient(transparent,#000 7%,#000 93%,transparent)}
 .frost-switch{position:absolute;inset:auto 8px 8px;display:flex;gap:4px}
 .frost-siege .frost-switch button{flex:1;min-width:0;background:#0c2341de;border:1px solid #9fcfff66;border-radius:13px;padding:0 2px;font-size:11px;font-weight:700;height:44px}
 .frost-switch button[aria-pressed=true]{color:#061935;background:#91e7ff;opacity:1}
@@ -156,3 +156,18 @@
 .frost-xp i{transition:width .5s ease}
 @keyframes frost-rise{from{transform:translateY(9px);opacity:0}to{transform:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){.frost-siege *{animation:none!important;transition:none!important}}
+
+.frost-siege .frost-mode{background:#0b2041bf;border:1px solid #aad9ff5c;border-radius:22px;padding:0 14px;height:44px;font-size:14px;font-weight:700}
+.frost-siege .frost-head{gap:6px}
+.frost-siege .frost-head strong{font-size:clamp(14px,4vw,18px)}
+.frost-hero{display:grid;justify-items:center;align-content:center;gap:12px;min-height:clamp(230px,48dvh,460px);text-align:center;text-shadow:0 2px 14px #061433}
+.frost-hero h2{margin:0;font:900 clamp(34px,11vw,57px)/1 system-ui;letter-spacing:-.045em}
+.frost-hero p{font-size:16px;margin:0;font-weight:650}
+.frost-hero small{font-size:14px;max-width:285px;line-height:1.45}
+.frost-hero button{width:min(83%,300px);height:60px;font-size:22px;font-weight:850;color:#092542;background:linear-gradient(#c3fbff,#59daff);border:1px solid #efffff;box-shadow:0 4px 0 #2084ad,0 9px 22px #030d24aa;border-radius:30px;margin:6px 0}
+.frost-hero[data-compact=true]{min-height:0;gap:3px;padding:8px 0 14px}
+.frost-hero[data-compact=true] h2{display:none}
+.frost-hero[data-compact=true] button{height:44px;font-size:17px}
+@media(max-width:360px){.frost-siege .frost-mode{padding:0 9px}.frost-siege .frost-head{padding:0 6px}}
+
+.frost-siege button.frost-primary{color:#062036}

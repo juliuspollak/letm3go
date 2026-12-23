@@ -5,7 +5,7 @@ import {
  eventsSince,spawnEnemy,spawnBomb,spawnCrate,spawnBonus,
 } from './frostSiegeEngine.js';
 import {
- WEAPONS,ENEMIES,HAZARDS,CRATE_REWARDS,BONUS,FIELD,LANES,MAX_HEARTS,BARRICADE_MAX,
+ WEAPONS,ENEMIES,HORIZON,FRONT,groundPoint,HAZARDS,CRATE_REWARDS,BONUS,FIELD,LANES,MAX_HEARTS,BARRICADE_MAX,
  levelConfig,levelPlan,buildWave,seededRandom,bossForLevel,missionsFor,rankForXp,runXp,
  unlockedWeaponIds,WEAPON_IDS,ACHIEVEMENTS,COUNTER_KEYS,
 } from './frostSiegeDefs.js';
@@ -401,7 +401,7 @@ it('drops an avalanche when the plug survives and stops it when the plug breaks'
  const plug=run.objects.find(object=>object.kind==='plug');
  expect(plug).toBeTruthy();
  expect(plug.hp).toBe(HAZARDS.avalanche.plugHp);
- expect(plug.x).toBe(LANES[run.hazard.lane]);
+ expect(plug.x).toBe(groundPoint(LANES[run.hazard.lane],0,0).x);
  const doomed=spawnEnemy(run,'spider',run.hazard.lane);
  doomed.y=140;doomed.hp=2;doomed.maxHp=2;
  const cover=run.cover;
@@ -427,8 +427,9 @@ it('leaves off-screen enemies alone until they step onto the field',()=>{
  run.nextWaveAt=Infinity;
  const visible=spawnEnemy(run,'spider',2);
  visible.x=LANES[2];visible.y=40;visible.hp=2;visible.maxHp=2;
- const hidden=spawnEnemy(run,'spider',1);
- hidden.x=LANES[1];hidden.y=-50;hidden.hp=2;hidden.maxHp=2;
+ const hidden=spawnEnemy(run,'meteor',1);
+ hidden.dropAt=500;
+ hidden.x=-50;hidden.y=40;hidden.hp=2;hidden.maxHp=2;
  expect(fire(run,{x:0,y:120}).ok).toBe(true);
  tick(run,300);
  expect(visible.frozenUntil).toBeGreaterThan(0);
@@ -717,5 +718,29 @@ it('keeps ticketed v1 timing while v2 cools and resupplies stowed weapons',()=>{
   tick(state,400);
   expect(state.inventory.cryo.charges).toBe(version===2?14:3);
   expect(state.inventory.avalanche.heat<80).toBe(version===2);
+ }
+});
+
+it('projects every footstep, hit radius and crate onto the snow while flyers stay above it',()=>{
+ for(const level of [1,7,12,18,21]){
+  const state=createRun({level,seed:17});
+  const crawler=spawnEnemy(state,'spider',0);
+  const drone=spawnEnemy(state,'drone',3);
+  const crate=spawnCrate(state);
+  expect(crate.foot).toBeGreaterThan(HORIZON);
+  expect(crate.y+crate.radius).toBeCloseTo(crate.foot);
+  for(let i=0;i<650;i++){
+   const previous={...crawler};
+   state.time+=40;
+   advanceEnemy(state,crawler,40);
+   advanceEnemy(state,drone,40);
+   expect(drone.y+drone.radius).toBeLessThanOrEqual(HORIZON);
+   expect(crawler.y+crawler.radius).toBeCloseTo(crawler.foot);
+   expect(crawler.foot).toBeGreaterThanOrEqual(HORIZON);
+   expect(crawler.foot).toBeGreaterThanOrEqual(previous.foot);
+   expect(crawler.radius).toBeGreaterThanOrEqual(previous.radius);
+   if(crawler.foot===FRONT)break;
+  }
+  expect(crawler.foot).toBe(FRONT);
  }
 });

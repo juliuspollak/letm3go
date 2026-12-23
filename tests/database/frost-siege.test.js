@@ -174,3 +174,21 @@ it('reclaims abandoned tickets, keeps the upload grace period and scopes read-on
  await db.exec(`reset role;delete from account_deletion_requests where owner_id='${owner}';delete from auth.users where id='${owner}'`);
  expect(await count()).toBe(0);
 });
+
+it('keeps personal saves private, revision checked and independent of family scores',async()=>{
+ const owner='77777777-7777-4777-8777-777777777777';
+ await db.exec(`reset role;insert into auth.users(id) values('${owner}')`);
+ const insert=`insert into frost_personal_saves values('${owner}',1,'{"xp":1000}')`;
+ await expect(as('anon','',insert)).rejects.toThrow();
+ await expect(as('authenticated',a,insert)).rejects.toThrow();
+ await as('authenticated',owner,insert);
+ expect((await as('authenticated',a,'select * from frost_personal_saves')).rows).toEqual([]);
+ const update="update frost_personal_saves set revision=2 where revision=1 returning revision";
+ expect((await as('authenticated',owner,update)).rows).toHaveLength(1);
+ expect((await as('authenticated',owner,update)).rows).toHaveLength(0);
+ expect((await as('authenticated',owner,'select xp from frost_leaderboard()')).rows[0].xp).toBe(0);
+ await db.exec(`reset role;insert into account_deletion_requests(owner_id) values('${owner}')`);
+ expect((await as('authenticated',owner,'select * from frost_personal_saves')).rows).toEqual([]);
+ await db.exec(`reset role;delete from account_deletion_requests where owner_id='${owner}';delete from auth.users where id='${owner}'`);
+ expect((await db.query('select * from frost_personal_saves')).rows).toEqual([]);
+});

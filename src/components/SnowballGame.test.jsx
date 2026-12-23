@@ -21,7 +21,7 @@ it('upgrades from shield hits, resets on a miss and allows a fresh round after d
  let frame;
  vi.stubGlobal('requestAnimationFrame',fn=>{frame=fn;return 1;});
  vi.stubGlobal('cancelAnimationFrame',()=>{});
- render(<SnowballGame people={[]} photos={{}} onClose={()=>{}}/>);
+ render(<SnowArena people={[]} photos={{}} onClose={()=>{}}/>);
  const ball=screen.getByRole('button',{name:/Snowball\. Pull/});
  function shoot(pull){
   for(let i=0;i<pull;i++)fireEvent.keyDown(ball,{key:'ArrowDown'});
@@ -90,7 +90,7 @@ it('recovers interrupted pulls and releases exactly once outside the button',()=
  let id=0;
  vi.stubGlobal('requestAnimationFrame',fn=>{frames.set(++id,fn);return id;});
  vi.stubGlobal('cancelAnimationFrame',key=>frames.delete(key));
- render(<SnowballGame people={[]} photos={{}} onClose={()=>{}}/>);
+ render(<SnowArena people={[]} photos={{}} onClose={()=>{}}/>);
  const ball=screen.getByRole('button',{name:/Snowball\. Pull/});
  ball.setPointerCapture=vi.fn();
  const rest=ball.style.top;
@@ -168,7 +168,7 @@ it('locks paging and new launches through flight and pending online scoring',asy
  expect(screen.getByText(/Not scored/)).toBeInTheDocument();
 });
 
-it('opens Frost Siege, starts an unlocked level and returns to Snowball',async()=>{
+it('opens directly into the campaign and keeps Online and Real accessible',async()=>{
  vi.stubGlobal('matchMedia',()=>({matches:true,addEventListener(){},removeEventListener(){}}));
  vi.stubGlobal('ResizeObserver',class{observe(){} disconnect(){}});
  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -177,11 +177,15 @@ it('opens Frost Siege, starts an unlocked level and returns to Snowball',async()
  vi.spyOn(Element.prototype,'clientHeight','get').mockReturnValue(650);
  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(null);
  render(<SnowballGame owner="frost-test" people={[]} photos={{}} onClose={()=>{}}/>);
- await act(async()=>fireEvent.click(screen.getByRole('button',{name:'Frost'})));
+ await act(async()=>{});
+ expect(screen.getByRole('button',{name:'Online'})).toBeEnabled();
+ expect(screen.getByRole('button',{name:'Real'})).toBeEnabled();
+ expect(screen.queryByText(/sync now|offline|practice mode|provisional/i)).toBeNull();
+ fireEvent.click(screen.getByRole('tab',{name:'Levels'}));
  expect(screen.getByRole('button',{name:/Level 2 locked/})).toBeDisabled();
- fireEvent.click(screen.getByRole('button',{name:'Level 1'}));
+ expect(screen.getByRole('button',{name:'Level 1'})).toBeEnabled();
+ fireEvent.click(screen.getByRole('button',{name:'Play'}));
  fireEvent.click(screen.getByRole('button',{name:'Pause'}));
  fireEvent.click(screen.getByRole('button',{name:'Quit level'}));
- fireEvent.click(screen.getByRole('button',{name:'Back to games'}));
- expect(screen.getByRole('button',{name:'Frost'})).toBeEnabled();
+ expect(screen.getByRole('button',{name:'Play'})).toBeEnabled();
 });

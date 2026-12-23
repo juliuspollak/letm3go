@@ -144,7 +144,7 @@ export default function SnowballReal({owner,photos,onBack,onClose}){
    </>}
    </>}
   {error&&<p role="alert">{error}</p>}
-  <button className="snow-back" onClick={()=>leave(room?onClose:onBack)}>{room?'Leave room':'Back to classic'}</button>
+  <button className="snow-back" onClick={()=>leave(room?onClose:onBack)}>{room?'Leave room':'Back to Frost Siege'}</button>
  </Lobby>;
 }
 

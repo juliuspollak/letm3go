@@ -67,7 +67,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   return playRef.current;
  }
  const viewRef=useRef({dpr:1,scale:1,ox:0,oy:0,w:VIEW.width,h:VIEW.height});
- const spritesRef=useRef({fullBleed:true});
+ const spritesRef=useRef({});
  const wrapRef=useRef(null),canvasRef=useRef(null);
  const finishRef=useRef(onFinish),settingsRef=useRef(settings),exitRef=useRef(onExit);
  useLayoutEffect(()=>{finishRef.current=onFinish;settingsRef.current=settings;exitRef.current=onExit;});
@@ -176,13 +176,13 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
    ctx.setTransform(dpr,0,0,dpr,0,0);
    ctx.clearRect(0,0,w,h);
    ctx.setTransform(dpr*scale,0,0,dpr*scale,dpr*ox,dpr*oy);
-   ctx.save();ctx.beginPath();ctx.rect(0,0,VIEW.width,VIEW.height);ctx.clip();
-   drawScene(ctx,state,{sprites:spritesRef.current,pull:play.pull,heldMs:play.heldMs,fx:reduced?null:fx,reduced,shotAt:play.shotAt});
+   ctx.save();
+   drawScene(ctx,state,{marginX:ox/scale,marginY:oy/scale,sprites:spritesRef.current,pull:play.pull,heldMs:play.heldMs,fx:reduced?null:fx,reduced,shotAt:play.shotAt});
    ctx.restore();
   }
   function finish(){
    play.finished=true;
-   const payload=buildRunPayload(state,{inputs:play.inputs,steps:play.step});
+   const payload=runId?buildRunPayload(state,{inputs:play.inputs,steps:play.step}):{};
    const summary=runSummary(state);
    setOver({outcome:state.outcome||state.status,score:state.score,waves:state.wavesCleared});
    payload.completedAt=new Date().toISOString();
@@ -203,13 +203,13 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
      play.pending=null;
      const input={...pending,step:play.step};
      if(input.equip){
-      if(equipWeapon(state,input.equip))play.inputs.push(input);
+      if(equipWeapon(state,input.equip)&&runId)play.inputs.push(input);
      }else if(input.retreat){
-      if(retreat(state).ok)play.inputs.push(input);
+      if(retreat(state).ok&&runId)play.inputs.push(input);
      }else{
       const result=fire(state,input);
       if(result.ok){play.shotAt=state.time;cue('shot');}
-      if(result.ok||result.reason==='reloading'&&state.weaponState.reloadUntil===state.time+state.weaponDef.reloadMs){
+      if(runId&&(result.ok||result.reason==='reloading'&&state.weaponState.reloadUntil===state.time+state.weaponDef.reloadMs)){
        play.inputs.push(input);
       }
      }
@@ -261,7 +261,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
    window.removeEventListener('blur',interrupt);
    observer?.disconnect();
   };
- },[react,cue]);
+ },[react,cue,runId]);
 
  useEffect(()=>()=>{try{void audioRef.current?.close?.();}catch{/* already closed */}},[]);
 
@@ -352,9 +352,9 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
    <span className="frost-ammo" aria-hidden="true"><i style={{width:`${Math.round(hud.weapon.ammo*100)}%`}}/></span>
   </div>
   {hud.canRetreat&&!over&&<button type="button" className="frost-bank" onClick={bank}>Bank run<small>+{hud.score} pts</small></button>}
-  <nav className="frost-switch" aria-label="Weapons">
+  {available.length>1&&<nav className="frost-switch" aria-label="Weapons">
    {available.map(id=><button type="button" key={id} aria-pressed={hud.weapon.id===id} disabled={hud.weapon.id===id} onClick={()=>selectWeapon(id)}>{WEAPONS[id].short}</button>)}
-  </nav>
+  </nav>}
   {hud.weapon.kind==='nuke'&&<button className="frost-detonate" disabled={!hud.weapon.ready} onClick={()=>{playBag().pending={direct:true,x:0,y:14,heldMs:0};}}>Detonate · −2 cover</button>}
   </>}
   {paused&&!over&&<div className="frost-overlay">

@@ -151,6 +151,6 @@ export default function SnowOnline({Arena,photos,onBack,onClose,owner}){
    {phase==='lobby'&&(host?<button className="snow-action" disabled={busy||!ready} onClick={()=>act(uneven&&boost?'start_boost':'start')}>{ready?'Start match':'Waiting for friends…'}</button>:<p>Waiting for the host to start…</p>)}
   </>}
   {error&&<p role="alert">{error}</p>}
-  <button className="snow-back" onClick={()=>leave(onBack)}>{finished||!room||knockout||me?.life===0?'Back to solo':teams&&room.starts?'Forfeit':host?'End room':'Leave room'}</button>
+  <button className="snow-back" onClick={()=>leave(onBack)}>{finished||!room||knockout||me?.life===0?'Back to Frost Siege':teams&&room.starts?'Forfeit':host?'End room':'Leave room'}</button>
  </Lobby>;
 }

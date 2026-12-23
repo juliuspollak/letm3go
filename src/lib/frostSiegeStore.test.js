@@ -2,7 +2,7 @@ import {expect,it} from 'vitest';
 import {emptyProfile} from './frostSiegeProfile.js';
 import {
  adoptCloud,flushOutbox,loadProfile,normalizeProfile,offlineError,pendingRuns,recordRun,saveProfile,
- storageKey,syncProfile,reconcileSync,nextTicket,
+ storageKey,syncProfile,reconcileSync,nextTicket,queuePending,saveCampaign,syncFamily,MAX_PENDING_SAVES,
 } from './frostSiegeStore.js';
 
 const NOW=new Date('2026-12-21T10:00:00.000Z');
@@ -236,4 +236,88 @@ it('rolls back a refusal after a failed read while retaining a later offline com
  expect(result.profile.confirmed.profile.xp).toBe(321);
  expect(result.profile.outbox.map(e=>e.id)).toEqual(['valid']);
  expect(result.profile.counters.runs).toBe(1);
+});
+
+it('awards XP and unlocks the next level without a reservation, network or replay',async()=>{
+ const {profile,events}=recordRun(emptyProfile(),{summary:summaryFor('offline'),now:NOW});
+ expect(events.unlockedLevel).toBe(2);
+ expect(profile.xp).toBeGreaterThan(0);
+ expect(profile.outbox).toHaveLength(0);
+ const local=normalizeProfile(JSON.parse(JSON.stringify(profile)));
+ expect(local.highestLevel).toBe(1);
+ const update=await syncFamily(local,{fetchProfile:async()=>({profile:{xp:0,highestLevel:0,revision:0}})});
+ expect(update(local)).toMatchObject({xp:profile.xp,highestLevel:1});
+});
+
+it('keeps personal rewards when family verification declines a replay',async()=>{
+ const profile=queued(['declined']);
+ const update=await syncFamily(profile,fakeApi({reject:()=>true}));
+ expect(update(profile)).toMatchObject({xp:profile.xp,highestLevel:1,outbox:[]});
+});
+
+it('rebases a personal save after a concurrent device write and a lost response without double rewards',async()=>{
+ const summary=summaryFor('local');
+ const local={...recordRun(emptyProfile(),{summary,now:NOW}).profile,pending:[{summary,at:NOW.toISOString()}]};
+ let row=null;
+ const api={device:'phone',readSave:async()=>row,async writeSave(progress,revision){
+  if(!row){
+   row={revision:1,progress:recordRun(emptyProfile(),{summary:summaryFor('remote'),now:NOW}).profile};
+   throw Object.assign(new Error('Race'),{code:'23505'});
+  }
+  expect(revision).toBe(1);
+  row={revision:2,progress};
+  throw offlineError();
+ }};
+ await expect(saveCampaign(local,api)).rejects.toMatchObject({offline:true});
+ const recover=await saveCampaign(local,api);
+ const later={...local,pending:[...local.pending,{summary:summaryFor('later')}]};
+ expect(recover(later)).toBe(later);
+ const restored=recover(local);
+ expect(restored.pending).toHaveLength(0);
+ expect(restored.counters.runs).toBe(2);
+ expect(restored.xp).toBeGreaterThan(local.xp);
+ expect(row.progress).not.toHaveProperty('outbox');
+});
+
+it('sanitizes the unsaved summary window and carries legacy outbox runs over',()=>{
+ const legacy=JSON.parse(JSON.stringify(queued(['legacy-one','legacy-two'])));
+ delete legacy.pending;
+ const migrated=normalizeProfile(legacy);
+ expect(migrated.pending.map(entry=>entry.summary.id)).toEqual(['legacy-one','legacy-two']);
+ expect(migrated.pending[0].at).toBe(NOW.toISOString());
+ const sanitized=normalizeProfile({...legacy,pending:[
+  {summary:summaryFor('kept'),at:NOW.toISOString()},
+  {summary:summaryFor('kept'),at:'not a date'},
+  {summary:{score:10},at:NOW.toISOString()},
+  null,
+  {summary:summaryFor('undated'),at:'not a date'},
+ ]});
+ expect(sanitized.pending.map(entry=>entry.summary.id)).toEqual(['kept','undated']);
+ expect(sanitized.pending[1].at).toBeNull();
+});
+
+it('keeps only the newest unsaved summaries',()=>{
+ let pending=[];
+ for(let index=0;index<MAX_PENDING_SAVES+3;index+=1)pending=queuePending(pending,summaryFor(`window-${index}`),NOW.toISOString());
+ expect(pending).toHaveLength(MAX_PENDING_SAVES);
+ expect(pending[0].summary.id).toBe('window-3');
+ expect(pending[MAX_PENDING_SAVES-1].summary.id).toBe(`window-${MAX_PENDING_SAVES+2}`);
+ expect(normalizeProfile({pending}).pending).toHaveLength(MAX_PENDING_SAVES);
+ expect(queuePending(null,{id:'bare'},'nonsense')).toEqual([{summary:{id:'bare'},at:null}]);
+});
+
+it('empties the queue when this device is ahead of its own save slot',async()=>{
+ const summary=summaryFor('local');
+ const local={...recordRun(emptyProfile(),{summary,now:NOW}).profile,pending:[{summary,at:NOW.toISOString()}]};
+ const remote=recordRun(emptyProfile(),{summary:summaryFor('remote'),now:NOW}).profile;
+ let writes=0;
+ const api={device:'phone',readSave:async()=>({revision:1,progress:remote}),
+  writeSave:async()=>{writes+=1;}};
+ const update=await saveCampaign(local,api);
+ expect(writes).toBe(1);
+ const ahead={...local,xp:local.xp+100000};
+ const next=update(ahead);
+ expect(next).toMatchObject({xp:ahead.xp,pending:[]});
+ await saveCampaign(next,api);
+ expect(writes).toBe(1);
 });

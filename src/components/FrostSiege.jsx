@@ -1,7 +1,4 @@
-// Frost Siege campaign shell: level select, weapon inventory, missions,
-// achievements, family leaderboard and run results. Progress is stored locally
-// first and every finished run is queued for the submit function, so the whole
-// campaign works offline and syncs when a session is available.
+// Personal campaign progress is independent of the optional family leaderboard.
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Snowflake,X,Crosshair,Split,Flame,Atom,Orbit} from 'lucide-react';
 import {
@@ -11,7 +8,7 @@ import {
  MAX_LEVEL,achievementStates,levelUnlocked,missionStates,profileProgress,weaponUnlocked,
 } from '../lib/frostSiegeProfile.js';
 import {frostStorage} from '../lib/frostSiegeStorage.js';
-import {reconcileSync,loadProfile,recordRun,nextTicket,syncProfile} from '../lib/frostSiegeStore.js';
+import {loadProfile,recordRun,nextTicket,queuePending,syncFamily,saveCampaign} from '../lib/frostSiegeStore.js';
 import {createFrostApi} from '../lib/frostSiegeApi.js';
 import {newSeed} from '../lib/frostSiegeReplay.js';
 import FrostSiegePlay from './FrostSiegePlay.jsx';
@@ -42,8 +39,8 @@ const LEVEL_META=(()=>{
 
 const TABS=[
  {id:'levels',label:'Levels'},
- {id:'weapons',label:'Gear'},
- {id:'missions',label:'Tasks'},
+ {id:'weapons',label:'Weapons'},
+ {id:'missions',label:'Missions'},
  {id:'goals',label:'Stats'},
  {id:'board',label:'Family'},
 ];
@@ -109,7 +106,7 @@ function MissionPanel({profile}){
        <b>{mission.title}</b><span>+{mission.xp} XP</span>
       </div>
       <div className="frost-xp"><i style={{width:`${Math.round(mission.progress/Math.max(1,mission.target)*100)}%`}}/></div>
-      <small>{mission.done?(mission.awarded?(profile.outbox.length?'Pending':'Claimed'):'Complete'):`${fmt(mission.progress)} / ${fmt(mission.target)}`}</small>
+      <small>{mission.done?(mission.awarded?'Claimed':'Complete'):`${fmt(mission.progress)} / ${fmt(mission.target)}`}</small>
      </div>)}
     </div>
    </section>;
@@ -123,7 +120,7 @@ function GoalPanel({profile}){
  const metrics={'Top level':profile.highestLevel,'High score':c.bestScore,Games:c.runs,Victories:c.won,Defeats:c.runs-c.won,Played:duration(c.playMs),Survival:duration(c.survivalMs),Shots:c.shots,Hits:c.hits,Accuracy:Math.round(100*c.hits/(c.shots||1))+'%',Streak:c.streak,Combo:profile.combo||0,Intercepts:c.bombsIntercepted,Enemies:c.enemies,Crates:c.crates};
  const rows=achievementStates(profile);
  return <>
-  <h3 className="frost-tier">Career {profile.outbox.length?' · pending verification':''}</h3>
+  <h3 className="frost-tier">Career</h3>
   <div className="frost-result-stats">{Object.entries(metrics).map(([label,value])=><div key={label}><b>{typeof value==='number'?fmt(value):value}</b><small>{label}</small></div>)}</div>
   <h3 className="frost-tier">Eliminations</h3>
   <div className="frost-result-stats">{['spiders','stalkers','armoured','bombers','brutes','snipers','ufos','drones','meteors','bosses'].map(k=><div key={k}><b>{fmt(c[k])}</b><small>{k==='ufos'?'UFOs':k}</small></div>)}</div>
@@ -149,10 +146,7 @@ function GoalPanel({profile}){
 
 function BoardPanel({board,owner}){
  if(board.state==='loading')return <p className="frost-note">Loading family leaderboard…</p>;
- if(board.state==='error')return <>
-  <p className="frost-note" data-state="offline" role="status">{board.error}</p>
-  <p className="frost-note">Your progress is saved on this device and syncs when you are signed in.</p>
- </>;
+ if(board.state==='error')return <p className="frost-note">Family scores are unavailable right now.</p>;
  if(!board.rows.length)return <p className="frost-note">No scores yet. Clear a level to appear on the board.</p>;
  return <div className="frost-card">
   {board.rows.map((row,index)=><div key={row.user_id||index} className="frost-board-row" data-me={row.user_id===owner}>
@@ -164,7 +158,7 @@ function BoardPanel({board,owner}){
  </div>;
 }
 
-function ResultPanel({summary,events,verification,profile,onRetry,onMap,onNext}){
+function ResultPanel({summary,events,profile,onRetry,onMap,onNext}){
  const rank=rankForXp(profile?.xp);
  const earned=(events?.xp||0)+(events?.missionXp||0);
  const goals=(events?.achievements||[]).map(id=>ACHIEVEMENT_TITLES.get(id)||id);
@@ -172,7 +166,6 @@ function ResultPanel({summary,events,verification,profile,onRetry,onMap,onNext})
  const nextLevel=summary.victory&&summary.level<MAX_LEVEL&&levelUnlocked(profile,summary.level+1)?summary.level+1:null;
  return <div className="frost-result">
   <div className="frost-result-head">
-   <small>{verification}</small>
    <strong className={summary.victory?'frost-win':'frost-lose'}>{summary.victory?'Level cleared':'Overrun'}</strong>
    <p>{summary.tierName} · Level {summary.level} · {summary.weapon?weaponById(summary.weapon).name:''}</p>
    <div className="frost-result-stars" aria-label={`${summary.stars} of 3 stars`}>{stars(summary.stars)}</div>
@@ -207,28 +200,27 @@ function ResultPanel({summary,events,verification,profile,onRetry,onMap,onNext})
  </div>;
 }
 
-export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
+export default function FrostSiege({owner,photos,people=[],onClose,onOnline,onReal}){
  const [api]=useState(()=>createFrostApi(undefined,owner));
  const [storage]=useState(()=>frostStorage(owner));
- const ready=useRef(false),starting=useRef(false);
+ const [loaded,setLoaded]=useState(false);
+ const [family,setFamily]=useState(false);
  const [profile,setProfile]=useState(()=>loadProfile(owner));
  const profileRef=useRef(profile);
  const [screen,setScreen]=useState('hub');
- const [tab,setTab]=useState('levels');
+ const [tab,setTab]=useState(null);
  const [attempt,setAttempt]=useState(null);
  const [result,setResult]=useState(null);
  const [weekly,setWeekly]=useState(true);
  const [boardEpoch,setBoardEpoch]=useState(0);
  const [board,setBoard]=useState({state:'idle',rows:[],error:''});
  const [storageFailed,setStorageFailed]=useState(false);
- const [sync,setSync]=useState({state:'idle',message:''});
  const dialogRef=useRef(null);
  const syncingRef=useRef(false);
  const requestedRef=useRef(false);
  const mountedRef=useRef(true);
 
  const commit=useCallback((next,finished=false)=>{
-  if(!ready.current)return Promise.resolve(false);
   profileRef.current=next;
   setProfile(next);
   return storage.write(next,finished).catch(()=>false).then(ok=>{
@@ -244,62 +236,49 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
   return ()=>{try{if(dialog.open)dialog.close();}catch{/* already closed */}};
  },[]);
 
- // Reconcile against the latest local state after each network round trip.
+ // No network operation gates play. Re-read the live profile after I/O
+ // so a new level, reward or preference always survives an in-flight save.
  const runSync=useCallback(async()=>{
-  if(!ready.current)return;
+  if(!owner)return;
   requestedRef.current=true;
   if(syncingRef.current)return;
   syncingRef.current=true;
   try{
    while(requestedRef.current&&mountedRef.current){
     requestedRef.current=false;
-    setSync({state:'syncing',message:'Syncing progress…'});
-    try{
-     const outcome=await syncProfile({profile:profileRef.current,api});
-     if(!mountedRef.current)return;
-     const next=reconcileSync(profileRef.current,outcome);
-     commit(next);
-     setResult(previous=>{
-      if(!previous||previous.practice)return previous;
-      const id=previous.summary.id;
-      if(outcome.held?.includes(id))return {...previous,verification:'Replay on hold · backup available on the map',events:{}};
-      if(outcome.rejected.includes(id))return {...previous,verification:'Run declined · no XP awarded',events:{}};
-      if(!outcome.resolved.includes(id)&&!outcome.cloud?.accepted?.includes(id))return previous;
-      return {...previous,verification:'Verified',events:outcome.rewards[id]||{}};
-     });
-     const waiting=next.outbox.filter(e=>!e.held).length;
-     if(outcome.rejected.length)setSync({state:waiting?'offline':'error',message:outcome.errors[0]});
-     else if(waiting&&!outcome.errors.length)requestedRef.current=true;
-     else setSync(waiting?{state:'offline',message:`Saved on this device. ${waiting} run${waiting===1?'':'s'} waiting to sync.`}:{state:'idle',message:'Progress synced'});
-    }catch(error){
-     if(!mountedRef.current)return;
-     setSync({state:'offline',message:error?.message||'Could not sync. Progress is saved on this device.'});
-    }
+    const local=profileRef.current;
+    const [personal,scores]=await Promise.all([
+     saveCampaign(local,api).catch(()=>null),
+     syncFamily(local,api).catch(()=>null),
+    ]);
+    if(!mountedRef.current)return;
+    let next=profileRef.current;
+    if(personal)next=personal(next);
+    if(scores){next=scores(next);setFamily(true);}
+    if(next!==profileRef.current)void commit(next);
    }
   }finally{syncingRef.current=false;}
- },[api,commit]);
+ },[owner,api,commit]);
 
  useEffect(()=>{
   mountedRef.current=true;
   let cancelled=false;
+  const online=()=>{void runSync();};
+  const resume=()=>{if(!document.hidden)online();};
   storage.read().then(saved=>{
    if(cancelled)return;
-   api.restoreDevice?.(saved.device);
-   ready.current=true;
+   api.restoreDevice(saved.device);
    profileRef.current={...saved,device:api.device};
    setProfile(profileRef.current);
+  }).catch(()=>{if(!cancelled)setStorageFailed(true);}).finally(()=>{
+   if(cancelled)return;
+   setLoaded(true);
+   window.addEventListener('online',online);
+   document.addEventListener('visibilitychange',resume);
    void runSync();
-  }).catch(()=>{if(!cancelled)setStorageFailed(true);});
-  const online=()=>{if(ready.current)void runSync();};
-  window.addEventListener('online',online);
-  return ()=>{cancelled=true;mountedRef.current=false;window.removeEventListener('online',online);};
+  });
+  return ()=>{cancelled=true;mountedRef.current=false;window.removeEventListener('online',online);document.removeEventListener('visibilitychange',resume);};
  },[runSync,storage,api]);
-
- useEffect(()=>{
-  if(sync.state!=='offline'||!profile.outbox.length||!owner)return;
-  const timer=window.setTimeout(runSync,60000);
-  return ()=>window.clearTimeout(timer);
- },[sync,profile.outbox.length,owner,runSync]);
 
  // Selecting the tab (not this effect) marks the board as loading, so the
  // effect only reacts to the promise settling.
@@ -314,36 +293,29 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
   return ()=>{cancelled=true;};
  },[api,screen,tab,weekly,boardEpoch,profile.revision]);
 
- const start=useCallback(async level=>{
-  if(starting.current)return;
-  if(!levelUnlocked(profileRef.current,level)){setScreen('hub');return;}
-  const weapon=weaponUnlocked(profileRef.current,profileRef.current.weapon)?profileRef.current.weapon:'slingshot';
-  let ticket=ready.current&&nextTicket(profileRef.current,api.device);
+ const start=useCallback(level=>{
+  const current=profileRef.current;
+  if(!levelUnlocked(current,level))return;
+  const weapon=weaponUnlocked(current,current.weapon)?current.weapon:'slingshot';
+  const ticket=nextTicket(current,api.device);
   if(ticket){
-   starting.current=true;
-   try{
-    await storage.reserve();
-    ticket=nextTicket(profileRef.current,api.device);
-    if(ticket&&!await commit({...profileRef.current,reservation:ticket}))return;
-   }catch{setStorageFailed(true);return;}
-   finally{starting.current=false;}
-   if(!mountedRef.current)return;
+   void storage.reserve().catch(()=>{ /* Personal saves require no replay space. */ });
+   void commit({...current,reservation:ticket});
   }
-  const targets=people.filter((p,i)=>profileRef.current.targets?.includes(p.userId)&&people.findIndex(other=>other.userId===p.userId)===i).slice(0,8);
-  setAttempt({ticket,targets,available:profileProgress(profileRef.current).weapons,key:`${level}:${Date.now()}:${Math.random().toString(36).slice(2)}`,level,weapon,seed:ticket?.seed??newSeed()});
+  const targets=people.filter((p,i)=>current.targets?.includes(p.userId)&&people.findIndex(other=>other.userId===p.userId)===i).slice(0,8);
+  setAttempt({ticket,targets,available:profileProgress(current).weapons,key:Date.now(),level,weapon,seed:ticket?.seed??newSeed()});
   setResult(null);
+  setTab(null);
   setScreen('play');
- },[people,api,storage,commit]);
+ },[people,api,commit,storage]);
 
  const finish=useCallback(({payload,summary})=>{
-  if(!attempt?.ticket){
-   setResult({summary,events:{},practice:true,verification:'Practice · reconnect to earn XP'});
-   return;
-  }
-  payload.device=api.device;
-  const recorded=recordRun(profileRef.current,{summary,payload});
-  void commit(recorded.profile,true);
-  setResult({summary,events:recorded.events,verification:'Provisional · awaiting verification'});
+  const current=profileRef.current;
+  const replay=attempt.ticket?{...payload,device:api.device}:null;
+  const {profile:next,events}=recordRun(current,{summary,payload:replay});
+  const pending=queuePending(current.pending,summary,payload.completedAt);
+  void commit({...next,pending},true);
+  setResult({summary,events});
   void runSync();
  },[attempt,commit,runSync,api]);
 
@@ -361,7 +333,7 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
    setBoardEpoch(n=>n+1);
    setBoard({state:'loading',rows:[],error:''});
   }
-  setTab(id);
+  setTab(previous=>previous===id&&id!=='board'?null:id);
  },[]);
 
  const equip=useCallback(id=>{
@@ -376,8 +348,8 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
 
  const rank=rankForXp(profile.xp);
  const progress=profileProgress(profile);
- const waiting=profile.outbox.filter(e=>!e.held).length;
- const held=profile.outbox.length-waiting;
+ const level=Math.min(MAX_LEVEL,profile.highestLevel+1);
+ const nextLevel=levelConfig(level);
  const soundOn=profile.settings?.sound!==false;
  const hapticsOn=profile.settings?.haptics!==false;
 
@@ -390,26 +362,25 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
      onExit={()=>{setAttempt(null);setScreen('hub');}}/>
    :<>
     <header className="frost-head">
-     {onBack
-      ?<button type="button" className="frost-icon" onClick={onBack} aria-label="Back to games">‹</button>
-      :<Snowflake size={20} aria-hidden="true"/>}
-     <strong>Frost Siege</strong>
+     <strong>Snowball Fight</strong>
+     <button className="frost-mode" type="button" onClick={onOnline}>Online</button>
+     <button className="frost-mode" type="button" onClick={onReal}>Real</button>
      <button type="button" className="frost-icon" onClick={()=>onClose?.()} aria-label="Close Frost Siege"><X size={20}/></button>
     </header>
     <div className="frost-body">
-     {(held>0||storageFailed)&&profile.outbox.length>0&&<p role="alert">{held>0&&held+' replays on hold. '}<button type="button" onClick={()=>{
-      const link=document.createElement('a');
-      link.download='frost-replays.json';
-      link.href=URL.createObjectURL(new Blob([JSON.stringify(profile.outbox)],{type:'application/json'}));
-      link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);
-     }}>Save replay backup</button></p>}
-     {storageFailed&&<p role="alert">Free device storage before starting another ranked run. Keep Frost Siege open until pending runs sync.</p>}
+     {storageFailed&&<p role="alert">This device couldn't save your progress. Free some space and keep the game open.</p>}
      {screen==='result'&&result
-      ?<ResultPanel verification={result.verification} summary={result.summary} events={result.events} profile={profile}
+      ?<ResultPanel summary={result.summary} events={result.events} profile={profile}
         onMap={()=>{setScreen('hub');setTab('levels');}}
         onRetry={()=>start(result.summary.level)}
         onNext={start}/>
       :<>
+       <div className="frost-hero" data-compact={!!tab}>
+        <h2>Frost Siege</h2>
+        <p>{nextLevel.tierName} · {nextLevel.endless?'Endless Storm':`Level ${level} · ${nextLevel.waveCount} waves`}</p>
+        <button type="button" disabled={!loaded} onClick={()=>start(level)}>{profile.counters.runs?'Continue':'Play'}</button>
+        {!tab&&<small>{weaponById(profile.weapon).charge?'Pull down and release to shoot. Hold to charge.':weaponById(profile.weapon).blurb}</small>}
+       </div>
        <div className="frost-card frost-rank">
         <div className="frost-rank-top"><b>{rank.name}</b><span>{fmt(profile.xp)} XP</span></div>
         <div className="frost-xp"><i style={{width:`${Math.round(rank.progress*100)}%`}}/></div>
@@ -418,13 +389,12 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
          :'Top rank reached'} · {progress.cleared} cleared · {progress.stars}★</small>
        </div>
        <div className="frost-tabs" role="tablist" aria-label="Campaign sections">
-        {TABS.map(entry=><button key={entry.id} type="button" role="tab"
+        {TABS.filter(entry=>family||entry.id!=='board').map(entry=><button key={entry.id} type="button" role="tab"
          aria-selected={tab===entry.id} data-active={tab===entry.id} onClick={()=>openTab(entry.id)}>
          {entry.label}
         </button>)}
        </div>
-       {waiting>0&&<p className="frost-note">Provisional progress · {waiting} awaiting verification</p>}
-       {tab==='levels'&&!nextTicket(profile,api.device)&&<p className="frost-note">Practice mode · connect to reserve ranked runs</p>}
+       {tab==='levels'&&<p className="frost-note">Clear each level to unlock the next.</p>}
        {tab==='levels'&&<LevelPanel profile={profile} onStart={start}/>}
        {tab==='weapons'&&<WeaponPanel profile={profile} onEquip={equip}/>}
        {tab==='missions'&&<MissionPanel profile={profile}/>}
@@ -437,13 +407,7 @@ export default function FrostSiege({owner,photos,people=[],onClose,onBack}){
          onClick={()=>toggleSetting('sound')}>Sound · {soundOn?'On':'Off'}</button>
         <button type="button" className="frost-toggle" aria-pressed={hapticsOn} data-on={hapticsOn}
          onClick={()=>toggleSetting('haptics')}>Haptics · {hapticsOn?'On':'Off'}</button>
-        <button type="button" className="frost-toggle" onClick={()=>{void runSync();}}>Sync now</button>
        </div>
-       {sync.message||waiting
-        ?<p className="frost-note" data-state={sync.state} role="status">
-         {sync.message||`Saved on this device. ${waiting} run${waiting===1?'':'s'} waiting to sync.`}
-        </p>
-        :null}
       </>}
     </div>
    </>}

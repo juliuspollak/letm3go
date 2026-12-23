@@ -4,7 +4,7 @@
 // layer can render it at animation speed without copying.
 import {snowArc,snowPower,ballScale} from './trajectory.js';
 import {
- FIELD,LANES,laneX,STOP_Y,WEAPONS,weaponById,ENEMIES,HAZARDS,CRATE,CRATE_REWARDS,BONUS,SLING_ORIGIN,
+ FIELD,LANES,laneX,groundPoint,HORIZON,FRONT,STOP_Y,WEAPONS,weaponById,ENEMIES,HAZARDS,CRATE,CRATE_REWARDS,BONUS,SLING_ORIGIN,
  RUN_LIMIT_MS,levelPlan,buildWave,seededRandom,clamp,COUNTER_KEYS,BARRICADE_MAX,runXp,
 } from './defs.js';
 
@@ -25,7 +25,7 @@ const MIN_PULL=14;
 
 let fallbackId=0;
 
-export function createRun({version=2,level=1,weapon='slingshot',seed=Date.now(),people=[],playedAt,id}={}){
+export function createRun({version=3,level=1,weapon='slingshot',seed=Date.now(),people=[],playedAt,id}={}){
  const random=seededRandom(seed);
  const plan=levelPlan(level,random);
  const config=plan.config;
@@ -180,6 +180,10 @@ function launch(state,pull,heldMs,options,volley){
  return {points};
 }
 
+export function projectileRadius(shot,y){
+ return shot.radius*ballScale(y,FIELD.height);
+}
+
 function advanceProjectiles(state,dt){
  if(!state.projectiles.length)return;
  const targets=shootableTargets(state);
@@ -189,7 +193,7 @@ function advanceProjectiles(state,dt){
   while(shot.index<end){
    const point=shot.points[++shot.index];
    shot.x=point.x;shot.y=point.y;
-   const r=shot.radius*ballScale(point.y,FIELD.height);
+   const r=projectileRadius(shot,point.y);
    const target=targets.find(t=>!t.dead&&Math.hypot(t.x-point.x,t.y-point.y)<=t.radius+r);
    if(!target&&shot.index<shot.points.length-1)continue;
    const before=state.score,kills=state.kills;
@@ -603,6 +607,7 @@ function spawnEnemy(state,type,lane,{bossDef=null,delay=0}={}){
   enemy.altitude=range[0]+state.random()*Math.max(1,range[1]-range[0]);
   enemy.direction=laneIndex<2?1:-1;
   enemy.x=enemy.direction>0?-def.radius:FIELD.width+def.radius;
+  if(state.version>=3)enemy.altitude=Math.min(enemy.altitude,HORIZON-def.radius-18);
   enemy.y=enemy.altitude;
   enemy.nextAttackAt=state.time+1900+state.random()*1400;
  } else if(kind==='sniper'){
@@ -612,10 +617,14 @@ function spawnEnemy(state,type,lane,{bossDef=null,delay=0}={}){
  } else if(kind==='meteor'){
   enemy.dropAt=state.time+delay;
   enemy.dropFrom=-def.radius*1.5;
-  enemy.dropTo=STOP_Y+52;
+  enemy.dropTo=state.version>=3?FRONT:STOP_Y+52;
   enemy.dropMs=def.fallMs||3000;
   enemy.y=enemy.dropFrom;
   pushEvent(state,{type:'meteorSpawn',x:enemy.x,y:enemy.dropFrom,until:enemy.dropAt+enemy.dropMs});
+ }
+ if(state.version>=3&&!['drone','saucer','meteor'].includes(kind)){
+  if(kind==='sniper')enemy.standDepth=(enemy.standY+def.radius)/(STOP_Y+def.radius);
+  Object.assign(enemy,groundPoint(laneX(laneIndex),0,def.radius));
  }
  if(boss)pushEvent(state,{type:'bossSpawn',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:def.name,title:def.title,hp:enemy.maxHp});
  state.enemies.push(enemy);
@@ -632,7 +641,7 @@ function spawnBoss(state,lane=2){
 
 function spawnBomb(state,{x,y,targetX,fallMs=2600,damage=1}){
  const object={id:state.nextId++,kind:'bomb',shootable:true,
-  x,y,startX:x,startY:y,targetX:clamp(targetX,26,FIELD.width-26),targetY:STOP_Y+52,
+  x,y,startX:x,startY:y,targetX:clamp(targetX,26,FIELD.width-26),targetY:state.version>=3?FRONT:STOP_Y+52,
   dropAt:state.time,fallMs,radius:15,hp:1,damage};
  state.objects.push(object);
  return object;
@@ -640,7 +649,7 @@ function spawnBomb(state,{x,y,targetX,fallMs=2600,damage=1}){
 
 function spawnBolt(state,{x,y,targetX,windupMs=900,travelMs=640}){
  const object={id:state.nextId++,kind:'bolt',shootable:true,
-  x,y,startX:x,startY:y,targetX:clamp(targetX,26,FIELD.width-26),targetY:STOP_Y+52,
+  x,y,startX:x,startY:y,targetX:clamp(targetX,26,FIELD.width-26),targetY:state.version>=3?FRONT:STOP_Y+52,
   dropAt:state.time,launchAt:state.time+windupMs,travelMs,radius:12,hp:1,damage:1};
  state.objects.push(object);
  return object;
@@ -651,6 +660,7 @@ function spawnCrate(state){
  const object={id:state.nextId++,kind:'crate',shootable:true,
   x:clamp(laneX(Math.floor(state.random()*LANES.length))+(state.random()-.5)*24,30,FIELD.width-30),
   y,radius:CRATE.radius,hp:1,expiresAt:state.time+CRATE.ttlMs,spawnedAt:state.time};
+ if(state.version>=3)Object.assign(object,groundPoint(object.x,y/STOP_Y,CRATE.radius));
  state.cratesLeft-=1;
  state.objects.push(object);
  state.nextCrateAt=state.time+randRange(state.random,CRATE.everyMs);
@@ -688,6 +698,7 @@ export function triggerHazard(state,type,{source='schedule'}={}){
   const lane=Math.floor(state.random()*LANES.length);
   const plug={id:state.nextId++,kind:'plug',shootable:true,lane,x:laneX(lane),y:92,radius:20,
    hp:def.plugHp,maxHp:def.plugHp,avalancheAt:state.time+def.warnMs};
+  if(state.version>=3)Object.assign(plug,groundPoint(plug.x,0,plug.radius));
   state.objects.push(plug);
   state.hazard={type:'avalanche',phase:'warn',lane,plugId:plug.id,source,
    startedAt:state.time,activeAt:plug.avalancheAt};
@@ -712,12 +723,12 @@ function crashAvalanche(state,hazard){
  for(const object of [...state.objects]){
   if(object.dead)continue;
   if(object.kind==='plug'&&object.lane===hazard.lane)object.dead=true;
-  else if(object.kind==='crate'&&Math.abs(object.x-x)<40)openCrate(state,object);
+  else if(object.kind==='crate'&&(object.depth==null?Math.abs(object.x-x)<40:Math.abs(object.x-groundPoint(x,object.depth,0).x)<40*object.radius/CRATE.radius))openCrate(state,object);
   else if(object.kind==='bomb'&&Math.abs(object.x-x)<40)detonateBomb(state,object,{intercepted:false});
  }
  for(const enemy of [...state.enemies]){
   if(enemy.dead)continue;
-  if(Math.abs(enemy.x-x)<=36)killEnemy(state,enemy,{source:'avalanche',frozen:enemy.frozenUntil>state.time});
+  if(enemy.depth==null?Math.abs(enemy.x-x)<=36:enemy.lane===hazard.lane)killEnemy(state,enemy,{source:'avalanche',frozen:enemy.frozenUntil>state.time});
  }
  pushEvent(state,{type:'avalanche',x,y:STOP_Y,lane:hazard.lane,damage:def.damage});
  state.hazard=null;
@@ -806,7 +817,8 @@ export function advanceEnemy(state,enemy,dt){
   advanceMeteor(state,enemy);
   return;
  }
- if(kind==='saucer'||kind==='drone')moveFlyer(state,enemy,dt);
+ if(enemy.depth!=null)moveGround(state,enemy,dt);
+ else if(kind==='saucer'||kind==='drone')moveFlyer(state,enemy,dt);
  else if(kind==='sniper')moveSniper(state,enemy,dt);
  else moveWalker(state,enemy,dt);
  if(enemy.kind==='boss')advanceBoss(state,enemy);
@@ -825,6 +837,19 @@ function advanceMeteor(state,enemy){
  enemy.dead=true;
  pushEvent(state,{type:'meteorImpact',x:enemy.x,y:enemy.y,damage:enemy.damage});
  damageCover(state,enemy.damage,{source:'meteor'});
+}
+
+function moveGround(state,enemy,dt){
+ if(enemy.state==='windup'||enemy.state==='arming')return;
+ const slow=state.hazard?.type==='blizzard'&&state.hazard.phase==='active'?HAZARDS.blizzard.slow:1;
+ // Retain the original time to contact. In perspective, constant world
+ // velocity covers more screen space near the camera.
+ const distance=walkerStop(enemy)+enemy.def.radius;
+ const travel=Math.min(enemy.standDepth??1,(enemy.travel||0)+enemy.speed*slow*dt/1000/distance);
+ enemy.travel=travel;
+ const depth=travel/(1+(1-travel)*.7);
+ const sway=Math.sin((state.time+enemy.bobPhase*700)/540)*5;
+ Object.assign(enemy,groundPoint(laneX(enemy.lane)+sway,depth,enemy.def.radius));
 }
 
 function moveWalker(state,enemy,dt){
@@ -850,7 +875,7 @@ function moveFlyer(state,enemy,dt){
  const t=state.time/1000;
  const bob=Math.sin(t*1.7+enemy.bobPhase)*9;
  const weave=enemy.def.kind==='drone'?Math.sin(t*2.6+enemy.bobPhase)*7:0;
- enemy.y=clamp(enemy.altitude+bob+weave,48,STOP_Y-60);
+ enemy.y=clamp(enemy.altitude+bob+weave,48,state.version>=3?HORIZON-enemy.radius:STOP_Y-60);
 }
 
 function advanceWalkerAttack(state,enemy){
@@ -866,7 +891,7 @@ function advanceWalkerAttack(state,enemy){
   damageCover(state,damage,{source:enemy.type});
   return;
  }
- if(enemy.y<STOP_Y-1)return;
+ if(enemy.depth!=null?enemy.depth<1:enemy.y<STOP_Y-1)return;
  if(!enemy.nextAttackAt)enemy.nextAttackAt=now+520+state.random()*420;
  if(now<enemy.nextAttackAt)return;
  enemy.state='windup';
@@ -905,7 +930,7 @@ function advanceSniper(state,enemy){
   damageCover(state,enemy.damage,{source:'sniper'});
   return;
  }
- if(enemy.y<enemy.standY-1)return;
+ if(enemy.depth!=null?enemy.travel<enemy.standDepth:enemy.y<enemy.standY-1)return;
  if(!enemy.nextAttackAt)enemy.nextAttackAt=now+800+state.random()*600;
  if(now<enemy.nextAttackAt)return;
  enemy.state='windup';

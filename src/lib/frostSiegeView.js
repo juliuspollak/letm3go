@@ -1,8 +1,8 @@
 // Frost Siege canvas renderer and effects. Pure drawing code: it reads engine
 // state, never mutates it, and falls back to vector art when a sprite has not
 // loaded, so the whole layer is testable with a recording 2D context.
-import {BARRICADE_MAX,FIELD,LANES,SLING_ORIGIN,STOP_Y} from './frostSiegeDefs.js';
-import {aimPath} from './frostSiegeEngine.js';
+import {BARRICADE_MAX,FIELD,LANES,HORIZON,FRONT,groundPoint,SLING_ORIGIN,STOP_Y} from './frostSiegeDefs.js';
+import {aimPath,projectileRadius} from './frostSiegeEngine.js';
 
 export const VIEW={width:FIELD.width,height:FIELD.height};
 const TAU=Math.PI*2;
@@ -303,6 +303,11 @@ function drawWalker(ctx,enemy,palette,frozen,arming,time,radius){
 
 // Every enemy is drawn from primitives so the code owns the silhouettes: an
 // armoured brute reads differently from a stalker even before art is loaded.
+function contactShadow(ctx,x,y,r){
+ ctx.fillStyle='#0d284b44';ctx.beginPath();ctx.ellipse(x,y,r*1.36,r*.31,0,0,TAU);ctx.fill();
+ ctx.fillStyle='#08152f60';ctx.beginPath();ctx.ellipse(x,y,r*.86,r*.17,0,0,TAU);ctx.fill();
+}
+
 export function drawEnemy(ctx,enemy,time,models,still=false){
  const radius=enemy.radius;
  const kind=enemy.def?.kind||'walker';
@@ -315,10 +320,10 @@ export function drawEnemy(ctx,enemy,time,models,still=false){
   drawLandingMark(ctx,enemy,time);
   return;
  }
- const bob=kind==='saucer'||kind==='drone'?0:Math.sin((time+enemy.bobPhase*700)/240)*1.3;
+ const bob=enemy.foot!=null||kind==='saucer'||kind==='drone'?0:Math.sin((time+enemy.bobPhase*700)/240)*1.3;
  ctx.save();
  ctx.translate(enemy.x,enemy.y+(still?0:bob));
- ctx.fillStyle='#08152f66';ctx.beginPath();ctx.ellipse(0,radius*.87,radius*1.18,radius*.34,0,0,TAU);ctx.fill();
+ if(enemy.foot!=null)contactShadow(ctx,0,enemy.foot-enemy.y,radius);
  const attacking=windup||arming;
  const boss=enemy.kind==='boss'&&models?.air?.(enemy.type,still||frozen?0:time);
  const model=!boss&&kind!=='meteor'&&models&&['walker','bomber','sniper','boss'].includes(kind)?
@@ -364,7 +369,8 @@ export function drawEnemy(ctx,enemy,time,models,still=false){
    ctx.beginPath();ctx.moveTo(-4,5);ctx.lineTo(radius*Math.cos(a),radius*Math.sin(a));ctx.lineTo(radius*Math.cos(b),radius*Math.sin(b));ctx.fill();
   }
  }else if(model){
-  const r=radius*(enemy.kind==='boss'?2.1:1.8);
+  // The 224px crawler viewport has 65px from the centre to planted feet.
+  const r=radius*112/65;
   ctx.save();
   ctx.filter=frozen?'brightness(1.7) saturate(.5)':enemy.type==='bomber'?'hue-rotate(145deg) saturate(2)':enemy.type==='stalker'?'hue-rotate(55deg)':'none';
   ctx.drawImage(model,-r,-r,r*2,r*2);ctx.restore();
@@ -401,7 +407,7 @@ function drawLandingMark(ctx,enemy,time){
  const total=Math.max(1,enemy.dropMs);
  const left=clamp(1-wait/total,0,1);
  ctx.save();
- ctx.translate(enemy.x,STOP_Y+12);
+ ctx.translate(enemy.x,enemy.dropTo??FRONT);
  ctx.strokeStyle=`rgba(255,132,132,${.45+.4*left})`;
  ctx.lineWidth=2.4;
  ctx.beginPath();ctx.arc(0,0,enemy.radius*(1.1-.35*left),0,TAU);ctx.stroke();
@@ -423,6 +429,7 @@ function groundMarker(ctx,x,y,radius,color,progress){
 export function drawObject(ctx,object,time,sprites={}){
  const {x,y}=object;
  if(object.kind==='crate'){
+  if(object.foot!=null)contactShadow(ctx,x,object.foot,object.radius);
   const span=Math.max(1,(object.expiresAt||0)-(object.spawnedAt||0));
   const left=object.expiresAt?clamp((object.expiresAt-time)/span,0,1):1;
   const pulse=.5+.5*Math.sin(time/180);
@@ -523,15 +530,14 @@ function drawHazard(ctx,state,time){
   const lane=Math.abs(Math.floor(hazard.lane||0))%LANES.length;
   const x=LANES[lane];
   const pulse=.5+.5*Math.sin(time/90);
-  const wash=ctx.createLinearGradient(x-36,0,x+36,0);
-  wash.addColorStop(0,'rgba(190,230,255,0)');
-  wash.addColorStop(.5,`rgba(200,236,255,${.16+.16*pulse})`);
-  wash.addColorStop(1,'rgba(190,230,255,0)');
-  ctx.fillStyle=wash;ctx.fillRect(x-36,0,72,STOP_Y+24);
-  ctx.strokeStyle=`rgba(214,242,255,${.45+.4*pulse})`;ctx.lineWidth=3;
-  for(let index=0;index<5;index+=1){
-   const y=30+((time/5+index*52)%(STOP_Y-20));
-   ctx.beginPath();ctx.moveTo(x-15,y);ctx.lineTo(x,y+13);ctx.lineTo(x+15,y);ctx.stroke();
+  const far=groundPoint(x,0,0);
+  ctx.fillStyle=`rgba(200,236,255,${.15+.14*pulse})`;ctx.beginPath();
+  ctx.moveTo(far.x-17,HORIZON);ctx.lineTo(far.x+17,HORIZON);
+  ctx.lineTo(x+36,FRONT);ctx.lineTo(x-36,FRONT);ctx.fill();
+  ctx.strokeStyle='#d6f2ffbb';ctx.lineWidth=2;
+  for(let i=0;i<4;i++){
+   const p=groundPoint(x,(time/1400+i/4)%1,15);
+   ctx.beginPath();ctx.moveTo(p.x-p.radius,p.foot);ctx.lineTo(p.x,p.foot+8);ctx.lineTo(p.x+p.radius,p.foot);ctx.stroke();
   }
  }
  ctx.restore();
@@ -620,13 +626,17 @@ export function drawAim(ctx,state,pull,heldMs=0){
  return true;
 }
 
-function drawBackground(ctx,sprites){
+function drawBackground(ctx,sprites,mx,my){
  const image=sprites.background;
  if(image?.naturalWidth&&image?.naturalHeight){
-  const scale=Math.max(VIEW.width/image.naturalWidth,VIEW.height/image.naturalHeight);
-  const width=image.naturalWidth*scale,height=image.naturalHeight*scale;
-  ctx.drawImage(image,(VIEW.width-width)/2,(VIEW.height-height)/2,width,height);
-  ctx.fillStyle='rgba(8,18,48,.34)';ctx.fillRect(0,0,VIEW.width,VIEW.height);
+  // Expand the view around the snow line instead of centring a CSS crop.
+  // Scenery may bleed into the margins. Touch and combat stay in field units.
+  const width=VIEW.width+2*mx,height=VIEW.height+2*my;
+  const scale=Math.max(width/image.naturalWidth,(HORIZON+my)/(.45*image.naturalHeight),
+   (VIEW.height-HORIZON+my)/(.55*image.naturalHeight));
+  const w=image.naturalWidth*scale,h=image.naturalHeight*scale;
+  ctx.drawImage(image,(VIEW.width-w)/2,HORIZON-.45*h,w,h);
+  ctx.fillStyle='rgba(8,18,48,.30)';ctx.fillRect(-mx,-my,width,height);
   return;
  }
  const sky=ctx.createLinearGradient(0,0,0,VIEW.height);
@@ -637,15 +647,13 @@ function drawBackground(ctx,sprites){
  ctx.beginPath();ctx.arc(VIEW.width*.78,86,26,0,TAU);ctx.fill();
 }
 
-function drawLanes(ctx,time){
+function drawLanes(ctx,time,margin){
  ctx.save();
  ctx.fillStyle='rgba(6,14,38,.34)';
  for(const x of LANES){
-  const band=ctx.createLinearGradient(x-30,0,x+30,0);
-  band.addColorStop(0,'rgba(6,14,38,0)');
-  band.addColorStop(.5,'rgba(6,14,38,.08)');
-  band.addColorStop(1,'rgba(6,14,38,0)');
-  ctx.fillStyle=band;ctx.fillRect(x-30,0,60,STOP_Y+6);
+  const far=groundPoint(x,0,0);
+  ctx.fillStyle='#173c6510';ctx.beginPath();ctx.moveTo(far.x-12,HORIZON);ctx.lineTo(far.x+12,HORIZON);
+  ctx.lineTo(x+25,FRONT);ctx.lineTo(x-25,FRONT);ctx.fill();
  }
  // Snow bank in front of the barricade.
  const bank=ctx.createLinearGradient(0,STOP_Y-4,0,VIEW.height);
@@ -654,14 +662,14 @@ function drawLanes(ctx,time){
  bank.addColorStop(1,'rgba(158,196,232,0)');
  ctx.fillStyle=bank;
  ctx.beginPath();
- ctx.moveTo(0,STOP_Y+2);
+ ctx.moveTo(-margin,STOP_Y+2);
  for(let x=0;x<=VIEW.width;x+=24){
   ctx.lineTo(x,STOP_Y+2+Math.sin((x+time*.02)/38)*3);
  }
- ctx.lineTo(VIEW.width,VIEW.height);ctx.lineTo(0,VIEW.height);ctx.closePath();ctx.fill();
+ ctx.lineTo(VIEW.width+margin,STOP_Y+2);ctx.lineTo(VIEW.width+margin,VIEW.height);ctx.lineTo(-margin,VIEW.height);ctx.closePath();ctx.fill();
  ctx.strokeStyle='rgba(255,120,120,.4)';
  ctx.setLineDash?.([6,8]);ctx.lineWidth=1.6;
- ctx.beginPath();ctx.moveTo(0,STOP_Y);ctx.lineTo(VIEW.width,STOP_Y);ctx.stroke();
+ ctx.beginPath();ctx.moveTo(0,FRONT);ctx.lineTo(VIEW.width,FRONT);ctx.stroke();
  ctx.setLineDash?.([]);
  ctx.restore();
 }
@@ -670,7 +678,7 @@ function drawBarricade(ctx,state,sprites){
  const cover=clamp(Math.round(Number(state.cover)||0),0,BARRICADE_MAX);
  const cell=VIEW.width/BARRICADE_MAX;
  for(let index=0;index<cover;index+=1){
-  const x=cell*(index+.5),y=STOP_Y+30;
+  const x=cell*(index+.5),y=FRONT+20;
   if(sprite(ctx,sprites.slab,x,y,42))continue;
   ctx.fillStyle='rgba(86,158,214,.92)';
   ctx.beginPath();ctx.roundRect?.(x-cell*.42,y-19,cell*.84,38,7);
@@ -684,7 +692,7 @@ function drawBarricade(ctx,state,sprites){
  for(let index=cover;index<BARRICADE_MAX;index+=1){
   const x=cell*(index+.5);
   ctx.setLineDash?.([4,5]);
-  ctx.strokeRect(x-cell*.42,STOP_Y+11,cell*.84,38);
+  ctx.strokeRect(x-cell*.42,FRONT+1,cell*.84,38);
   ctx.setLineDash?.([]);
  }
 }
@@ -788,15 +796,15 @@ function drawHorizon(ctx,tier){
  ctx.restore();
 }
 
-export function drawScene(ctx,state,{sprites={},pull=null,heldMs=0,fx=null,reduced=false,shotAt=-1000}={}){
+export function drawScene(ctx,state,{marginX=0,marginY=0,sprites={},pull=null,heldMs=0,fx=null,reduced=false,shotAt=-1000}={}){
  const time=state.time;
  ctx.save();
- if(!sprites.fullBleed)drawBackground(ctx,sprites);
+ drawBackground(ctx,sprites,marginX,marginY);
  if(fx?.shake)ctx.translate((Math.random()-.5)*fx.shake,(Math.random()-.5)*fx.shake);
  const tier=state.config?.tier||1;
  const light=ctx.createLinearGradient(0,0,0,370);
  light.addColorStop(0,'#35568000');light.addColorStop(.19,['','#2477c026','#f6845366','#3afbd155','#cfeaffaa','#a23afd88'][tier]);
- light.addColorStop(1,'#3e80ca00');ctx.fillStyle=light;ctx.fillRect(0,0,360,370);
+ light.addColorStop(1,'#3e80ca00');ctx.fillStyle=light;ctx.fillRect(-marginX,0,VIEW.width+2*marginX,370);
  drawHorizon(ctx,tier);
  if(tier>=3){
   for(let i=0;i<80;i++){
@@ -813,17 +821,19 @@ export function drawScene(ctx,state,{sprites={},pull=null,heldMs=0,fx=null,reduc
    ctx.fillRect((i*53+Math.sin(y*.025)*7)%360,y,1+i%2,1+i%2);
   }
  }
- drawLanes(ctx,reduced?0:time);
+ drawLanes(ctx,reduced?0:time,marginX);
  drawBarricade(ctx,state,sprites);
  drawHazard(ctx,state,time);
- const enemies=[...state.enemies].sort((a,b)=>a.y-b.y);
- for(const enemy of enemies)drawEnemy(ctx,enemy,time,sprites.models,reduced);
- for(const object of state.objects)drawObject(ctx,object,time,sprites);
+ const layers=[...state.enemies,...state.objects].sort((a,b)=>(a.foot??a.y)-(b.foot??b.y));
+ for(const item of layers){
+  if(item.def)drawEnemy(ctx,item,time,sprites.models,reduced);
+  else drawObject(ctx,item,time,sprites);
+ }
  drawLauncher(ctx,state,sprites,pull||(state.weaponDef?.charge?null:state.lastPull),reduced?0:Math.max(0,1-(time-shotAt)/220)**2,reduced);
  for(const shot of state.projectiles||[]){
   const tail=shot.points[Math.max(0,shot.index-6)];
   ctx.strokeStyle='#beedff99';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(tail.x,tail.y);ctx.lineTo(shot.x,shot.y);ctx.stroke();
-  ctx.fillStyle='#f3fcff';ctx.beginPath();ctx.arc(shot.x,shot.y,shot.weapon==='slingshot'?shot.radius*.6:4,0,TAU);ctx.fill();
+  ctx.fillStyle='#f3fcff';ctx.beginPath();ctx.arc(shot.x,shot.y,projectileRadius(shot,shot.y),0,TAU);ctx.fill();
  }
  if(pull)drawAim(ctx,state,pull,heldMs);
  drawFx(ctx,fx);
@@ -835,6 +845,6 @@ export function drawScene(ctx,state,{sprites={},pull=null,heldMs=0,fx=null,reduc
  }
  const vignette=ctx.createRadialGradient(VIEW.width/2,VIEW.height*.45,VIEW.width*.35,VIEW.width/2,VIEW.height*.45,VIEW.height*.72);
  vignette.addColorStop(0,'rgba(6,12,32,0)');vignette.addColorStop(1,'rgba(6,12,32,.5)');
- if(!sprites.fullBleed){ctx.fillStyle=vignette;ctx.fillRect(0,0,VIEW.width,VIEW.height);}
+ ctx.fillStyle=vignette;ctx.fillRect(-marginX,-marginY,VIEW.width+2*marginX,VIEW.height+2*marginY);
  ctx.restore();
 }

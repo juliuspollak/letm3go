@@ -38,15 +38,38 @@ export function createFrostApi(client=supabase,owner){
   if(error||!data?.session||(owner&&data.session.user?.id!==owner))throw signInError();
   return client;
  };
+ // A missing migration is a service capability issue, not a device outage.
+ // Avoid repeating unavailable requests for the rest of this game session.
+ let missingSave=false,missingFamily=false;
  const rpc=async(name,args)=>{
+  if(missingFamily)throw new Error('Family scores unavailable.');
   const c=await ready();
   const {data,error}=await c.rpc(name,args);
+  if(error?.code==='PGRST202')missingFamily=true;
   if(error)throw await translateFunctionError(error);
   return data;
  };
  return {
   get device(){return device;},
   restoreDevice(saved){if(saved)device=saved;},
+  async readSave(){
+   if(missingSave)throw new Error('Campaign backup unavailable.');
+   const c=await ready();
+   const {data,error}=await c.from('frost_personal_saves').select('progress,revision').eq('owner',owner).maybeSingle();
+   if(error?.code==='PGRST205')missingSave=true;
+   if(error)throw error;
+   return data;
+  },
+  async writeSave(progress,revision){
+   if(missingSave)throw new Error('Campaign backup unavailable.');
+   const c=await ready();
+   const table=c.from('frost_personal_saves');
+   const values={progress,revision:revision+1};
+   const write=revision?table.update(values).eq('owner',owner).eq('revision',revision):table.insert({...values,owner});
+   const {error}=await write.select('revision').single();
+   if(error?.code==='PGRST205')missingSave=true;
+   if(error)throw error;
+  },
   async fetchProfile(ids=[]){return rpc('frost_sync',{p_device:device,p_pending:ids});},
   async leaderboard(weekly=false){return rpc(weekly?'frost_weekly':'frost_leaderboard');},
   async submitRun(payload){

@@ -66,9 +66,30 @@ function sanitizeOutbox(raw){
  return list;
 }
 
+// Unsaved summaries exist only so a device can rebase its own runs onto the
+// private save slot. Keeping the newest window bounds the stored profile.
+export const MAX_PENDING_SAVES=64;
+function sanitizePending(raw){
+ const list=[];
+ for(const entry of Array.isArray(raw)?raw:[]){
+  const summary=entry?.summary;
+  if(!summary||typeof summary!=='object'||typeof summary.id!=='string'||!summary.id)continue;
+  if(list.some(other=>other.summary.id===summary.id))continue;
+  list.push({summary,at:iso(entry.at)});
+ }
+ return list.slice(-MAX_PENDING_SAVES);
+}
+// Profiles written before the private save slot existed already paid out their
+// queued replays locally. Carry those runs over so the first save includes them.
+function legacyPending(outbox){
+ return sanitizePending(outbox.filter(entry=>entry.summary).map(entry=>({
+  summary:entry.summary,at:entry.payload?.completedAt||entry.queuedAt})));
+}
+
 export function normalizeProfile(raw){
  const base=emptyProfile();
  if(!raw||typeof raw!=='object')return base;
+ const outbox=sanitizeOutbox(raw.outbox);
  const achievements={};
  for(const [id,at] of Object.entries(raw.achievements&&typeof raw.achievements==='object'?raw.achievements:{})){
   const stamp=iso(at);
@@ -76,6 +97,7 @@ export function normalizeProfile(raw){
  }
  return {
   ...base,v:PROFILE_VERSION,confirmed:raw.confirmed||null,device:raw.device||null,
+  pending:raw.pending===undefined?legacyPending(outbox):sanitizePending(raw.pending),
   heldIds:raw.heldIds||[],reservation:raw.reservation||null,retired:raw.retired||[],
   revision:int(raw.revision,0,1e9),
   xp:int(raw.xp,0,2e9),
@@ -86,7 +108,7 @@ export function normalizeProfile(raw){
   achievements,arsenal:raw.arsenal||{},combo:int(raw.combo,0,2e9),targets:raw.targets||[],tickets:Array.isArray(raw.tickets)?raw.tickets:[],
   weapon:WEAPON_IDS.includes(raw.weapon)?raw.weapon:'slingshot',
   recent:(Array.isArray(raw.recent)?raw.recent:[]).filter(row=>row&&typeof row==='object').slice(0,MAX_RECENT),
-  outbox:sanitizeOutbox(raw.outbox),
+  outbox,
   settings:{sound:raw.settings?.sound!==false,haptics:raw.settings?.haptics!==false},
  };
 }
@@ -129,6 +151,12 @@ function snapshot(profile){
 }
 
 export function pendingRuns(profile){return (profile?.outbox||[]).length;}
+
+// Remembers the summaries this device still has to fold into its private save
+// slot. The oldest entries drop out once the window is full.
+export function queuePending(pending,summary,at){
+ return sanitizePending([...(pending||[]),{summary,at:at||new Date().toISOString()}]);
+}
 
 // The server profile is authoritative, but any queued run is re-applied on top
 // of it so the screen never shows less progress than the player has earned.
@@ -255,4 +283,52 @@ export async function syncProfile({profile,api,now=new Date()}){
 export function runHeadline(summary){
  if(!summary)return '';
  return `${summary.outcome==='victory'?'Cleared':'Ended'} · wave ${summary.waves} · ${summary.score} pts`;
+}
+
+// The server stores a private save slot, never the player's replay or contacts.
+// Concurrent devices rebase only their own unsaved summaries onto that slot.
+export async function saveCampaign(local,api,retry=true){
+ const row=await api.readSave();
+ const pending=local.pending||[];
+ if(!row&&!local.counters.runs&&!local.xp&&!local.highestLevel)return null;
+ const cursors=row?.progress?.cursors||{};
+ const last=pending.findIndex(e=>e.summary.id===cursors[api.device]);
+ const unsaved=pending.slice(last+1);
+ let progress=local;
+ if(row){
+  progress=normalizeProfile(row.progress);
+  for(const entry of unsaved)progress=applyRun(progress,entry.summary,{now:entry.at||new Date()}).profile;
+ }
+ const {xp,highestLevel,counters,levels,achievements,arsenal,combo,periods}=progress;
+ const save={xp,highestLevel,counters,levels,achievements,arsenal,combo,periods};
+ if(!row||unsaved.length){
+  const latest=pending[pending.length-1]?.summary.id;
+  try{
+   await api.writeSave({...save,cursors:latest?{...cursors,[api.device]:latest}:cursors},row?.revision||0);
+  }catch(error){
+   // Another device inserted the first save or advanced its revision.
+   if(retry&&['23505','PGRST116'].includes(error.code))return saveCampaign(local,api,false);
+   throw error;
+  }
+ }
+ return current=>{
+  // A later completion schedules another sync. Don't overwrite it.
+  if(current.pending!==local.pending)return current;
+  // The write is acknowledged, so the queue empties even when this device is
+  // still ahead of the slot; retrying would never converge.
+  if(current.highestLevel>highestLevel||current.xp>xp)return {...current,pending:[]};
+  return {...current,...save,pending:[]};
+ };
+}
+
+// Only the optional leaderboard consumes reservations. Verification never
+// replaces the personal XP, unlocks, missions or weapon selection.
+export async function syncFamily(local,api){
+ const outcome=await flushOutbox({profile:local,api});
+ const cloud=await api.fetchProfile(local.outbox.map(e=>e.id));
+ if(cloud.device&&cloud.device!==api.device)return null;
+ return current=>{
+  const {tickets,targets,retired,reservation,outbox,confirmed,revision}=reconcileSync(current,{...outcome,cloud});
+  return {...current,tickets,targets,retired,reservation,outbox,confirmed,revision};
+ };
 }

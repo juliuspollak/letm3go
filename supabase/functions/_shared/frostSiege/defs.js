@@ -9,6 +9,17 @@ export const BARRICADE_MAX=6;
 // snowPath launches from (width/2, height-108); enemies stop above the sling.
 export const SLING_ORIGIN={x:FIELD.width/2,y:FIELD.height-108};
 export const STOP_Y=366;
+// The valley floor in winter-background starts 45% down the 2:3 image.
+// Covering 360x520 crops 10 units at each end. Perspective is measured
+// at ground contact, from the far snow line to the front of the barricade.
+export const HORIZON=FIELD.width*1.5*.45-(FIELD.width*1.5-FIELD.height)/2;
+export const FRONT=STOP_Y+10;
+export function groundPoint(x,depth,radius){
+ const scale=.48+.52*clamp(depth,0,1);
+ const foot=HORIZON+(FRONT-HORIZON)*depth;
+ return {x:FIELD.width/2+(x-FIELD.width/2)*scale,y:foot-radius*scale,
+  radius:radius*scale,foot,depth};
+}
 export const laneX=lane=>LANES[Math.abs(Math.floor(lane))%LANES.length];
 export function clamp(value,min,max){return Math.max(min,Math.min(max,value));}
 

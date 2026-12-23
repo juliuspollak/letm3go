@@ -23,7 +23,7 @@ Deno.serve(async request=>{
   const uuid=/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
   // Pre-reservation clients used version 1 too, but had no ticket or
   // completion timestamp. Never interpret instant-hit runs as projectile runs.
-  if(![1,REPLAY_VERSION].includes(payload?.v)||!uuid.test(payload.id)||!uuid.test(body.device)||!payload.completedAt)
+  if(![1,2,REPLAY_VERSION].includes(payload?.v)||!uuid.test(payload.id)||!uuid.test(body.device)||!payload.completedAt)
    return reply({error:'This replay needs a compatible version. Keep the saved run and update the app.'},426);
   if(!Number.isFinite(+completed)||+completed>Date.now()+30000)return reply({error:'Check device time and retry.'},409);
   const args={p_device:body.device,p_id:payload.id,p_completed:completed.toISOString(),p_targets:!!payload.people?.length};

@@ -289,7 +289,7 @@ it('names the weekday for days other than Today and Yesterday, with the date', (
 });
 
 
-it('keeps targets stable during a round and exits when the Watch starts recording',()=>{
+it('keeps the campaign open across friend updates and exits when the Watch starts recording',async()=>{
  const original=HTMLDialogElement.prototype.showModal;
  const close=HTMLDialogElement.prototype.close;
  HTMLDialogElement.prototype.showModal=function(){this.open=true;};
@@ -300,18 +300,19 @@ it('keeps targets stable during a round and exits when the Watch starts recordin
   friends.people=[{user_id:'ann',display_name:'Ann'}];
   const {rerender}=setup([]);
   fireEvent.click(screen.getByRole('button',{name:'Play snowball fight'}));
-  const game=screen.getByRole('dialog',{name:'Snowball slingshot'});
-  expect(game).toHaveTextContent('Ann');
+  await act(async()=>{});
+  const game=screen.getByRole('dialog',{name:'Frost Siege'});
+  expect(within(game).getByRole('button',{name:'Play'})).toBeEnabled();
   friends.people=[{user_id:'kim',display_name:'Kim'}];
   rerender(<App/>);
-  expect(game).toHaveTextContent('Ann');
+  expect(within(game).getByRole('button',{name:'Play'})).toBeEnabled();
   const originalState=recorderHook();
   recorderHook.mockReturnValue({...originalState,state:{...originalState.state,recordingElsewhere:true}});
   rerender(<App/>);
   expect(game).not.toBeInTheDocument();
   recorderHook.mockReturnValue(originalState);
   rerender(<App/>);
-  expect(screen.queryByRole('dialog',{name:'Snowball slingshot'})).toBeNull();
+  expect(screen.queryByRole('dialog',{name:'Frost Siege'})).toBeNull();
  }finally{
   HTMLDialogElement.prototype.showModal=original;
   HTMLDialogElement.prototype.close=close;
