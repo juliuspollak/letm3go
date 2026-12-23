@@ -55,7 +55,7 @@ export function createFrostApi(client=supabase,owner){
   async readSave(){
    if(missingSave)throw new Error('Campaign backup unavailable.');
    const c=await ready();
-   const {data,error}=await c.from('frost_personal_saves').select('progress,revision').eq('owner',owner).maybeSingle();
+   const {data,error}=await c.from('frost_personal_saves').select('progress,revision,reset_at').eq('owner',owner).maybeSingle();
    if(error?.code==='PGRST205')missingSave=true;
    if(error)throw error;
    return data;
@@ -72,6 +72,16 @@ export function createFrostApi(client=supabase,owner){
   },
   async fetchProfile(ids=[]){return rpc('frost_sync',{p_device:device,p_pending:ids});},
   async leaderboard(weekly=false){return rpc(weekly?'frost_weekly':'frost_leaderboard');},
+  // Account-wide progress is deleted on the server; there is no offline
+  // variant, so every failure surfaces to the caller as a failed reset.
+  async resetProgress(){
+   const c=await ready();
+   const {data,error}=await c.rpc('frost_reset');
+   if(error?.code==='PGRST202')throw new Error('Frost Siege reset is unavailable right now. Update the app and try again.');
+   if(error)throw await translateFunctionError(error);
+   if(!data?.profile)throw new Error('Frost Siege progress could not be reset.');
+   return data;
+  },
   async submitRun(payload){
    const c=await ready();
    if(payload.device&&payload.device!==device){

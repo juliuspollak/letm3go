@@ -8,7 +8,7 @@ import {
  MAX_LEVEL,achievementStates,levelUnlocked,missionStates,profileProgress,selectedWeapon,weaponSelectable,
 } from '../lib/frostSiegeProfile.js';
 import {frostStorage} from '../lib/frostSiegeStorage.js';
-import {loadProfile,recordRun,nextTicket,queuePending,syncFamily,saveCampaign} from '../lib/frostSiegeStore.js';
+import {loadProfile,recordRun,nextTicket,queuePending,reconcileSync,syncFamily,saveCampaign} from '../lib/frostSiegeStore.js';
 import {createFrostApi} from '../lib/frostSiegeApi.js';
 import {newSeed} from '../lib/frostSiegeReplay.js';
 import FrostSiegePlay from './FrostSiegePlay.jsx';
@@ -234,9 +234,13 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
  const [boardEpoch,setBoardEpoch]=useState(0);
  const [board,setBoard]=useState({state:'idle',rows:[],error:''});
  const [storageFailed,setStorageFailed]=useState(false);
+ const [confirmReset,setConfirmReset]=useState(false);
+ const [resetting,setResetting]=useState(false);
+ const [resetError,setResetError]=useState('');
  const dialogRef=useRef(null);
  const syncingRef=useRef(false);
  const requestedRef=useRef(false);
+ const resettingRef=useRef(false);
  const mountedRef=useRef(true);
 
  const commit=useCallback((next,finished=false)=>{
@@ -265,12 +269,16 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
   try{
    while(requestedRef.current&&mountedRef.current){
     requestedRef.current=false;
+    // A reset in progress owns the profile; a sync that started before it
+    // would only carry the deleted campaign back.
+    if(resettingRef.current)return;
     const local=profileRef.current;
     const [personal,scores]=await Promise.all([
      saveCampaign(local,api).catch(()=>null),
      syncFamily(local,api).catch(()=>null),
     ]);
     if(!mountedRef.current)return;
+    if(resettingRef.current)continue;
     let next=profileRef.current;
     if(personal)next=personal(next);
     if(scores){next=scores(next);setFamily(true);}
@@ -365,6 +373,32 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
   commit({...current,settings:{...current.settings,[key]:current.settings?.[key]===false}});
  },[commit]);
 
+ // The server deletes the account's progress first. Only an accepted reset
+ // clears this device; when it fails the campaign stays exactly as it was.
+ const resetProgress=useCallback(async()=>{
+  if(resettingRef.current)return;
+  resettingRef.current=true;
+  setResetting(true);
+  setResetError('');
+  let cleared=false;
+  try{
+   const cloud=await api.resetProgress();
+   const next=reconcileSync(profileRef.current,{cloud},new Date());
+   cleared=await commit(next,true);
+   setConfirmReset(false);
+   setTab(null);
+   setResult(null);
+   if(!cleared)setResetError('Progress was reset on your account, but this device could not clear its save. Free some space and reopen Frost Siege.');
+  }catch(error){
+   setResetError(error?.offline?'Connect to the internet to reset your account progress.'
+    :error?.message||'Frost Siege progress could not be reset.');
+  }finally{
+   resettingRef.current=false;
+   setResetting(false);
+   if(cleared)void runSync();
+  }
+ },[api,commit,runSync]);
+
  const rank=rankForXp(profile.xp);
  const progress=profileProgress(profile);
  const level=Math.min(MAX_LEVEL,profile.highestLevel+1);
@@ -425,6 +459,18 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
         <button type="button" className="frost-toggle" aria-pressed={hapticsOn} data-on={hapticsOn}
          onClick={()=>toggleSetting('haptics')}>Haptics · {hapticsOn?'On':'Off'}</button>
        </div>
+       {confirmReset
+        ?<div className="frost-reset" role="alertdialog" aria-label="Reset Frost Siege progress">
+          <p>Reset all Frost Siege progress? Your XP, rank, levels, stars, weapons, achievements, statistics, missions and family scores will be permanently deleted, and you will start again from Level 1 with the slingshot. This cannot be undone.</p>
+          <div className="frost-reset-actions">
+           <button type="button" onClick={()=>{setConfirmReset(false);setResetError('');}} disabled={resetting}>Cancel</button>
+           <button type="button" className="frost-danger" onClick={()=>void resetProgress()} disabled={resetting}>
+            {resetting?'Deleting…':'Delete progress'}
+           </button>
+          </div>
+         </div>
+        :<button type="button" className="frost-reset-link" onClick={()=>{setConfirmReset(true);setResetError('');}}>Reset progress…</button>}
+       {resetError&&<p className="frost-note" role="alert">{resetError}</p>}
       </>}
     </div>
    </>}

@@ -330,3 +330,80 @@ it('empties the queue when this device is ahead of its own save slot',async()=>{
  await saveCampaign(next,api);
  expect(writes).toBe(1);
 });
+
+const RESET_AT='2026-12-24T09:00:00.000Z';
+const memoryStorage=()=>{
+ const store=new Map();
+ return {getItem:key=>store.get(key)??null,setItem:(key,value)=>store.set(key,value),removeItem:key=>store.delete(key)};
+};
+const clearedCloud=(overrides={})=>({profile:{revision:42,xp:0,highestLevel:0,weapon:'slingshot',levels:{},counters:{}},
+ periods:{},resetAt:RESET_AT,tickets:[],targets:['friend-1'],device:'phone',...overrides});
+
+it('drops this device campaign once the account was reset elsewhere',()=>{
+ const local={...queued(['fs-run-1']),device:'phone',xp:4200,highestLevel:12,weapon:'avalanche',
+  settings:{sound:false,haptics:true},tickets:[{id:'stale-ticket',seed:3}],reservation:{id:'stale-ticket'},
+  retired:['used'],pending:[{summary:summaryFor('fs-run-1'),at:NOW.toISOString()}],targets:['friend-1'],
+  levels:{'1':{cleared:true,stars:3,bestScore:900}},confirmed:{profile:{revision:41,xp:4200}}};
+ const cloud=clearedCloud();
+ const next=reconcileSync(local,{cloud},NOW);
+ expect(next).toMatchObject({xp:0,highestLevel:0,weapon:'slingshot',levels:{},revision:42,resetAt:RESET_AT,
+  settings:{sound:false,haptics:true},device:'phone',targets:['friend-1']});
+ expect(next.counters.runs).toBe(0);
+ expect(next.outbox).toEqual([]);
+ expect(next.pending).toEqual([]);
+ expect(next.recent).toEqual([]);
+ expect(next.retired).toEqual([]);
+ expect(next.tickets).toEqual([]);
+ expect(next.reservation).toBeNull();
+ expect(next.confirmed.profile).toMatchObject({revision:42,xp:0,highestLevel:0});
+ // A reconnect that cannot reach the server keeps the cleared campaign.
+ expect(reconcileSync(next,{cloud:null},NOW)).toMatchObject({xp:0,highestLevel:0,resetAt:RESET_AT});
+ // Syncing again against the same reset leaves the cleared campaign alone.
+ expect(reconcileSync(next,{cloud},NOW)).toMatchObject({xp:0,highestLevel:0,resetAt:RESET_AT});
+});
+
+it('discards a campaign saved before the reset instead of writing it back',async()=>{
+ const summary=summaryFor('local');
+ const local={...recordRun(emptyProfile(),{summary,now:NOW}).profile,device:'phone',highestLevel:6,xp:5200,
+  pending:[{summary,at:NOW.toISOString()}],outbox:[{id:'local',payload:payloadFor('local'),summary,queuedAt:NOW.toISOString()}],
+  settings:{sound:false,haptics:true}};
+ let writes=0;
+ const api={device:'phone',readSave:async()=>({revision:4,reset_at:RESET_AT,
+  progress:{xp:0,highestLevel:0,counters:{},levels:{},periods:{},cursors:{}}}),
+  writeSave:async()=>{writes+=1;}};
+ const update=await saveCampaign(local,api);
+ expect(writes).toBe(0);
+ // A run finished while the response was in flight is not thrown away.
+ expect(update({...local,pending:[{summary:summaryFor('during'),at:NOW.toISOString()}]}).pending).toHaveLength(1);
+ const next=update(local);
+ expect(next).toMatchObject({xp:0,highestLevel:0,weapon:'slingshot',resetAt:RESET_AT,
+  settings:{sound:false,haptics:true},pending:[],outbox:[]});
+ expect(next.confirmed.profile.xp).toBe(0);
+ // From here the device carries the reset stamp, so its own slot syncs normally.
+ const kept=await saveCampaign(next,api);
+ expect(writes).toBe(0);
+ expect(kept(next)).toMatchObject({xp:0,highestLevel:0,resetAt:RESET_AT});
+});
+
+it('adopts the cleared account from the family sync and survives a restart',async()=>{
+ const local={...queued(['fs-run-1']),device:'phone',xp:900,highestLevel:4,weapon:'rifle',
+  settings:{sound:false,haptics:true}};
+ const cloud=clearedCloud({revision:7,tickets:[{id:'fresh-ticket',seed:5}],accepted:[]});
+ const api={device:'phone',async submitRun(){throw Object.assign(new Error('Reservation unavailable.'),{held:true});},
+  async fetchProfile(){return cloud;}};
+ const update=await syncFamily(local,api);
+ const next=update(local);
+ expect(next).toMatchObject({xp:0,highestLevel:0,weapon:'slingshot',resetAt:RESET_AT,
+  settings:{sound:false,haptics:true}});
+ expect(next.outbox).toEqual([]);
+ expect(next.tickets.map(ticket=>ticket.id)).toEqual(['fresh-ticket']);
+ const storage=memoryStorage();
+ expect(saveProfile(next,'reset-owner',storage)).toBe(true);
+ const loaded=loadProfile('reset-owner',storage);
+ expect(loaded).toMatchObject({xp:0,highestLevel:0,weapon:'slingshot',resetAt:RESET_AT,
+  settings:{sound:false,haptics:true}});
+ expect(loaded.confirmed.profile.xp).toBe(0);
+ // Another device that still holds the old campaign clears on its next sync,
+ // while the device that reset keeps its cleared profile.
+ expect(reconcileSync(loaded,{cloud},NOW)).toMatchObject({xp:0,highestLevel:0});
+});

@@ -99,6 +99,7 @@ export function normalizeProfile(raw){
   ...base,v:PROFILE_VERSION,confirmed:raw.confirmed||null,device:raw.device||null,
   pending:raw.pending===undefined?legacyPending(outbox):sanitizePending(raw.pending),
   heldIds:raw.heldIds||[],reservation:raw.reservation||null,retired:raw.retired||[],
+  resetAt:iso(raw.resetAt),
   revision:int(raw.revision,0,1e9),
   xp:int(raw.xp,0,2e9),
   highestLevel:int(raw.highestLevel,0,MAX_LEVEL),
@@ -172,11 +173,35 @@ export function adoptCloud(cloud,local){
   periods:sanitizePeriods(cloud?.periods),
   weapon:weaponSelectable(row,local?.weapon)?local.weapon:base.weapon,
   achievements:{...(row.achievements??local?.achievements??{})},arsenal:row.arsenal||{},combo:row.combo||0,
-  tickets:cloud.tickets??local.tickets??[],targets:cloud.targets??local.targets??[],
+  tickets:cloud?.tickets??local.tickets??[],targets:cloud?.targets??local.targets??[],
   recent:[...(local?.recent||[])],
   settings:{...base.settings,...(local?.settings||{})},
+  resetAt:iso(cloud?.resetAt)??iso(local?.resetAt),
   outbox:[...(local?.outbox||[])],
  };
+}
+
+// The account reset time is the only marker that moves a campaign backwards.
+// A device whose own stamp is missing or older than the server's holds progress
+// from before the reset, so it discards that campaign instead of syncing it back.
+export function resetSince(local,cloud){
+ const stamp=iso(cloud?.resetAt);
+ return !!stamp&&stamp!==iso(local?.resetAt);
+}
+
+// Clears this device's campaign while keeping its preferences and the family
+// circle it can draw on. `base` is the server's own post-reset state when the
+// caller has one. The confirmed baseline is reset with it, so an offline or
+// failed read can never resurrect the deleted campaign.
+function clearedProfile(local,{resetAt,base}={}){
+ const merged={...emptyProfile(),...base,
+  settings:{...emptyProfile().settings,...(local?.settings||{}),...(base?.settings||{})}};
+ const next={...merged,pending:[],heldIds:[],retired:[],reservation:null,recent:[],outbox:[],
+  device:local?.device||base?.device||null,resetAt:iso(resetAt)??iso(local?.resetAt),
+  tickets:[...(base?.tickets||[])],targets:[...(base?.targets?.length?base.targets:local?.targets||[])]};
+ next.weapon=selectedWeapon(next);
+ next.confirmed=snapshot(next);
+ return next;
 }
 
 export function rebuildFromOutbox(profile,{now=new Date()}={}){
@@ -229,6 +254,9 @@ export async function flushOutbox({profile,api,now=new Date(),limit=SYNC_BATCH_S
 // settings change may have been saved locally while the request was in flight.
 export function reconcileSync(local,{cloud,resolved=[],rejected=[],held=[]},now=new Date()){
  if(cloud?.device&&local.device&&cloud.device!==local.device)return local;
+ // A reset replaces the whole campaign, including anything still queued here:
+ // the reservations those runs were recorded against are gone.
+ if(resetSince(local,cloud))return clearedProfile(local,{resetAt:cloud.resetAt,base:adoptCloud(cloud,{settings:local.settings})});
  const acknowledged=new Set([...(cloud?.accepted||[]),...resolved]);
  const outbox=local.outbox.filter(entry=>!acknowledged.has(entry.id))
   .map(entry=>held.includes(entry.id)?{...entry,held:true}:entry);
@@ -289,6 +317,13 @@ export function runHeadline(summary){
 // Concurrent devices rebase only their own unsaved summaries onto that slot.
 export async function saveCampaign(local,api,retry=true){
  const row=await api.readSave();
+ // The save slot was reset after this device last synced. Its own campaign is
+ // older than that reset, so it is discarded instead of written back over the
+ // slot — the oldest device to sync cannot reopen the old campaign.
+ const resetAt=iso(row?.reset_at);
+ if(resetAt&&resetAt!==iso(local.resetAt)){
+  return current=>current.pending===local.pending?clearedProfile(current,{resetAt}):current;
+ }
  const pending=local.pending||[];
  if(!row&&!local.counters.runs&&!local.xp&&!local.highestLevel)return null;
  const cursors=row?.progress?.cursors||{};
@@ -328,7 +363,12 @@ export async function syncFamily(local,api){
  const cloud=await api.fetchProfile(local.outbox.map(e=>e.id));
  if(cloud.device&&cloud.device!==api.device)return null;
  return current=>{
-  const {tickets,targets,retired,reservation,outbox,confirmed,revision}=reconcileSync(current,{...outcome,cloud});
+  const synced=reconcileSync(current,{...outcome,cloud});
+  // A reset replaces the whole campaign. Everything else travels as the
+  // reservations and confirmed baseline only, so family verification never
+  // overwrites personal progress.
+  if(resetSince(current,cloud))return synced;
+  const {tickets,targets,retired,reservation,outbox,confirmed,revision}=synced;
   return {...current,tickets,targets,retired,reservation,outbox,confirmed,revision};
  };
 }

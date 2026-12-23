@@ -175,6 +175,74 @@ it('reclaims abandoned tickets, keeps the upload grace period and scopes read-on
  expect(await count()).toBe(0);
 });
 
+it('resets one player back to level one without touching anyone else',async()=>{
+ const owner='88888888-8888-4888-8888-888888888888';
+ const other='99999999-9999-4999-8999-999999999999';
+ await db.exec(`reset role;insert into auth.users(id) values('${owner}'),('${other}')`);
+ const sync=async(who,device,ids=[],day='current_date')=>(await as('authenticated',who,
+  `select public.frost_sync('${device}',array[${ids.map(id=>"'"+id+"'").join(',')}]::text[],${day}) as state`)).rows[0].state;
+ await as('service_role','',commit(owner,run('fs-reset-00001'),0,progress({xp:4200,highestLevel:12,weapon:'avalanche'}),periods));
+ await as('service_role','',commit(other,run('fs-other-00001'),0,progress({xp:900,highestLevel:3}),periods));
+ const before=await sync(owner,a);
+ expect(before.tickets).toHaveLength(64);
+ expect(before.profile).toMatchObject({revision:1,xp:4200,highestLevel:12,weapon:'avalanche'});
+ await as('authenticated',owner,`insert into public.frost_personal_saves values('${owner}',3,'{"xp":4200,"cursors":{}}')`);
+ await as('authenticated',other,`insert into public.frost_personal_saves values('${other}',2,'{"xp":900}')`);
+
+ const rows=async(sql)=>{await db.exec('reset role');return (await db.query(sql)).rows;};
+
+ const reset=(await as('authenticated',owner,'select public.frost_reset() as out')).rows[0].out;
+ expect(reset.profile).toMatchObject({revision:2,xp:0,highestLevel:0,weapon:'slingshot',levels:{},
+  counters:{},achievements:{},arsenal:{},combo:0});
+ expect(reset.periods).toEqual({});
+ const after=await sync(owner,a);
+ expect(after.resetAt).toBe(reset.resetAt);
+ expect(after.profile).toMatchObject({xp:0,highestLevel:0,weapon:'slingshot',levels:{},counters:{}});
+ expect(after.periods).toEqual({});
+ // Reservations made before the reset are gone; the device is issued new ones.
+ expect(after.tickets).toHaveLength(64);
+ expect(after.tickets.some(ticket=>before.tickets.some(old=>old.id===ticket.id))).toBe(false);
+ expect((await rows(`select
+  (select count(*) from public.frost_runs where owner='${owner}')::int runs,
+  (select count(*) from public.frost_periods where owner='${owner}')::int periods,
+  (select count(*) from public.frost_calendar where owner='${owner}')::int calendar,
+  (select count(*) from public.frost_tickets where owner='${owner}')::int tickets`))[0])
+  .toEqual({runs:0,periods:0,calendar:0,tickets:64});
+ const save=(await rows(`select revision,progress,reset_at from public.frost_personal_saves where owner='${owner}'`))[0];
+ expect(save.progress).toMatchObject({xp:0,highestLevel:0});
+ expect(save.revision).toBe(4);
+ expect(save.reset_at).not.toBeNull();
+ const board=(await as('authenticated',owner,'select * from public.frost_leaderboard()')).rows;
+ expect(board).toHaveLength(1);
+ expect(board[0]).toMatchObject({user_id:owner,xp:0,highest_level:0,stars:0,cleared:0,best_score:0,runs:0});
+ expect((await as('authenticated',owner,'select * from public.frost_weekly()')).rows[0])
+  .toMatchObject({user_id:owner,xp:0,highest_level:0,stars:0,cleared:0,best_score:0,runs:0});
+
+ // The other player keeps their campaign, runs, periods and save throughout.
+ expect((await as('authenticated',other,'select public.frost_profile_state() as state')).rows[0].state)
+  .toMatchObject({profile:{xp:900,highestLevel:3},periods});
+ expect((await rows(`select
+  (select count(*) from public.frost_runs where owner='${other}')::int runs,
+  (select revision from public.frost_personal_saves where owner='${other}')::int revision`))[0])
+  .toEqual({runs:1,revision:2});
+ expect((await as('authenticated',other,'select * from public.frost_leaderboard()')).rows[0])
+  .toMatchObject({user_id:other,xp:900,highest_level:3,best_score:400,runs:1});
+
+ // A second reset on another player still clears only that player.
+ const otherReset=(await as('authenticated',other,'select public.frost_reset() as out')).rows[0].out;
+ expect(otherReset).toMatchObject({profile:{xp:0,highestLevel:0,weapon:'slingshot'},periods:{}});
+ expect((await as('authenticated',owner,'select public.frost_profile_state() as state')).rows[0].state)
+  .toMatchObject({profile:{xp:0,highestLevel:0},periods:{}});
+ expect((await rows(`select revision,progress->>'xp' xp from public.frost_personal_saves where owner='${owner}'`))[0])
+  .toMatchObject({revision:4,xp:'0'});
+
+ await expect(as('anon','','select public.frost_reset()')).rejects.toThrow(/permission denied/);
+ await db.exec(`reset role;insert into public.account_deletion_requests(owner_id) values('${owner}')`);
+ await expect(as('authenticated',owner,'select public.frost_reset()')).rejects.toThrow(/Active session/);
+ await db.exec(`reset role;delete from public.account_deletion_requests where owner_id='${owner}';
+  delete from auth.users where id in('${owner}','${other}')`);
+},30000);
+
 it('keeps personal saves private, revision checked and independent of family scores',async()=>{
  const owner='77777777-7777-4777-8777-777777777777';
  await db.exec(`reset role;insert into auth.users(id) values('${owner}')`);
