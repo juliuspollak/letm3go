@@ -157,7 +157,6 @@
 @keyframes frost-rise{from{transform:translateY(9px);opacity:0}to{transform:none;opacity:1}}
 @media(prefers-reduced-motion:reduce){.frost-siege *{animation:none!important;transition:none!important}}
 
-.frost-siege .frost-mode{background:#0b2041bf;border:1px solid #aad9ff5c;border-radius:22px;padding:0 14px;height:44px;font-size:14px;font-weight:700}
 .frost-siege .frost-head{gap:6px}
 .frost-siege .frost-head strong{font-size:clamp(14px,4vw,18px)}
 .frost-hero{display:grid;justify-items:center;align-content:center;gap:12px;min-height:clamp(230px,48dvh,460px);text-align:center;text-shadow:0 2px 14px #061433}
@@ -168,6 +167,6 @@
 .frost-hero[data-compact=true]{min-height:0;gap:3px;padding:8px 0 14px}
 .frost-hero[data-compact=true] h2{display:none}
 .frost-hero[data-compact=true] button{height:44px;font-size:17px}
-@media(max-width:360px){.frost-siege .frost-mode{padding:0 9px}.frost-siege .frost-head{padding:0 6px}}
+@media(max-width:360px){.frost-siege .frost-head{padding:0 6px}}
 
 .frost-siege button.frost-primary{color:#062036}

@@ -299,7 +299,7 @@ it('keeps the campaign open across friend updates and exits when the Watch start
  try{
   friends.people=[{user_id:'ann',display_name:'Ann'}];
   const {rerender}=setup([]);
-  fireEvent.click(screen.getByRole('button',{name:'Play snowball fight'}));
+  fireEvent.click(screen.getByRole('button',{name:'Play Frost Siege'}));
   await act(async()=>{});
   const game=screen.getByRole('dialog',{name:'Frost Siege'});
   expect(within(game).getByRole('button',{name:'Play'})).toBeEnabled();

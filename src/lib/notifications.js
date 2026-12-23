@@ -112,11 +112,3 @@ export function useNotifications(owner,{onOpen=()=>{}}={}){
  },[items,markOneRead,owner,refresh]);
  return {items,count:items.length,refresh,markRead,markOneRead,markProfileRead};
 }
-
-export async function sendSnowball(userID,client=supabase){
- if(!client)return 'offline';
- try{
-  const {error}=await client.rpc('send_snowball',{p_to:userID});
-  return !error?'sent':error.code==='P0001'?'cooldown':'offline';
- }catch{return 'offline';}
-}

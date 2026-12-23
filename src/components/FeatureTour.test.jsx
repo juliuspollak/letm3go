@@ -40,7 +40,7 @@ it('points at Record and then Profile and remembers completion per account',()=>
 
 it('skips unavailable controls and remembers Skip',()=>{
  const close=setup(false);
- expect(screen.queryByText('Play with friends')).toBeNull();
+ expect(screen.queryByText('Play Frost Siege')).toBeNull();
  fireEvent.click(screen.getByText('Skip'));
  expect(close).toHaveBeenCalledOnce();
  expect(needsTour('me')).toBe(false);

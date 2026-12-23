@@ -2,7 +2,7 @@ import {useLayoutEffect,useRef,useState} from 'react';
 import {tourKey} from '../lib/featureTour.js';
 
 const tips=[
- {selector:'.mobile-nav-record .record-control',title:'Play with friends',body:'Hold to start a snowball fight. Tap once to record as usual.'},
+ {selector:'.mobile-nav-record .record-control',title:'Play Frost Siege',body:'Hold to open Frost Siege. Tap once to record as usual.'},
  {selector:'.header-avatar',title:'Your notifications',body:'Mark all as read or replay these tips from your profile.'},
 ];
 

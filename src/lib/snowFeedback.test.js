@@ -1,23 +1,22 @@
-import {cleanup,renderHook} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
-import {useShieldBreak} from './snowFeedback.js';
+import {buzz} from './snowFeedback.js';
 
 const impact=vi.hoisted(()=>vi.fn(async()=>{}));
-vi.mock('@capacitor/core',()=>({Capacitor:{isNativePlatform:()=>true},registerPlugin:()=>({impact})}));
-afterEach(()=>{cleanup();vi.clearAllMocks();});
+const native=vi.hoisted(()=>({value:true}));
+vi.mock('@capacitor/core',()=>({Capacitor:{isNativePlatform:()=>native.value},registerPlugin:()=>({impact})}));
+afterEach(()=>{native.value=true;vi.clearAllMocks();vi.unstubAllGlobals();});
 
-it('gives a medium impact for each lost block and a heavy impact on the last one',()=>{
- const {rerender}=renderHook(remaining=>useShieldBreak(remaining),{initialProps:6});
+it('uses the native impact engine with the requested weight',()=>{
+ buzz();
+ buzz(55,true);
+ expect(impact.mock.calls.map(call=>call[0])).toEqual([{heavy:false},{heavy:true}]);
+});
+
+it('falls back to vibration in a browser without the native plugin',()=>{
+ native.value=false;
+ const vibrate=vi.fn();
+ vi.stubGlobal('navigator',{vibrate});
+ buzz(30,true);
  expect(impact).not.toHaveBeenCalled();
- for(let n=5;n>=0;n--){
-  rerender(n);
-  rerender(n);
-  expect(impact).toHaveBeenCalledTimes(6-n);
-  expect(impact).toHaveBeenLastCalledWith({heavy:n===0});
- }
- rerender(1);
- expect(impact).toHaveBeenCalledTimes(6);
- rerender(0);
- expect(impact).toHaveBeenCalledTimes(7);
- expect(impact).toHaveBeenLastCalledWith({heavy:true});
+ expect(vibrate).toHaveBeenCalledWith(30);
 });

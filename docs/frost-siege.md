@@ -1,6 +1,6 @@
 # Frost Siege
 
-Open **Snowball Fight** and tap **Play** or **Continue**. Online and Real are in the header. Clearing a level opens the next one immediately, even without a connection. The campaign has 20 levels. Every fifth level ends with a boss. In Endless Storm, clear four waves to enable **Bank run**. Every fifth wave brings back a boss. A run banks automatically at 30 minutes if eligible.
+Frost Siege is the only game. Open it from **❄ Play** on Home or by holding the Record button, then tap **Play** or **Continue**. Levels, weapons, missions, statistics and family rankings sit under the home screen. Clearing a level opens the next one immediately, even without a connection. The campaign has 20 levels. Every fifth level ends with a boss. In Endless Storm, clear four waves to enable **Bank run**. Every fifth wave brings back a boss. A run banks automatically at 30 minutes if eligible.
 
 ## Controls
 
@@ -25,6 +25,7 @@ Offline verification has limits. A valid replay proves an outcome is reachable. 
 1. Apply `20261221140000_frost_siege.sql`, `20261222090000_frost_campaign.sql`, `20261222120000_frost_reservations.sql` and `20261222160000_frost_personal_saves.sql` in timestamp order, skipping migrations already applied. The update keeps the existing sync signature. Check that authenticated users can call `frost_sync` and `frost_submission` and cannot write tickets or call either commit function.
 2. Deploy the `frost-siege` Edge Function with its shared replay modules. Confirm duplicate handling and ticketed replay versions 1, 2 and 3 before publishing clients. The function uses a read-only reservation check, authenticated session and service-only commit. Keep this verifier available during a client rollback.
 3. Version 3 projects ground contact, scale and lane positions from the same field used for aiming and collisions. Earlier ticketed runs retain the previous rules. Older instant-hit replays lack a reservation and stay on the device. Personal saves never write verified scores. The campaign can run independently before the online services are available.
+4. Apply `20261223090000_retire_snow_modes.sql` with the client update that ships Frost Siege alone. It drops the retired Classic, Online, Team Battle and Real RPCs, their private broadcast policy and the snowball notification index. `snow_rooms`, `snow_players` and `snow_flights` keep their rows and stay unreachable, so nothing is deleted. Installed clients lose the retired modes and their Play button keeps opening Frost Siege; no `frost_*` RPC changes.
 
 - `npm test` covers the shared simulation, replay, UI, queue and PGlite database tests.
 - `npm run test:postgres` runs the repository's local PostgreSQL concurrency suite.

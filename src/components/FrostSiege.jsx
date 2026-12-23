@@ -200,7 +200,7 @@ function ResultPanel({summary,events,profile,onRetry,onMap,onNext}){
  </div>;
 }
 
-export default function FrostSiege({owner,photos,people=[],onClose,onOnline,onReal}){
+export default function FrostSiege({owner,photos,people=[],onClose}){
  const [api]=useState(()=>createFrostApi(undefined,owner));
  const [storage]=useState(()=>frostStorage(owner));
  const [loaded,setLoaded]=useState(false);
@@ -362,9 +362,7 @@ export default function FrostSiege({owner,photos,people=[],onClose,onOnline,onRe
      onExit={()=>{setAttempt(null);setScreen('hub');}}/>
    :<>
     <header className="frost-head">
-     <strong>Snowball Fight</strong>
-     <button className="frost-mode" type="button" onClick={onOnline}>Online</button>
-     <button className="frost-mode" type="button" onClick={onReal}>Real</button>
+     <strong>Frost Siege</strong>
      <button type="button" className="frost-icon" onClick={()=>onClose?.()} aria-label="Close Frost Siege"><X size={20}/></button>
     </header>
     <div className="frost-body">
