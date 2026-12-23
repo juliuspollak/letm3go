@@ -164,7 +164,7 @@ export function weaponStatus(state){
 export function arsenalStatus(state){
  return WEAPON_IDS.map(id=>{
   const def=WEAPONS[id];
-  const ws=state.weapon===id?state.weaponState:state.inventory?.[id]??initialWeaponState(def);
+  const ws=weaponStateFor(state,id);
   const blocked=state.status!=='playing'?'finished':blockFor(def,ws,state.time);
   return {...describeWeapon(state,def,ws,blocked),equipped:state.weapon===id};
  });
@@ -305,15 +305,19 @@ function resolveShot(state,cast,options,volley){
   pushEvent(state,{type:'hit',x:point.x,y:point.y,kind:target.kind,targetId:target.id,crit,
    blocked:outcome.blocked,killed:outcome.killed,score:outcome.score,fromAbove:!!cast.fromAbove,
    damageType:options.damageType||'impact',overcharge:!!options.overcharge});
-  if(options.splash>0)splashDamage(state,point,options.splash*(options.splashBoost??1),new Set([target.id]));
+  if(options.splash>0)splashDamage(state,point,options.splash*(options.splashBoost??1),new Set([target.id]),options);
   return {hit:true,point,points:cast.points,killed:outcome.killed,score:outcome.score};
  }
  if(!volley.left&&!volley.hit)registerMiss(state);
- if(options.splash>0)splashDamage(state,point,options.splash*(options.splashBoost??1)*.6,new Set());
+ if(options.splash>0)splashDamage(state,point,options.splash*(options.splashBoost??1)*.6,new Set(),options);
  return {hit:false,point,points:cast.points,killed:false,score:0};
 }
-function splashDamage(state,point,radius,exclude){
- const options={damage:1,damageType:'impact',crit:false,splash:true};
+// Splash inherits the overcharge of the shot that caused it, so a heavier
+// projectile carries the same punch everywhere it lands.
+function splashDamage(state,point,radius,exclude,shot={}){
+ const overcharge=!!shot.overcharge;
+ const options={damage:1,damageType:'impact',crit:false,splash:true,overcharge,
+  armourBonus:overcharge?OVERCHARGE.armourBonus:1};
  for(const enemy of [...state.enemies]){
   if(enemy.dead||exclude.has(enemy.id)||!onField(enemy))continue;
   if(Math.hypot(enemy.x-point.x,enemy.y-point.y)<=radius+enemy.radius)hitTarget(state,enemy,point,options);
@@ -386,7 +390,10 @@ function cancelFriendCharge(state,friend){
 // objective.
 export function hitFriend(state,friend,options={}){
  if(friend.dead||friend.down)return {blocked:false,killed:false,score:0};
- const damage=Math.max(1,Math.round(options.damage??1));
+ // An Overcharge supply makes every projectile heavier, so a bubble takes the
+ // same share of the extra damage an enemy would.
+ const scaled=(options.damage??1)*(options.overcharge?OVERCHARGE.damage:1);
+ const damage=Math.max(1,Math.round(scaled*100)/100);
  const fromAbove=!!options.fromAbove;
  const now=state.time;
  const interrupted=cancelFriendCharge(state,friend);
@@ -438,15 +445,17 @@ export function detonateBomb(state,bomb,{chain=0,seen=new Set(),intercepted=fals
   if(Math.hypot(object.x-bomb.x,object.y-bomb.y)>BOMB_BLAST+object.radius)continue;
   if(object.kind==='bomb'){
    if(!seen.has(object.id))detonateBomb(state,object,{chain:chain+1,seen,intercepted:true});
-  } else if(object.kind==='crate')popCrate(state,object);
+  } else if(object.kind==='crate')popCrate(state,object,{source:'blast'});
   else if(object.kind==='bolt')object.dead=true;
  }
  if(!intercepted)damageCover(state,bomb.damage||1,{source:'bomb'});
  return points;
 }
 
-function popCrate(state,crate){
- return state.version>=6?openSupply(state,crate):openCrate(state,crate);
+// `source` says what broke the container: a shot of the player's own, a bomb
+// blast or an avalanche. Earlier rules opened a crate whatever touched it.
+function popCrate(state,crate,{source='player'}={}){
+ return state.version>=6?openSupply(state,crate,{source}):openCrate(state,crate);
 }
 
 function pickCrateReward(random){
@@ -527,23 +536,39 @@ export function supplyCadence(state){
  return {min:Math.round(min*hurry),max:Math.round(max*hurry),pressure};
 }
 
+// The live state of one loadout weapon: the held weapon carries it on the run
+// itself, a stowed one keeps it in the inventory and a weapon the player has
+// not touched yet is still full. Reading only the inventory hid the rifle's
+// real ammunition while it was the weapon in hand.
+export function weaponStateFor(state,id){
+ if(state.weapon===id)return state.weaponState;
+ const stored=state.inventory?.[id];
+ return stored??initialWeaponState(WEAPONS[id]);
+}
+
 // Which supply is worth sending right now: repairs when the barricade is thin,
-// recovery only when hearts are missing, ammunition when the guns run dry, and
-// a nuke only occasionally and never on top of another one.
+// recovery only when hearts are missing, ammunition only when a gun has
+// something to take, and a nuke only occasionally, never on top of another one
+// and never to a camp that cannot pay the cover it costs to fire.
 export function pickSupplyType(state){
  const now=state.time;
  const p=supplyPressure(state);
- const rifle=state.inventory?.rifle,cannon=state.inventory?.avalanche;
- const spent=rifle?1-(rifle.magazine+rifle.reserve)/Math.max(1,WEAPONS.rifle.magazine+WEAPONS.rifle.reserve):.5;
- const heat=cannon?clamp(cannon.heat/100+(cannon.overheatedUntil>now?.5:0),0,1):.3;
+ const rifle=weaponStateFor(state,'rifle'),cannon=weaponStateFor(state,'avalanche');
+ const rounds=Math.max(1,WEAPONS.rifle.magazine+WEAPONS.rifle.reserve);
+ const spent=clamp(1-(rifle.magazine+rifle.reserve)/rounds,0,1);
+ const heat=clamp(cannon.heat/100+(cannon.overheatedUntil>now?.5:0),0,1);
+ // With loaded guns there is nothing for Weapon Supplies to give, so it is left
+ // out instead of landing as an empty crate the player has to shoot twice.
+ const dry=spent>.02||heat>.02;
  const nukeLive=state.objects.some(object=>object.kind==='crate'&&!object.dead&&object.supply==='nuke');
+ const affordable=state.cover>SUPPLY.coverDamage;
  const weights=[
   ['shield',2+9*p.cover+(p.cover>=1?3:0)],
   ['heal',state.hearts<MAX_HEARTS?3+12*p.health*(state.hearts===1?1.3:1):0],
   ['overcharge',2.4+5.5*p.crowd],
   ['freeze',1.6+7*p.crowd],
-  ['weapons',1.2+6*spent+4*heat],
-  ['nuke',now>=(state.nukeAt??0)&&!nukeLive?.7+2.4*p.pressure:0],
+  ['weapons',dry?1.2+6*spent+4*heat:0],
+  ['nuke',now>=(state.nukeAt??0)&&!nukeLive&&affordable?.7+2.4*p.pressure:0],
  ];
  let total=0;
  for(const [,weight] of weights)total+=weight;
@@ -558,7 +583,7 @@ export function resupplyArsenal(state){
  let changed=false;
  for(const id of ['rifle','avalanche']){
   const def=WEAPONS[id];
-  const ws=id===state.weapon?state.weaponState:(state.inventory[id]??(state.inventory[id]=initialWeaponState(def)));
+  const ws=weaponStateFor(state,id);
   if(def.kind==='rounds'){
    if(ws.magazine<def.magazine||ws.reserve<def.reserve){
     ws.magazine=def.magazine;ws.reserve=def.reserve;ws.reloadUntil=0;ws.nextTrickleAt=0;changed=true;
@@ -575,10 +600,18 @@ export function resupplyArsenal(state){
  return changed;
 }
 
-export function openSupply(state,crate){
+// A supply is a container the player chooses to open with a shot. A blast or an
+// avalanche only wrecks it: an enemy bomb must never set off the Frost Nuke, and
+// nothing out of the player's hands may spend cover or hearts.
+export function openSupply(state,crate,{source='player'}={}){
  if(crate.dead)return {blocked:false,killed:false,score:0};
  const kind=SUPPLIES[crate.supply]?crate.supply:'shield';
  const def=SUPPLIES[kind];
+ if(source!=='player'){
+  crate.dead=true;
+  pushEvent(state,{type:'supplyLost',reason:source,supply:kind,x:crate.x,y:crate.y});
+  return {blocked:false,killed:true,score:0};
+ }
  if(kind==='nuke'){
   crate.dead=true;
   state.counters.crates+=1;
@@ -659,13 +692,20 @@ export function spawnSupply(state,{type=null,x=null,depth=null,dropped=false,eme
 // The level's own supply budget runs on a difficulty-aware cadence. Once that
 // budget is spent, a camp under real pressure still gets an emergency drop; it
 // is spaced out so a bad moment cannot turn into an endless stream of crates.
+// A camp down to its last heart or its last block of cover is helped even while
+// an unrelated supply is still lying on the snow, because waiting for that one
+// to be shot can be the difference between a recovery and a lost run. A supply
+// that can already recover the camp still counts, so the help never stacks.
 function advanceSupplies(state){
  const now=state.time;
- const live=state.objects.filter(object=>object.kind==='crate'&&!object.dead).length;
- if(live>=SUPPLY.maxOnField)return;
+ const crates=state.objects.filter(object=>object.kind==='crate'&&!object.dead);
+ if(crates.length>=SUPPLY.maxOnField)return;
  if(state.cratesLeft>0&&now>=state.nextCrateAt){spawnSupply(state);return;}
  const threshold=SUPPLY.emergencyAt-(state.config.boss?SUPPLY.bossEase:0);
- if(!live&&supplyPressure(state).pressure>=threshold&&now>=state.pressureAt){
+ const critical=state.hearts<=1||state.cover<=1;
+ const able=crates.some(object=>
+  (object.supply==='heal'&&state.hearts<MAX_HEARTS)||(object.supply==='shield'&&state.cover<BARRICADE_MAX));
+ if((!crates.length||(critical&&!able))&&supplyPressure(state).pressure>=threshold&&now>=state.pressureAt){
   spawnSupply(state,{emergency:true});
   state.pressureAt=now+SUPPLY.emergencyGapMs;
  }
@@ -702,7 +742,8 @@ export function damageEnemy(state,enemy,options={}){
  }
  enemy.hp-=body;
  pushEvent(state,{type:'enemyHit',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:enemy.name,
-  body:Math.round(body*100)/100,crit:!!options.crit,blocked,frozen,damageType,splash:!!options.splash});
+  body:Math.round(body*100)/100,crit:!!options.crit,blocked,frozen,damageType,splash:!!options.splash,
+  overcharge:!!options.overcharge});
  if(enemy.hp<=1e-6)return killEnemy(state,enemy,{frozen});
  // v4: light enemies flinch away from a hit that does not kill them.
  if(state.version>=4&&enemy.kind==='enemy'&&(enemy.role==='flanker'||enemy.role==='sniper')&&state.random()<.45){
@@ -800,7 +841,17 @@ export function detonateNuke(state,{x=FIELD.width/2,y=FIELD.height*.42,source='w
   hitTarget(state,enemy,{x:enemy.x,y:enemy.y},{damage,damageType:def.damageType,crit:false});
  }
  for(const object of [...state.objects]){
-  if(object.dead||object.kind==='bonus'||object.kind==='friend')continue;
+  if(object.dead||object.kind==='bonus')continue;
+  // Rules v6: flying friend bubbles are on the battlefield too. The blast
+  // reaches every side of a bubble, so the ice shield takes the first hit and
+  // the friend inside takes the second, and a knockout still follows the usual
+  // down-and-respawn path. Earlier rules left bubbles alone.
+  if(object.kind==='friend'){
+   if(state.version<6)continue;
+   hitFriend(state,object,{damage:def.damage,damageType:def.damageType});
+   if(!object.dead&&!object.down)hitFriend(state,object,{damage:def.damage,damageType:def.damageType,fromAbove:true});
+   continue;
+  }
   if(object.kind==='crate'){
    const near=Math.hypot(object.x-x,(object.foot??object.y)-y)<=SUPPLY.nukeBlast;
    if(source==='supply'&&!near)continue;
@@ -1197,7 +1248,7 @@ function crashAvalanche(state,hazard){
  for(const object of [...state.objects]){
   if(object.dead)continue;
   if(object.kind==='plug'&&object.lane===hazard.lane)object.dead=true;
-  else if(object.kind==='crate'&&(object.depth==null?Math.abs(object.x-x)<40:Math.abs(object.x-groundPoint(x,object.depth,0).x)<40*object.radius/CRATE.radius))popCrate(state,object);
+  else if(object.kind==='crate'&&(object.depth==null?Math.abs(object.x-x)<40:Math.abs(object.x-groundPoint(x,object.depth,0).x)<40*object.radius/CRATE.radius))popCrate(state,object,{source:'avalanche'});
   else if(object.kind==='bomb'&&Math.abs(object.x-x)<40)detonateBomb(state,object,{intercepted:false});
  }
  for(const enemy of [...state.enemies]){

@@ -40,6 +40,18 @@ export function weaponUnlocked(profile,id){
  const rank=rankForXp(profile?.xp).rank;
  return def.legacy?rank>=def.unlockRank:unlockedWeaponIds(rank).includes(id);
 }
+// A weapon the player can actually equip and carry into a level. Weapons retired
+// in v6 stay eligible for the replays that recorded them, but they can never be
+// selected, shown as equipped or handed to the engine as the current loadout.
+export function weaponSelectable(profile,id){
+ return WEAPON_IDS.includes(id)&&weaponUnlocked(profile,id);
+}
+// The weapon the next run will start with, resolving anything stale or retired
+// back to the slingshot that every profile owns.
+export function selectedWeapon(profile){
+ const id=profile?.weapon;
+ return weaponSelectable(profile,id)?id:'slingshot';
+}
 
 // Summed metrics accumulate across runs; max metrics keep the best single run.
 export function mergeCounters(target,delta){

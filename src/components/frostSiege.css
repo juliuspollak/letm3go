@@ -103,7 +103,7 @@
  font-variant-numeric:tabular-nums;color:#d6f2ff;line-height:1;text-shadow:0 1px 3px #030b18cc}
 .frost-weapon-ammo{position:absolute;left:9px;right:9px;bottom:5px;height:3px;border-radius:3px;background:#ffffff2b;overflow:hidden}
 .frost-weapon-ammo i{display:block;height:100%;background:var(--tint,#9fe8ff);border-radius:3px}
-.frost-radial-item{position:absolute;width:68px;height:86px;padding:6px 4px 5px;display:flex;flex-direction:column;align-items:center;gap:2px;
+.frost-radial-item{position:absolute;left:var(--dx,0px);bottom:var(--dy,0px);width:68px;height:86px;padding:6px 4px 5px;display:flex;flex-direction:column;align-items:center;gap:2px;
  border-radius:20px;border:1px solid #9fd6ff4d;background:linear-gradient(165deg,#1a4a7ae6,#0a1c3bf2);color:#eaf8ff;
  box-shadow:0 8px 18px #030b1866;animation:frost-pop .18s ease-out both}
 .frost-radial-item[data-equipped=true]{border-color:var(--tint,#9fe8ff);background:linear-gradient(165deg,#2a6ca6f2,#0f2c55f5);
@@ -147,6 +147,14 @@
 @media(max-height:560px){
  .frost-hud{padding:6px 8px}
  .frost-hud .frost-icon{width:32px;height:32px}
+}
+/* A short viewport (landscape or a small phone) shrinks the whole fan evenly,
+   so the gaps between the buttons and the hub shrink with it and nothing laps. */
+@media(max-height:620px){
+ .frost-radial-item{left:calc(var(--dx,0px)*.8);bottom:calc(var(--dy,0px)*.8);width:54px;height:69px}
+ .frost-radial-name{font-size:10px}
+ .frost-radial-ammo{width:38px}
+ .frost-radial-label{max-width:48px;font-size:8px}
 }
 @media(prefers-reduced-motion:reduce){
  .frost-cover i{transition:none}

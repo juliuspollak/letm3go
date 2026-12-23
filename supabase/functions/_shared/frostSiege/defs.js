@@ -165,6 +165,14 @@ export const CRATE_REWARDS={
  points:{label:'Bonus points',color:'#ffe27a',score:150},
  trap:{label:'Booby trap!',color:'#ff8a6a',score:0},
 };
+// Overcharge is the Ice Breaker's armour-shattering punch as a temporary
+// upgrade: every projectile hits harder, wider and strips plate faster. The
+// window is measured in shots a player can actually land: the slingshot fires
+// on a drag and release, so at a deliberate pace it lands 8 shots in 9 seconds
+// against the rifle's 14. Fifteen seconds brings the unlimited weapon level
+// with the others and lifts a measured slingshot run from 3 to 7 wins in 10 on
+// level 10, while a three-weapon run barely moves (level 20: 6 to 7 wins in 8).
+export const OVERCHARGE={durationMs:15000,damage:1.75,armourBonus:1.5,splash:1.35};
 // Rules v6: the mystery crate becomes a battlefield supply drop. Every supply is
 // a shoot-to-activate container on the snow with its own emblem, colour and
 // effect; the Frost Nuke is one of them instead of a selectable weapon.
@@ -174,7 +182,7 @@ export const SUPPLIES={
  heal:{id:'heal',label:'Recovery',short:'Recovery',color:'#ff9bb0',glyph:'heart',score:80,radius:20,weight:3,
   blurb:'Restores one heart'},
  overcharge:{id:'overcharge',label:'Overcharge',short:'Overcharge',color:'#ffd76a',glyph:'bolt',score:100,radius:21,weight:3,
-  blurb:'Nine seconds of heavier, armour-shattering shots'},
+  blurb:`${OVERCHARGE.durationMs/1000} seconds of heavier, armour-shattering shots`},
  freeze:{id:'freeze',label:'Deep Freeze',short:'Freeze',color:'#a9f7ff',glyph:'snow',score:90,radius:21,weight:2,
   blurb:'Freezes every enemy on the field'},
  weapons:{id:'weapons',label:'Weapon Supplies',short:'Ammo',color:'#8fe9ff',glyph:'ammo',score:80,radius:21,weight:3,
@@ -194,9 +202,6 @@ export const SUPPLY={
  nukeGapMs:42000,nukeBlast:110,coverDamage:2,
  freezeMs:2600,ventHeat:60,ventMs:1200,
 };
-// Overcharge is the Ice Breaker's armour-shattering punch as a temporary
-// upgrade: every projectile hits harder, wider and strips plate faster.
-export const OVERCHARGE={durationMs:9000,damage:1.75,armourBonus:1.5,splash:1.35};
 export const BONUS={firstMs:22000,everyMs:26000,score:150,radius:19,speed:22,
  // Rules v4: friend bubbles are a regular part of the fight, not a rare extra.
  v4:{firstMs:4200,everyMs:12000,radius:21,speed:42,ttlMs:9500}};

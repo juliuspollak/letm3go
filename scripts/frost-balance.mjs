@@ -24,7 +24,9 @@ function aim(x,y){
  return cache.get(key);
 }
 // One scripted player: reaction delay in ms, pointing error in field pixels.
-function simulate(level,weapon,seed,delay,error){
+// `options.supplies` also spends shots on supply crates when the field is calm,
+// which is the only way to measure what a level's supplies are worth.
+function simulate(level,weapon,seed,delay,error,{supplies=false}={}){
  const state=createRun({level,weapon:weapon==='mixed'?'slingshot':weapon,seed,people:[{userId:'u1',name:'Ada'}]});
  const random=seededRandom(seed+42);
  let ready=0;
@@ -36,7 +38,14 @@ function simulate(level,weapon,seed,delay,error){
    // The friends objective is part of the level, so the bot shoots bubbles first.
    const need=state.objective?.kind==='friends'&&(state.counters.bonus||0)<state.objective.friends;
    const bubble=targets.find(o=>o.kind==='friend'||o.kind==='bonus');
-   const target=need&&bubble?bubble:targets.find(o=>o.kind!=='friend'&&o.kind!=='bonus');
+   let target=need&&bubble?bubble:targets.find(o=>o.kind!=='friend'&&o.kind!=='bonus');
+   if(supplies&&(!target||target.y<250)){
+    // Supply crates are shot when nothing is about to reach the barricade, or
+    // when their window is nearly closed.
+    const crates=state.objects.filter(o=>!o.dead&&o.kind==='crate'&&!o.falling);
+    const closing=crates.find(o=>o.expiresAt-state.time<3500);
+    if(closing||!target)target=closing??crates[0];
+   }
    if(weapon==='mixed'&&target){
     // Rules v6 loadout: the rifle carries the aimed shots, the cannon covers a
     // crowd while cool, and the slingshot fills every gap.
@@ -58,15 +67,22 @@ function simulate(level,weapon,seed,delay,error){
   }
   tick(state,40);
  }
- return {win:state.status==='victory',score:state.score};
+ return {win:state.status==='victory',score:state.score,crates:state.counters.crates||0};
 }
 // The mixed run models switching between the three loadout weapons.
 const mixed=process.argv.includes('--mixed');
+// `--supplies` also opens supply crates, so the same rows show what a level's
+// supplies are worth: how many dropped, how many were opened and what was
+// wrecked before the player could reach it.
+const supplies=process.argv.includes('--supplies');
 const seeds=mixed?Array.from({length:10},(_,i)=>i+1):[1,42,713,5,91];
 const levels=mixed?[1,5,7,10,12,15,17,20,21]:Array.from({length:20},(_,i)=>i+1);
 for(const [delay,error] of [[640,65],[360,36],[160,12]]){
  for(const weapon of mixed?['mixed']:['slingshot','rifle','avalanche']){
-  const wins=levels.map(level=>seeds.filter(seed=>simulate(level,weapon,seed,delay,error).win).length);
-  console.log(delay,weapon,wins.join(' '));
+  const runs=levels.map(level=>seeds.map(seed=>simulate(level,weapon,seed,delay,error,{supplies})));
+  console.log(delay,weapon,runs.map(cell=>cell.filter(run=>run.win).length).join(' '));
+  if(supplies){
+   console.log('  crates',runs.map(cell=>cell.reduce((sum,run)=>sum+run.crates,0)).join(' '));
+  }
  }
 }

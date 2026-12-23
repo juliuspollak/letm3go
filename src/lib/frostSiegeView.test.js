@@ -4,7 +4,7 @@ import {
  drawProjectile,shotLook,CLASSIC_PULL,descendingCrossing,
 } from './frostSiegeView.js';
 import {aimPath,createRun,fire,tick} from './frostSiegeEngine.js';
-import {ENEMIES,FIELD,LANES,SLING_ORIGIN,STOP_Y,SUPPLIES} from './frostSiegeDefs.js';
+import {ENEMIES,FIELD,LANES,SLING_ORIGIN,STOP_Y,SUPPLIES,OVERCHARGE} from './frostSiegeDefs.js';
 
 // Records every draw call so tests can assert both "it did not throw" and "it
 // actually drew the thing".
@@ -444,6 +444,24 @@ it('rules v6: projectile art matches the ammunition the engine actually fired',(
     x:180,y:220,points:Array.from({length:20},(_,i)=>({x:180,y:412-i*10}))},900)).not.toThrow();
   }
  }
+});
+
+it('rules v6: the aim reticle widens with an Overcharge and a wrecked supply says so',()=>{
+ const {ctx,calls}=recorder();
+ const cannon={...fakeState(),weaponDef:{id:'avalanche',kind:'rapid',charge:false,tint:'#ffd98a',splash:24}};
+ expect(drawAim(ctx,cannon,{direct:true,x:120,y:180})).toBe(true);
+ expect(calls.some(call=>call[0]==='arc'&&call[3]===24)).toBe(true);
+ // With the supply running the reticle covers the blast the engine applies.
+ const wide=recorder();
+ const charged={...fakeState(),weaponDef:cannon.weaponDef,overchargeUntil:9000};
+ expect(drawAim(wide.ctx,charged,{direct:true,x:120,y:180})).toBe(true);
+ expect(wide.calls.some(call=>call[0]==='arc'&&Math.abs(call[3]-24*OVERCHARGE.splash)<1e-6)).toBe(true);
+ // A supply wrecked by a bomb or an avalanche is reported as lost, not opened.
+ const fx=createFx();
+ applyEvents(fx,[{type:'supplyLost',reason:'blast',supply:'shield',x:120,y:200}]);
+ expect(fx.floaters.at(-1).text).toBe('Caught in the blast');
+ applyEvents(fx,[{type:'supplyLost',reason:'avalanche',supply:'heal',x:120,y:200}]);
+ expect(fx.floaters.at(-1).text).toBe('Buried by the avalanche');
 });
 
 it('rules v6: the nuke cinematic is anchored on the crate that blew up',()=>{

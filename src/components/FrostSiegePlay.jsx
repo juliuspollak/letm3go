@@ -8,7 +8,7 @@ import {
  canRetreat,equipWeapon,createRun,eventsSince,fire,retreat,runSummary,tick,weaponStatus,arsenalStatus,
 } from '../lib/frostSiegeEngine.js';
 import {buildRunPayload,newRunId,STEP_MS} from '../lib/frostSiegeReplay.js';
-import {advanceFx,applyEvents,createFx,drawScene,pointerPull,screenToField,VIEW,CLASSIC_PULL} from '../lib/frostSiegeView.js';
+import {advanceFx,applyEvents,createFx,drawScene,pointerPull,radialOffsets,screenToField,VIEW,CLASSIC_PULL} from '../lib/frostSiegeView.js';
 import {BARRICADE_MAX,RUN_LIMIT_MS} from '../lib/frostSiegeDefs.js';
 import {PULL_MIN} from '../lib/frostSiegeEngine.js';
 import {buzz} from '../lib/snowFeedback.js';
@@ -51,15 +51,6 @@ function WeaponArt({id,size=40}){
   <circle cx="24" cy="30" r="4.6" fill="#eaf8ff" stroke="#7fb2d6" strokeWidth="1.4"/>
   <circle cx="24" cy="30" r="1.8" fill="#9fe8ff"/>
  </svg>;
-}
-
-// Radial layout: the equipped weapon is the hub, the others fan out into the
-// free space up and to the right of it so one thumb can reach every option.
-function radialOffsets(count){
- if(count<=1)return [[0,0]];
- // [dx to the right, dy up] from the bottom-left corner the hub sits on.
- const spread=count===2?[[2,98],[86,38]]:[[6,104],[88,70],[100,2]];
- return spread.slice(0,count);
 }
 
 // Short synthesised cues keep the game audible without shipping audio files.
@@ -270,7 +261,11 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
      play.pending=null;
      const input={...pending,step:play.step};
      if(input.equip){
-      if(equipWeapon(state,input.equip)&&runId)play.inputs.push(input);
+      // A switch inside the 320 ms window is refused by the engine; keep the
+      // request queued for the next step so a fast double pick still lands on
+      // the weapon the player chose instead of being silently dropped.
+      if(state.weapon!==input.equip&&state.time<state.switchAt)play.pending={equip:input.equip};
+      else if(equipWeapon(state,input.equip)&&runId)play.inputs.push(input);
      }else if(input.retreat){
       if(retreat(state).ok&&runId)play.inputs.push(input);
      }else{
@@ -389,13 +384,17 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   const play=playBag();
   if(play.paused||play.finished)return;
   if((available?.length??1)<=1)return;
+  // Opening the selector abandons any aiming gesture in flight, so a pull that
+  // was never released can neither fire nor leave a stale drag behind.
   if(!wheel)resetGesture(play);
   setWheel(open=>!open);
  }
  function selectWeapon(id){
   const play=playBag(),state=runRef.current;
-  if(play.paused||play.finished||play.pending){setWheel(false);return;}
+  if(play.paused||play.finished){setWheel(false);return;}
   if(state.weapon===id){setWheel(false);return;}
+  // A pick always wins over an unconsumed tap: dropping it left the player
+  // holding a weapon they had just replaced.
   resetGesture(play);
   play.pending={equip:id};
   if(settingsRef.current?.haptics!==false)buzz(14);
@@ -456,7 +455,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
    {wheel&&wheelItems.map((item,index)=>{
     const [dx,dy]=offsets[index]||[0,0];
     return <button type="button" key={item.id} className="frost-radial-item" data-equipped={item.equipped}
-     data-ready={item.ready} style={{left:`${dx}px`,bottom:`${dy}px`,'--tint':item.tint}}
+     data-ready={item.ready} style={{'--dx':`${dx}px`,'--dy':`${dy}px`,'--tint':item.tint}}
      aria-pressed={item.equipped} aria-label={`${item.name}${item.equipped?' equipped':''}, ${item.label}`}
      onClick={()=>selectWeapon(item.id)}>
      <WeaponArt id={item.id} size={34}/>

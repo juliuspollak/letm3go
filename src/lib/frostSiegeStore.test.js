@@ -136,6 +136,15 @@ it('round-trips through storage and repairs malformed profiles',()=>{
  expect(repaired.levels['1']).toMatchObject({cleared:true,stars:3});
  expect(repaired.outbox.map(entry=>entry.payload.id)).toEqual(['fs-ok-1']);
  expect(repaired.settings).toEqual({sound:false,haptics:true});
+
+ // A save from before the loadout was trimmed can still name a retired weapon;
+ // it must never come back as the weapon in hand.
+ const retired=normalizeProfile({xp:9000,weapon:'nuke'});
+ expect(retired.weapon).toBe('slingshot');
+ expect(adoptCloud({profile:{revision:1,xp:9000,levels:{}}},{...emptyProfile(),xp:9000,weapon:'nuke'}).weapon)
+  .toBe('slingshot');
+ expect(adoptCloud({profile:{revision:1,xp:9000,levels:{}}},{...emptyProfile(),xp:9000,weapon:'avalanche'}).weapon)
+  .toBe('avalanche');
 });
 
 it('merges a cloud profile without losing local settings or queue',()=>{

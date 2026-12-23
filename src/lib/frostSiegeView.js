@@ -1,7 +1,7 @@
 // Frost Siege canvas renderer and effects. Pure drawing code: it reads engine
 // state, never mutates it, and falls back to vector art when a sprite has not
 // loaded, so the whole layer is testable with a recording 2D context.
-import {BARRICADE_MAX,FIELD,LANES,HORIZON,FRONT,groundPoint,SLING_ORIGIN,STOP_Y,SUPPLIES} from './frostSiegeDefs.js';
+import {BARRICADE_MAX,FIELD,LANES,HORIZON,FRONT,groundPoint,SLING_ORIGIN,STOP_Y,SUPPLIES,OVERCHARGE} from './frostSiegeDefs.js';
 import {aimPath,projectileRadius,shardPulls,PULL_MAX,PULL_X,PULL_Y,PULL_MIN} from './frostSiegeEngine.js';
 
 export const VIEW={width:FIELD.width,height:FIELD.height};
@@ -27,6 +27,19 @@ export function screenToField(clientX,clientY,rect,view){
  const scale=Math.max(.05,Number(view?.scale)||1);
  const left=Number(rect?.left)||0,top=Number(rect?.top)||0;
  return {x:(clientX-left-(Number(view?.ox)||0))/scale,y:(clientY-top-(Number(view?.oy)||0))/scale};
+}
+
+// Radial layout for the weapon selector: the equipped weapon is the hub, the
+// others fan out into the free space up and to the right of it so one thumb can
+// reach every option, anywhere on the arc from straight up to straight right.
+// [dx to the right, dy up] from the corner the hub sits on, in CSS pixels for a
+// 68x86 button. The fan keeps a clear gap between every pair of buttons and
+// between the buttons and the 60x60 hub: lapped targets on a phone are mis-taps,
+// and the three-weapon loadout used to overlap its middle and near buttons.
+export function radialOffsets(count){
+ if(count<=1)return [[0,0]];
+ if(count===2)return [[2,98],[86,38]];
+ return [[2,116],[84,96],[118,4]];
 }
 
 export const MAX_MARKS=150;
@@ -177,7 +190,7 @@ export function applyEvents(fx,events){
     stampMark(fx,'debris',x,y,{r:14});
     const restored=Math.max(1,Math.round(Number(event.repaired)||1));
     const extra=event.effect==='repaired'?` · +${restored} cover`:event.effect==='healed'?' · +1 heart':
-     event.effect==='overcharged'?' · 9s':event.effect==='frozen'?' · frozen':
+     event.effect==='overcharged'?` · ${Math.round(OVERCHARGE.durationMs/1000)}s`:event.effect==='frozen'?' · frozen':
      event.effect==='resupplied'?' · refilled':'';
     float(fx,x,y-20,`${event.label||'Supply'}${event.score?` +${event.score}`:''}${extra}`,color,14);
     // Shield Repair visibly rebuilds every block it paid for.
@@ -202,7 +215,10 @@ export function applyEvents(fx,events){
     break;
    }
    case 'supplyLost':
-    float(fx,x,y,event.reason==='nuke'?'Caught in the blast':'Supply lost','#9db8dd',12);
+    // A supply wrecked by a blast or an avalanche says so, so the player can
+    // tell it apart from one that simply timed out.
+    float(fx,x,y,event.reason==='nuke'||event.reason==='blast'?'Caught in the blast'
+     :event.reason==='avalanche'?'Buried by the avalanche':'Supply lost','#9db8dd',12);
     if(event.reason!=='expired')burst(fx,x,y,{count:10,color:'#cfe6ff',speed:150,size:2.6});
     break;
    case 'bonus':
@@ -992,7 +1008,10 @@ export function drawAim(ctx,state,pull,heldMs=0){
    ctx.strokeStyle='rgba(184,244,255,.38)';ctx.lineWidth=1.6;
    ctx.beginPath();ctx.moveTo(path[0].x,path[0].y);ctx.lineTo(tip.x,tip.y);ctx.stroke();
   }
-  const blast=def.kind==='freeze'?(def.freezeRadius||0):def.kind==='fan'?24:def.splash||0;
+  // Overcharge widens every blast, so the reticle shows the area the shot will
+  // really cover rather than the plain one.
+  const wide=state.overchargeUntil>state.time?OVERCHARGE.splash:1;
+  const blast=def.kind==='freeze'?(def.freezeRadius||0):def.kind==='fan'?24:(def.splash||0)*wide;
   if(blast>0){
    ctx.strokeStyle='rgba(159,240,255,.5)';ctx.lineWidth=1.6;
    ctx.beginPath();ctx.arc(end.x,end.y,blast,0,TAU);ctx.stroke();

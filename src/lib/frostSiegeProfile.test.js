@@ -1,10 +1,10 @@
 import {expect,it} from 'vitest';
 import {
- applyRun,achievementStates,emptyProfile,levelUnlocked,missionStates,profileProgress,weaponUnlocked,
+ applyRun,achievementStates,emptyProfile,levelUnlocked,missionStates,profileProgress,selectedWeapon,weaponSelectable,weaponUnlocked,
 } from './frostSiegeProfile.js';
 import {buildRunPayload,newRunId,newSeed,replayRun,verifyFinishedRun,eligibleRun,validateRunPayload,STEP_MS} from './frostSiegeReplay.js';
 import {aimPath,canRetreat,createRun,fire,retreat,runSummary,tick} from './frostSiegeEngine.js';
-import {WEAPONS,levelConfig,rankForXp,runXp,RULES_VERSION} from './frostSiegeDefs.js';
+import {WEAPONS,LEGACY_WEAPON_IDS,levelConfig,rankForXp,runXp,weaponById,RULES_VERSION} from './frostSiegeDefs.js';
 
 const NOW=new Date('2026-12-21T10:00:00.000Z');
 
@@ -159,6 +159,25 @@ it('only verifies a replay ending on the recorded terminal tick',()=>{
  expect(verifyFinishedRun({...payload,steps}).finished).toBe(true);
  expect(()=>verifyFinishedRun({...payload,steps:steps+1})).toThrow(/final recorded step/);
  expect(()=>verifyFinishedRun({...payload,level:22})).toThrow(/level/);
+});
+
+it('keeps a retired weapon eligible for its replays but out of the live loadout',()=>{
+ // A veteran profile holds enough XP for every retired weapon.
+ const veteran={...emptyProfile(),xp:9000};
+ for(const retired of LEGACY_WEAPON_IDS){
+  expect(weaponUnlocked(veteran,retired)).toBe(true);
+  expect(weaponSelectable(veteran,retired)).toBe(false);
+ }
+ // Even a save that still carries a retired weapon id starts on the slingshot.
+ expect(selectedWeapon({...veteran,weapon:'nuke'})).toBe('slingshot');
+ expect(selectedWeapon({...veteran,weapon:'cryo'})).toBe('slingshot');
+ // Weapons the campaign still offers follow the normal rank unlock.
+ expect(selectedWeapon({...veteran,weapon:'avalanche'})).toBe('avalanche');
+ expect(weaponSelectable(veteran,'avalanche')).toBe(true);
+ expect(weaponSelectable({...emptyProfile()},'rifle')).toBe(false);
+ expect(selectedWeapon({...emptyProfile(),weapon:'rifle'})).toBe('slingshot');
+ // Historical records still resolve the retired weapons.
+ expect(weaponById('nuke').name).toBe('Frost Nuke');
 });
 
 it('requires both campaign and weapon unlocks on the stored profile',()=>{

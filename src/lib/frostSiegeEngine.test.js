@@ -1,7 +1,7 @@
 import {it,expect} from 'vitest';
 import {
  createRun,equipWeapon,fire,fireBlock,weaponStatus,arsenalStatus,aimPath,aimPoint,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
- damageCover,detonateBomb,triggerHazard,advanceEnemy,tick,runSummary,retreat,canRetreat,
+ damageCover,detonateBomb,detonateNuke,triggerHazard,advanceEnemy,tick,runSummary,retreat,canRetreat,
  eventsSince,spawnEnemy,spawnBomb,spawnCrate,spawnBonus,spawnFriend,hitFriend,
  spawnSupply,openSupply,supplyCadence,supplyPressure,pickSupplyType,resupplyArsenal,
 } from './frostSiegeEngine.js';
@@ -1267,8 +1267,16 @@ it('rules v6: supply drops react to difficulty, pressure and health',()=>{
   seen.add(pickSupplyType({...hurt,time:SUPPLY.nukeGapMs+1,nukeAt:0,enemies:[],objects:[],random:()=>roll}));
  }
  expect(seen.has('heal')).toBe(true);
- expect(seen.has('nuke')).toBe(true);
  expect(seen.has('shield')).toBe(true);
+ // That camp has no barricade left, so it is never handed a blast whose cost
+ // would come straight out of its last heart.
+ expect(seen.has('nuke')).toBe(false);
+ const able={...hurt,cover:BARRICADE_MAX};
+ const blast=new Set();
+ for(let roll=0;roll<1;roll+=.05){
+  blast.add(pickSupplyType({...able,time:SUPPLY.nukeGapMs+1,nukeAt:0,enemies:[],objects:[],random:()=>roll}));
+ }
+ expect(blast.has('nuke')).toBe(true);
  expect(pickSupplyType({...calm,time:60e3,nukeAt:1e9,enemies:[],objects:[],random:()=>.999})).not.toBe('heal');
  // The level's own budget plus emergency drops keep a bad level 10 recoverable.
  expect(levelConfig(10).crates).toBeGreaterThan(levelConfig(10,5).crates);
@@ -1334,4 +1342,225 @@ it('rules v6: reports every loadout weapon with its own ammo and heat',()=>{
  run.inventory.avalanche.heat=0;run.inventory.avalanche.overheatedUntil=0;
  expect(resupplyArsenal(run)).toBe(false);
  expect(SUPPLIES.nuke.label).toBe('Frost Nuke');
+});
+
+// A supply is opened by the player's own shot. Nothing the enemy does may set
+// one off, least of all the Frost Nuke: its two cover cost would land on a camp
+// that never chose to pay it.
+it('rules v6: a bomb blast or an avalanche wrecks a supply instead of opening it',()=>{
+ const run=createRun({level:10,weapon:'slingshot',seed:41});
+ run.nextWaveAt=Infinity;
+ const landed=(type,x,depth)=>{
+  const supply=spawnSupply(run,{type,x,depth});
+  supply.chute=false;supply.falling=false;supply.dropMs=0;supply.y=supply.dropTo;
+  return supply;
+ };
+ const nuke=landed('nuke',180,.55);
+ const heal=landed('heal',190,.6);
+ run.hearts=2;run.cover=5;
+ const before={cover:run.cover,hearts:run.hearts,crates:run.counters.crates,nukes:run.counters.nukes};
+ run.random=()=>.5;
+ const bomb=spawnBomb(run,{x:180,y:nuke.y-6,targetX:180,fallMs:120,damage:1});
+ Object.assign(bomb,{x:180,y:nuke.y,targetX:180,targetY:nuke.y});
+ tick(run,240);
+ expect(nuke.dead).toBe(true);
+ expect(heal.dead).toBe(true);
+ // No detonation, no cover and no hearts from the supplies: only the bomb's own
+ // blast costs anything, and nothing counts as an opened crate.
+ expect(types(run)).not.toContain('nuke');
+ expect(run.counters.nukes).toBe(before.nukes);
+ expect(run.counters.crates).toBe(before.crates);
+ expect(run.cover).toBe(before.cover-1);
+ expect(run.hearts).toBe(before.hearts);
+ expect(run.events.filter(event=>event.type==='supplyLost'&&event.reason==='blast').length).toBe(2);
+ // An avalanche buries what it lands on for the same price.
+ const lane=createRun({level:16,weapon:'slingshot',seed:41});
+ lane.nextWaveAt=Infinity;
+ lane.hearts=2;lane.cover=5;
+ const buried=spawnSupply(lane,{type:'heal',x:LANES[2],depth:.5});
+ buried.chute=false;buried.falling=false;buried.dropMs=0;buried.y=buried.dropTo;
+ const wall=lane.cover;
+ lane.hazard={type:'avalanche',phase:'warn',lane:2,activeAt:lane.time};
+ tick(lane,80);
+ expect(buried.dead).toBe(true);
+ expect(lane.hearts).toBe(2);
+ expect(lane.counters.crates).toBe(0);
+ expect(lane.events.some(event=>event.type==='supplyLost'&&event.reason==='avalanche')).toBe(true);
+ // The avalanche still costs its own cover.
+ expect(lane.cover).toBe(wall-HAZARDS.avalanche.damage);
+ // A shot of the player's own opens the very same crate.
+ const shot=createRun({level:10,weapon:'slingshot',seed:41});
+ shot.nextWaveAt=Infinity;
+ shot.cover=4;
+ const hit=spawnSupply(shot,{type:'shield',x:180,depth:.55});
+ hit.chute=false;hit.falling=false;hit.dropMs=0;hit.y=hit.dropTo;
+ shot.random=()=>.5;
+ shoot(shot,{x:hit.x,y:hit.y},0);
+ tick(shot,900);
+ expect(hit.dead).toBe(true);
+ expect(shot.cover).toBe(5);
+ expect(shot.counters.crates).toBe(1);
+});
+
+// Weapon Supplies has to read the weapon in the player's hands, and it must
+// never arrive when there is nothing for it to give.
+it('rules v6: supply selection reads the weapon in hand and skips empty ammunition',()=>{
+ const run=createRun({level:6,weapon:'slingshot',seed:12});
+ run.nextWaveAt=Infinity;
+ const offered=state=>{
+  const seen=new Set();
+  for(let roll=0;roll<=1;roll+=.02)seen.add(pickSupplyType({...state,time:12000,nukeAt:1e9,enemies:[],objects:[],random:()=>roll}));
+  return seen;
+ };
+ // Neither gun has been touched, so an ammunition crate would be a dud.
+ expect(offered(run).has('weapons')).toBe(false);
+ // The rifle in hand has burned through its rounds. Its live state is the run's
+ // weapon state, while the inventory entry is still missing at this point.
+ expect(equipWeapon(run,'rifle')).toBe(true);
+ expect(run.inventory.rifle).toBeUndefined();
+ run.weaponState.magazine=1;run.weaponState.reserve=2;
+ expect(offered(run).has('weapons')).toBe(true);
+ expect(resupplyArsenal(run)).toBe(true);
+ expect(run.weaponState.magazine).toBe(WEAPONS.rifle.magazine);
+ expect(run.weaponState.reserve).toBe(WEAPONS.rifle.reserve);
+ expect(offered(run).has('weapons')).toBe(false);
+ // A stowed rifle still counts, and a hot cannon counts with a full rifle.
+ const stowed=createRun({level:6,weapon:'slingshot',seed:12});
+ stowed.nextWaveAt=Infinity;
+ expect(equipWeapon(stowed,'rifle')).toBe(true);
+ stowed.weaponState.reserve=4;
+ tick(stowed,400);
+ expect(equipWeapon(stowed,'avalanche')).toBe(true);
+ expect(offered(stowed).has('weapons')).toBe(true);
+ const hot=createRun({level:6,weapon:'slingshot',seed:12});
+ hot.nextWaveAt=Infinity;
+ expect(equipWeapon(hot,'avalanche')).toBe(true);
+ hot.weaponState.heat=91;
+ expect(offered(hot).has('weapons')).toBe(true);
+ // A forced vent counts as well as heat: the cannon has something to lose.
+ hot.weaponState.heat=20;hot.weaponState.overheatedUntil=hot.time+1200;
+ expect(offered(hot).has('weapons')).toBe(true);
+ hot.weaponState.overheatedUntil=0;hot.weaponState.heat=0;
+ expect(offered(hot).has('weapons')).toBe(false);
+});
+
+it('rules v6: a camp on its last heart or block still gets help beside an unrelated supply',()=>{
+ const run=createRun({level:12,weapon:'slingshot',seed:23});
+ run.nextWaveAt=Infinity;
+ run.cratesLeft=0;
+ // An unrelated supply is already on the snow. It cannot restore anything, so
+ // the camp gets an emergency drop of its own.
+ const idle=spawnSupply(run,{type:'freeze',x:60,depth:.5});
+ idle.chute=false;idle.falling=false;idle.dropMs=0;idle.y=idle.dropTo;
+ run.hearts=1;run.cover=1;
+ advance(run,400);
+ const first=run.events.filter(event=>event.type==='supplySpawn');
+ expect(first.length).toBe(2);
+ expect(first[1].emergency).toBe(true);
+ // A supply that can already recover the camp is enough: nothing stacks on top
+ // of it, and the field never holds more than its limit.
+ const recovering=spawnSupply(run,{type:'heal',x:120,depth:.5});
+ recovering.chute=false;recovering.falling=false;recovering.dropMs=0;recovering.y=recovering.dropTo;
+ run.pressureAt=run.time;
+ advance(run,400);
+ expect(run.events.filter(event=>event.type==='supplySpawn').length).toBe(3);
+ for(let cycle=0;cycle<40;cycle+=1){
+  run.cratesLeft=0;
+  advance(run,400);
+  expect(run.objects.filter(object=>object.kind==='crate'&&!object.dead).length)
+   .toBeLessThanOrEqual(SUPPLY.maxOnField);
+ }
+});
+
+
+it('rules v6: the frost nuke catches flying friend bubbles and knocks them out',()=>{
+ const run=createRun({level:12,weapon:'slingshot',seed:31});
+ run.nextWaveAt=Infinity;
+ const friend=pinFriend(run,200,120);
+ const before=run.counters.bonus;
+ detonateNuke(run,{x:180,y:150,source:'supply',cover:0});
+ // The shield takes the first hit and the friend inside takes the second, so a
+ // knockout still runs through the normal down and respawn path. The blast
+ // reaches the whole field, so every bubble flying in it goes down.
+ const downed=run.objects.filter(object=>object.kind==='friend'&&object.down);
+ expect(downed.length).toBeGreaterThanOrEqual(FRIEND.minCount);
+ expect(friend.shield).toBe(0);
+ expect(friend.down).toBe(true);
+ expect(friend.shootable).toBe(false);
+ expect(friend.respawnAt).toBe(run.time+FRIEND.respawnMs);
+ expect(run.counters.bonus).toBe(before+downed.length);
+ expect(run.events.some(event=>event.type==='friendShield'&&event.broken)).toBe(true);
+ expect(run.events.some(event=>event.type==='friendDown')).toBe(true);
+ tick(run,FRIEND.respawnMs+160);
+ expect(friend.down).toBe(false);
+ expect(friend.shootable).toBe(true);
+ expect(friend.hp).toBe(FRIEND.life);
+ expect(friend.shield).toBe(FRIEND.shield);
+ // Older rules left bubbles out of the blast, and they still do.
+ const legacy=createRun({version:5,level:3,weapon:'slingshot',seed:31});
+ legacy.nextWaveAt=Infinity;
+ const bubble=spawnFriend(legacy);
+ detonateNuke(legacy,{source:'weapon'});
+ expect(bubble.down).toBe(false);
+ expect(bubble.hp).toBe(FRIEND.life);
+ expect(bubble.shield).toBe(FRIEND.shield);
+});
+
+it('rules v6: overcharge tells the truth on splash damage and on friend bubbles',()=>{
+ const run=createRun({level:12,weapon:'slingshot',seed:44});
+ run.nextWaveAt=Infinity;
+ run.random=()=>.5;
+ const brute=(state,x,y)=>{
+  const enemy=spawnEnemy(state,'brute',2);
+  return Object.assign(enemy,{x,y,hp:40,maxHp:40,armour:0,maxArmour:0,frozenUntil:0,
+   state:'windup',strikeAt:state.time+600000});
+ };
+ const target=brute(run,180,180);
+ const beside=brute(run,206,180);
+ run.overchargeUntil=run.time+OVERCHARGE.durationMs;
+ shoot(run,{x:180,y:180},1500);
+ tick(run,2000);
+ // The target took the heavier shot, and every body inside the wider blast took
+ // the same share of it.
+ const hits=run.events.filter(event=>event.type==='enemyHit'&&event.body>0);
+ expect(hits.length).toBeGreaterThan(1);
+ expect(hits.every(event=>event.overcharge)).toBe(true);
+ const bodies=hits.map(event=>event.body).sort((a,b)=>b-a);
+ // An ice charge lands for two, and the wider blast beside it for one, both
+ // carrying the overcharge share.
+ expect(bodies[0]).toBeCloseTo(2*OVERCHARGE.damage,2);
+ expect(bodies.at(-1)).toBeCloseTo(OVERCHARGE.damage,2);
+ expect(40-target.hp).toBeCloseTo(2*OVERCHARGE.damage,2);
+ expect(40-beside.hp).toBeCloseTo(OVERCHARGE.damage,2);
+ // Without the supply the same shot leaves its splash at the plain damage.
+ const plain=createRun({level:12,weapon:'slingshot',seed:44});
+ plain.nextWaveAt=Infinity;
+ plain.random=()=>.5;
+ brute(plain,180,180);
+ const bystander=brute(plain,206,180);
+ shoot(plain,{x:180,y:180},1500);
+ tick(plain,2000);
+ const plainHits=plain.events.filter(event=>event.type==='enemyHit'&&event.body>0);
+ expect(plainHits.every(event=>!event.overcharge)).toBe(true);
+ expect(plainHits.map(event=>event.body).sort((a,b)=>b-a).at(-1)).toBeCloseTo(1,2);
+ expect(40-bystander.hp).toBeCloseTo(1,2);
+ // A friend bubble takes the overcharged share too: one plain snowball costs
+ // three quarters of a shield pip instead of a whole one.
+ const bubble=pinFriend(run,150,110);
+ hitFriend(run,bubble,{damage:1,overcharge:true});
+ expect(bubble.shield).toBeCloseTo(FRIEND.shield-OVERCHARGE.damage,2);
+ expect(bubble.hp).toBe(FRIEND.life);
+ // The remainder shatters on the next hit, which is when the body takes damage.
+ expect(hitFriend(run,bubble,{damage:1})).toMatchObject({blocked:true});
+ expect(bubble.shield).toBe(0);
+ expect(bubble.hp).toBe(FRIEND.life);
+ expect(hitFriend(run,bubble,{damage:1})).toMatchObject({blocked:false});
+ expect(bubble.hp).toBe(FRIEND.life-1);
+});
+
+it('rules v6: the overcharge window is long enough to be worth a slingshot draw',()=>{
+ // A deliberate player lands about eight slingshot shots in nine seconds and
+ // thirteen in fifteen, so the window is sized for the slowest weapon.
+ expect(OVERCHARGE.durationMs).toBeGreaterThanOrEqual(15000);
+ expect(SUPPLIES.overcharge.blurb).toContain(String(OVERCHARGE.durationMs/1000));
 });

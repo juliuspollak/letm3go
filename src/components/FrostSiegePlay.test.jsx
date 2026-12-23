@@ -1,6 +1,7 @@
 import {act,cleanup,fireEvent,render,screen} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import FrostSiegePlay from './FrostSiegePlay.jsx';
+import {radialOffsets} from '../lib/frostSiegeView.js';
 import {verifyFinishedRun} from '../lib/frostSiegeReplay.js';
 import {RULES_VERSION} from '../lib/frostSiegeDefs.js';
 
@@ -164,6 +165,71 @@ it('rules v6: opens the radial weapon selector and records the swap',()=>{
  expect(equip).toMatchObject({equip:'rifle'});
  expect(payload.v).toBe(RULES_VERSION);
  // The recorded swap replays to exactly the run that was played.
+ expect(verifyFinishedRun(payload).summary).toEqual(summary);
+});
+
+it('rules v6: the radial fan never laps its own buttons on a phone',()=>{
+ // Every button keeps a clear gap from its neighbours and from the hub, so a
+ // one-thumb tap can only ever land on the weapon the player meant.
+ const boxesFor=count=>{
+  const boxes=radialOffsets(count).map(([dx,dy])=>({left:dx,right:dx+68,bottom:dy,top:dy+86}));
+  if(count>1)boxes.push({left:0,right:60,bottom:0,top:60});
+  return boxes;
+ };
+ for(const count of [2,3]){
+  const boxes=boxesFor(count);
+  expect(radialOffsets(count)).toHaveLength(count);
+  for(let a=0;a<boxes.length;a+=1){
+   for(let b=a+1;b<boxes.length;b+=1){
+    const first=boxes[a],second=boxes[b];
+    const lapped=first.left<second.right&&second.left<first.right
+     &&first.bottom<second.top&&second.bottom<first.top;
+    expect(lapped,`${count} weapons, buttons ${a} and ${b}`).toBe(false);
+   }
+  }
+ }
+ expect(radialOffsets(1)).toEqual([[0,0]]);
+ // The component hands those offsets to the stylesheet, which turns them into
+ // the button's own left and bottom edges.
+ const {frames}=mountPlay({weapon:'slingshot',level:1,seed:17,available:['slingshot','rifle','avalanche']});
+ frames(2);
+ fireEvent.click(screen.getByRole('button',{name:/Classic Slingshot/}));
+ const items=document.querySelectorAll('.frost-radial-item');
+ expect(items).toHaveLength(3);
+ expect([...items].map(item=>[item.style.getPropertyValue('--dx'),item.style.getPropertyValue('--dy')]))
+  .toEqual(radialOffsets(3).map(([dx,dy])=>[`${dx}px`,`${dy}px`]));
+});
+
+it('rules v6: a rapid double switch lands on the second pick and never fires',()=>{
+ const {canvas,finish,frames,runUntilFinished}=mountPlay({weapon:'slingshot',level:1,seed:13,
+  available:['slingshot','rifle','avalanche']});
+ frames(2);
+ const hub=()=>screen.getByRole('button',{name:/: .* weapon selector/});
+ // Open the selector, then pick the rifle: the swap is recorded on the next step.
+ fireEvent.click(screen.getByRole('button',{name:/Classic Slingshot/}));
+ fireEvent.click(screen.getByRole('button',{name:/Frost Rifle, 8 \/ 24/}));
+ frames(2);
+ expect(hub().getAttribute('aria-label')).toMatch(/^Frost Rifle: 8 \/ 24/);
+ // While the selector is open the battlefield ignores every touch, so a stray
+ // tap can neither fire the weapon behind it nor leave a drag to release later.
+ fireEvent.click(hub());
+ fireEvent.pointerDown(canvas,{clientX:180,clientY:300,pointerId:1});
+ fireEvent.pointerMove(canvas,{clientX:220,clientY:360,pointerId:1});
+ fireEvent.pointerUp(canvas,{clientX:220,clientY:360,pointerId:1});
+ frames(1);
+ expect(hub().getAttribute('aria-expanded')).toBe('true');
+ fireEvent.click(screen.getByRole('button',{name:'Close weapon selector'}));
+ // Pick again inside the 320 ms switch window: the request waits its turn
+ // instead of being swallowed by the cool-down.
+ fireEvent.click(hub());
+ fireEvent.click(screen.getByRole('button',{name:/Avalanche Cannon, Heat 0%/}));
+ frames(3);
+ expect(hub().getAttribute('aria-label')).toMatch(/^Avalanche Cannon: Heat 0%/);
+ runUntilFinished();
+ const {payload,summary}=finish.mock.calls[0][0];
+ const swaps=payload.inputs.filter(input=>input.equip).map(input=>input.equip);
+ expect(swaps).toEqual(['rifle','avalanche']);
+ expect(payload.inputs.filter(Array.isArray)).toHaveLength(0);
  expect(verifyFinishedRun(payload).summary).toEqual(summary);
 });
 

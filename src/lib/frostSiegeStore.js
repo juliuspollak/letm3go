@@ -3,7 +3,7 @@
 // recovery paths are unit-testable without a network or a browser.
 import {ALL_WEAPON_IDS,COUNTER_KEYS,COUNTER_MODES,WEAPON_IDS} from './frostSiegeDefs.js';
 import {
- MAX_LEVEL,SYNC_BATCH_SIZE,MAX_RECENT,PROFILE_VERSION,applyRun,emptyProfile,zeroCounters,weaponUnlocked,
+ MAX_LEVEL,SYNC_BATCH_SIZE,MAX_RECENT,PROFILE_VERSION,applyRun,emptyProfile,zeroCounters,selectedWeapon,weaponSelectable,
 } from './frostSiegeProfile.js';
 
 export const STORAGE_PREFIX='letm3go:frost-siege:v1:';
@@ -170,7 +170,7 @@ export function adoptCloud(cloud,local){
   levels:sanitizeLevels(row.levels),
   counters:sanitizeCounters(row.counters),
   periods:sanitizePeriods(cloud?.periods),
-  weapon:weaponUnlocked(row,local?.weapon)?local.weapon:base.weapon,
+  weapon:weaponSelectable(row,local?.weapon)?local.weapon:base.weapon,
   achievements:{...(row.achievements??local?.achievements??{})},arsenal:row.arsenal||{},combo:row.combo||0,
   tickets:cloud.tickets??local.tickets??[],targets:cloud.targets??local.targets??[],
   recent:[...(local?.recent||[])],
@@ -189,7 +189,7 @@ export function rebuildFromOutbox(profile,{now=new Date()}={}){
   catch{/* keep the queue even when one summary cannot be replayed */}
  }
  return {...next,outbox:pending,recent:profile.recent,
-  weapon:weaponUnlocked(next,profile.weapon)?profile.weapon:'slingshot'};
+  weapon:selectedWeapon(next)};
 }
 
 
@@ -248,7 +248,7 @@ export function reconcileSync(local,{cloud,resolved=[],rejected=[],held=[]},now=
  const next=rebuildFromOutbox(base,{now});
  return {...next,tickets,device:local.device||current?.device,reservation:valid?reservation:null,
   retired:[...retired].slice(-128),confirmed:snapshot(base),
-  weapon:weaponUnlocked(next,local.weapon)?local.weapon:'slingshot'};
+  weapon:weaponSelectable(next,local.weapon)?local.weapon:'slingshot'};
 }
 
 export async function syncProfile({profile,api,now=new Date()}){

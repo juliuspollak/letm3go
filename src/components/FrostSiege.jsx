@@ -5,7 +5,7 @@ import {
  ACHIEVEMENTS,RANKS,WEAPON_IDS,LEGACY_WEAPON_IDS,levelConfig,rankForXp,weaponById,
 } from '../lib/frostSiegeDefs.js';
 import {
- MAX_LEVEL,achievementStates,levelUnlocked,missionStates,profileProgress,weaponUnlocked,
+ MAX_LEVEL,achievementStates,levelUnlocked,missionStates,profileProgress,selectedWeapon,weaponSelectable,
 } from '../lib/frostSiegeProfile.js';
 import {frostStorage} from '../lib/frostSiegeStorage.js';
 import {loadProfile,recordRun,nextTicket,queuePending,syncFamily,saveCampaign} from '../lib/frostSiegeStore.js';
@@ -18,6 +18,13 @@ const icons={slingshot:Orbit,rifle:Crosshair,breaker:Split,avalanche:Flame,cryo:
 const fmt=value=>Math.round(Number(value)||0).toLocaleString('en-US');
 const stars=count=>'★'.repeat(Math.max(0,Math.min(3,count||0)))+'☆'.repeat(3-Math.max(0,Math.min(3,count||0)));
 const rankXp=rankNumber=>RANKS.find(entry=>entry.rank===rankNumber)?.xp||0;
+// The one-line control hint under the Play button, in the equipped weapon's terms.
+const hintFor=id=>{
+ const def=weaponById(id);
+ return def.charge?'Pull the pouch back and release. Hold to charge ice or gold.'
+  :def.kind==='rapid'?'Hold and slide to aim the cannon.'
+  :'Tap a target to fire, or slide to adjust the aim.';
+};
 const ACHIEVEMENT_TITLES=new Map(ACHIEVEMENTS.map(row=>[row.id,row.title]));
 
 // Static level table built once from the shared definitions, grouped in tiers.
@@ -76,7 +83,7 @@ function WeaponPanel({profile,onEquip}){
  return <div className="frost-list">
   {WEAPON_IDS.map(id=>{
    const def=weaponById(id),Icon=icons[id];
-   const unlocked=weaponUnlocked(profile,id);
+   const unlocked=weaponSelectable(profile,id);
    const equipped=profile?.weapon===id;
    const rankName=RANKS.find(entry=>entry.rank===def.unlockRank)?.name||'';
    return <div key={id} className="frost-card frost-weapon-card" data-equipped={equipped} style={{'--tint':def.tint}}>
@@ -308,7 +315,7 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
  const start=useCallback(level=>{
   const current=profileRef.current;
   if(!levelUnlocked(current,level))return;
-  const weapon=weaponUnlocked(current,current.weapon)?current.weapon:'slingshot';
+  const weapon=selectedWeapon(current);
   const ticket=nextTicket(current,api.device);
   if(ticket){
    void storage.reserve().catch(()=>{ /* Personal saves require no replay space. */ });
@@ -349,7 +356,7 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
  },[]);
 
  const equip=useCallback(id=>{
-  if(!weaponUnlocked(profileRef.current,id))return;
+  if(!weaponSelectable(profileRef.current,id))return;
   commit({...profileRef.current,weapon:id});
  },[commit]);
 
@@ -389,7 +396,7 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
         <h2>Frost Siege</h2>
         <p>{nextLevel.tierName} · {nextLevel.endless?'Endless Storm':`Level ${level} · ${nextLevel.waveCount} waves`}</p>
         <button type="button" disabled={!loaded} onClick={()=>start(level)}>{profile.counters.runs?'Continue':'Play'}</button>
-        {!tab&&<small>{weaponById(profile.weapon).charge?'Pull the pouch back and release. Hold to charge ice or gold.':weaponById(profile.weapon).kind==='rapid'?'Hold and slide to aim the cannon.':'Tap a target to fire, or slide to adjust the aim.'}</small>}
+        {!tab&&<small>{hintFor(selectedWeapon(profile))}</small>}
        </div>
        <div className="frost-card frost-rank">
         <div className="frost-rank-top"><b>{rank.name}</b><span>{fmt(profile.xp)} XP</span></div>
