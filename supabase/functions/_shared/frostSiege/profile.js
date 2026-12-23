@@ -2,7 +2,7 @@
 // missions and achievements. Pure functions shared by the client store and the
 // Supabase submit function, so both always compute the same profile from a run.
 import {
- ACHIEVEMENTS,COUNTER_KEYS,COUNTER_MODES,ENDLESS_FROM,RANKS,WEAPON_IDS,
+ ACHIEVEMENTS,ALL_WEAPON_IDS,COUNTER_KEYS,COUNTER_MODES,ENDLESS_FROM,RANKS,WEAPON_IDS,
  missionsFor,periodSpec,rankForXp,runXp,unlockedWeaponIds,weaponById,
 } from './defs.js';
 
@@ -31,8 +31,14 @@ export function levelUnlocked(profile,level){
  if(n===1)return true;
  return (Number(profile?.highestLevel)||0)>=n-1;
 }
+// A retired weapon is only ever referenced by a replay recorded before v6;
+// eligibility for it follows the rank that unlocked it back then. The live
+// loadout only offers the unlocked weapons in WEAPON_IDS.
 export function weaponUnlocked(profile,id){
- return unlockedWeaponIds(rankForXp(profile?.xp).rank).includes(id);
+ const def=weaponById(id);
+ if(!def||def.id!==id)return false;
+ const rank=rankForXp(profile?.xp).rank;
+ return def.legacy?rank>=def.unlockRank:unlockedWeaponIds(rank).includes(id);
 }
 
 // Summed metrics accumulate across runs; max metrics keep the best single run.
@@ -168,7 +174,8 @@ export function applyRun(profile,summary,{now=new Date()}={}){
  };
  next.combo=Math.max(base.combo||0,summary.maxCombo||0);
  next.arsenal={...base.arsenal};
- for(const id of WEAPON_IDS){
+ // Historical weapon records are kept: a retired weapon's runs still count.
+ for(const id of ALL_WEAPON_IDS){
   const usage=summary.weaponStats?.[id];
   if(!usage?.shots)continue;
   const prior=base.arsenal?.[id]||{};

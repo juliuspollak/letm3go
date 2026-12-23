@@ -2,7 +2,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Snowflake,X,Crosshair,Split,Flame,Atom,Orbit} from 'lucide-react';
 import {
- ACHIEVEMENTS,RANKS,WEAPON_IDS,levelConfig,rankForXp,weaponById,
+ ACHIEVEMENTS,RANKS,WEAPON_IDS,LEGACY_WEAPON_IDS,levelConfig,rankForXp,weaponById,
 } from '../lib/frostSiegeDefs.js';
 import {
  MAX_LEVEL,achievementStates,levelUnlocked,missionStates,profileProgress,weaponUnlocked,
@@ -127,11 +127,19 @@ function GoalPanel({profile}){
   <div className="frost-result-stats">{Object.entries(metrics).map(([label,value])=><div key={label}><b>{typeof value==='number'?fmt(value):value}</b><small>{label}</small></div>)}</div>
   <h3 className="frost-tier">Eliminations</h3>
   <div className="frost-result-stats">{['spiders','stalkers','armoured','bombers','brutes','snipers','ufos','drones','meteors','bosses'].map(k=><div key={k}><b>{fmt(c[k])}</b><small>{k==='ufos'?'UFOs':k}</small></div>)}</div>
-  <h3 className="frost-tier">Arsenal · {profileProgress(profile).weapons.length} / 6</h3>
+  <h3 className="frost-tier">Arsenal · {profileProgress(profile).weapons.length} / {WEAPON_IDS.length}</h3>
   <div className="frost-list">{WEAPON_IDS.map(id=>{
    const u=profile.arsenal?.[id];
    return <div key={id} className="frost-card"><b>{weaponById(id).name}</b>
     <div className="frost-stats">{u?`${u.runs} runs · ${u.hits}/${u.shots} hits (${Math.round(100*u.hits/u.shots)}%) · ${u.kills} kills · best ${u.best} pts`:'No recorded shots'}</div></div>;
+  })}</div>
+  {/* Retired weapons keep their historical records; their punch lives on as supplies. */}
+  <h3 className="frost-tier">Retired gear</h3>
+  <div className="frost-list">{LEGACY_WEAPON_IDS.map(id=>{
+   const u=profile.arsenal?.[id],def=weaponById(id);
+   return <div key={id} className="frost-card" data-retired="true"><b>{def.name}</b>
+    <div className="frost-stats">{u?`${u.runs} runs · ${u.shots} shots · ${u.kills} kills · best ${u.best} pts`:'No recorded shots'}</div>
+    <div className="frost-stats">Now a battlefield supply</div></div>;
   })}</div>
   <h3 className="frost-tier">Achievements · {rows.filter(row=>row.unlocked).length} / {rows.length}</h3>
   <div className="frost-list">

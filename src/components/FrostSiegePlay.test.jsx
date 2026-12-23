@@ -8,7 +8,7 @@ afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
 // Drives the play surface the way the phone does: stub animation frames,
 // painted engine frames and pointer events in canvas pixels.
-function mountPlay({weapon='slingshot',level=20,seed=41,people=[]}={}){
+function mountPlay({weapon='slingshot',level=20,seed=41,people=[],available}={}){
  let frame,stamp=1000;
  vi.stubGlobal('requestAnimationFrame',fn=>{frame=fn;return 1;});
  vi.stubGlobal('cancelAnimationFrame',vi.fn());
@@ -20,7 +20,7 @@ function mountPlay({weapon='slingshot',level=20,seed=41,people=[]}={}){
  vi.spyOn(HTMLCanvasElement.prototype,'getContext').mockReturnValue(context);
  const finish=vi.fn();
  render(<FrostSiegePlay level={level} weapon={weapon} seed={seed} runId="fs-controls-01" people={people}
-  settings={{sound:false,haptics:false}} onFinish={finish}/>);
+  available={available} settings={{sound:false,haptics:false}} onFinish={finish}/>);
  const canvas=screen.getByTestId('frost-canvas');
  const frames=count=>act(()=>{for(let i=0;i<count&&!finish.mock.calls.length;i+=1)frame(stamp+=120);});
  const runUntilFinished=()=>{for(let i=0;i<60&&!finish.mock.calls.length;i+=1)frames(50);};
@@ -135,4 +135,45 @@ it('cancels interrupted gestures and saves a terminal tick without waiting for a
  const {payload,summary}=finish.mock.calls[0][0];
  expect(payload.inputs).toEqual([]);
  expect(verifyFinishedRun(payload).summary).toEqual(summary);
+});
+
+it('rules v6: opens the radial weapon selector and records the swap',()=>{
+ const {finish,frames,runUntilFinished}=mountPlay({weapon:'slingshot',level:1,seed:9,
+  available:['slingshot','rifle','avalanche']});
+ frames(2);
+ // Closed by default: only the equipped weapon chip is on screen, with its ammo badge.
+ const hub=screen.getByRole('button',{name:/Classic Slingshot/});
+ expect(hub.getAttribute('aria-expanded')).toBe('false');
+ expect(screen.queryByRole('button',{name:/Avalanche Cannon/})).toBeNull();
+ expect(screen.getByText('∞')).toBeTruthy();
+ fireEvent.click(hub);
+ expect(hub.getAttribute('aria-expanded')).toBe('true');
+ // The radial shows every unlocked weapon with its own ammunition or heat label.
+ const rifle=screen.getByRole('button',{name:/Frost Rifle, 8 \/ 24/});
+ const cannon=screen.getByRole('button',{name:/Avalanche Cannon, Heat 0%/});
+ expect(screen.getByRole('button',{name:/Classic Slingshot equipped/})).toBeTruthy();
+ fireEvent.click(rifle);
+ // Picking closes the wheel again and leaves the battlefield clear.
+ expect(screen.queryByRole('button',{name:/Avalanche Cannon/})).toBeNull();
+ frames(3);
+ expect(screen.getByRole('button',{name:/Frost Rifle: 8 \/ 24/})).toBeTruthy();
+ expect(cannon).toBeTruthy();
+ runUntilFinished();
+ const {payload,summary}=finish.mock.calls[0][0];
+ const equip=payload.inputs.find(input=>input.equip);
+ expect(equip).toMatchObject({equip:'rifle'});
+ expect(payload.v).toBe(RULES_VERSION);
+ // The recorded swap replays to exactly the run that was played.
+ expect(verifyFinishedRun(payload).summary).toEqual(summary);
+});
+
+it('rules v6: a locked weapon never appears in the radial selector',()=>{
+ const {frames}=mountPlay({weapon:'slingshot',level:1,seed:11,available:['slingshot','rifle']});
+ frames(2);
+ fireEvent.click(screen.getByRole('button',{name:/Classic Slingshot/}));
+ expect(screen.getByRole('button',{name:/Frost Rifle/})).toBeTruthy();
+ expect(screen.queryByRole('button',{name:/Avalanche Cannon/})).toBeNull();
+ // Tapping the backdrop closes the selector without firing or switching.
+ fireEvent.click(screen.getByRole('button',{name:'Close weapon selector'}));
+ expect(screen.getByRole('button',{name:/Classic Slingshot/}).getAttribute('aria-expanded')).toBe('false');
 });

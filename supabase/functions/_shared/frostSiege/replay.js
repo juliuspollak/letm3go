@@ -3,14 +3,16 @@
 // a submitted input log replays to exactly the run that happened on the phone.
 import {createRun,equipWeapon,fire,retreat,runSummary,tick} from './engine.js';
 import {MAX_LEVEL,levelUnlocked,weaponUnlocked} from './profile.js';
-import {RUN_LIMIT_MS,WEAPON_IDS} from './defs.js';
+import {RUN_LIMIT_MS,WEAPON_IDS,ALL_WEAPON_IDS} from './defs.js';
 
 export const STEP_MS=40;
-// Rules version 5: the classic Snowball Fight slingshot arc, flying friend
-// bubbles with shields and return fire, and crawlers that throw from range.
-// Versions 1-4 keep their original rules so ticketed runs recorded by
-// installed builds still verify.
-export const REPLAY_VERSION=5;
+// Rules version 6: three-weapon loadout, pressure-aware supply drops and the
+// Frost Nuke as a shoot-to-detonate crate. Version 5 (classic slingshot arc,
+// friend bubbles, crawler throws) and versions 1-4 keep their original rules so
+// ticketed runs recorded by installed builds still verify.
+export const REPLAY_VERSION=6;
+// Rules that still carried the six-weapon arsenal.
+const LEGACY_ARSENAL_VERSION=5;
 export const MAX_STEPS=RUN_LIMIT_MS/STEP_MS;
 export const MAX_INPUTS=MAX_STEPS;
 export const MAX_PEOPLE=8;
@@ -33,7 +35,9 @@ const number=(value,min,max,fallback=0)=>{
 // outside the engine's own limits is rejected before a single tick is spent.
 export function validateRunPayload(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid run payload.');
- if(![1,2,3,4,REPLAY_VERSION].includes(value.v))throw new Error('Unsupported run version.');
+ if(![1,2,3,4,LEGACY_ARSENAL_VERSION,REPLAY_VERSION].includes(value.v))throw new Error('Unsupported run version.');
+ // v6 trimmed the loadout to three weapons; older rules keep their six.
+ const arsenal=value.v>=REPLAY_VERSION?WEAPON_IDS:ALL_WEAPON_IDS;
  // v5 restores the classic pouch: the drag is bounded to the sling's draw.
  const pullX=value.v>=5?70:52,pullY=value.v>=5?78:150;
  const id=String(value.id||'');
@@ -41,7 +45,7 @@ export function validateRunPayload(value){
  const level=Math.floor(Number(value.level));
  if(!(level>=1&&level<=MAX_LEVEL))throw new Error('Invalid level.');
  const weapon=String(value.weapon||'');
- if(!WEAPON_IDS.includes(weapon))throw new Error('Unknown weapon.');
+ if(!arsenal.includes(weapon))throw new Error('Unknown weapon.');
  const seed=Number(value.seed);
  if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw new Error('Invalid seed.');
  const steps=Math.floor(Number(value.steps));
@@ -62,7 +66,7 @@ export function validateRunPayload(value){
   const elapsed=(step-Math.max(0,previous))*STEP_MS;
   previous=step;
   if(row.equip){
-   if(!WEAPON_IDS.includes(row.equip))throw new Error('Invalid switch.');
+   if(!arsenal.includes(row.equip))throw new Error('Invalid switch.');
    return {step,equip:row.equip};
   }
   if(row.direct)return {step,direct:true,x:number(row.x,0,360),y:number(row.y,14,390),heldMs:0};
@@ -116,6 +120,11 @@ export function verifyFinishedRun(payload){
  return replay;
 }
 
+// Rules v6 runs must use an unlocked weapon from the three-weapon loadout.
+// Runs recorded under the older six-weapon rules still verify against the
+// profile that recorded them, including the weapons retired in v6.
 export function eligibleRun(profile,run){
- return levelUnlocked(profile,run.level)&&weaponUnlocked(profile,run.weapon)&&(run.inputs||[]).every(i=>!i.equip||weaponUnlocked(profile,i.equip));
+ const legacy=(Number(run?.v)||0)<REPLAY_VERSION;
+ const allowed=id=>(legacy?ALL_WEAPON_IDS.includes(id):WEAPON_IDS.includes(id))&&weaponUnlocked(profile,id);
+ return levelUnlocked(profile,run.level)&&allowed(run.weapon)&&(run.inputs||[]).every(i=>!i.equip||allowed(i.equip));
 }

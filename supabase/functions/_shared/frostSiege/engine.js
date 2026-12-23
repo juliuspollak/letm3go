@@ -7,7 +7,7 @@ export {PULL_MAX,PULL_X,PULL_Y,classicPull,PULL_MIN};
 import {
  FIELD,LANES,laneX,groundPoint,HORIZON,FRONT,STOP_Y,WEAPONS,weaponById,ENEMIES,HAZARDS,CRATE,CRATE_REWARDS,BONUS,SLING_ORIGIN,
  RUN_LIMIT_MS,levelPlan,buildWave,seededRandom,clamp,COUNTER_KEYS,BARRICADE_MAX,runXp,RULES_VERSION,ROLES,STOP_DEPTH,
- FRIEND,THROWERS,THROW_GAP,
+ FRIEND,THROWERS,THROW_GAP,WEAPON_IDS,SUPPLIES,SUPPLY,OVERCHARGE,MAX_HEARTS,
 } from './defs.js';
 
 // How each damage type meets armour. impact splats and only spills once the
@@ -32,7 +32,10 @@ export function createRun({version=RULES_VERSION,level=1,weapon='slingshot',seed
  const random=seededRandom(seed);
  const plan=levelPlan(level,random,rules);
  const config=plan.config;
- const def=weaponById(weapon);
+ const requested=weaponById(weapon);
+ // Rules v6 only launch with the three-weapon loadout; a retired weapon id
+ // falls back to the slingshot so a stale saved selection can never start a run.
+ const def=rules>=6&&!WEAPON_IDS.includes(requested.id)?WEAPONS.slingshot:requested;
  const targets=(Array.isArray(people)?people:[]).filter(person=>person&&(person.userId||person.id)).slice(0,8);
  fallbackId+=1;
  const goal=config.objective||{kind:'clear',friends:0};
@@ -53,7 +56,10 @@ export function createRun({version=RULES_VERSION,level=1,weapon='slingshot',seed
   waveStartedAt:0, wavesCleared:0, nextWaveAt:900,
   weaponState:initialWeaponState(def),inventory:{},projectiles:[],weaponStats:{},switchAt:0,
   hazard:null, hazardAt:Object.fromEntries(config.hazards.map(type=>[type,HAZARDS[type].firstMs])),
-  nextMeteorAt:4200, nextCrateAt:CRATE.firstMs, cratesLeft:config.crates,
+  nextMeteorAt:4200, nextCrateAt:rules>=6?SUPPLY.firstMs:CRATE.firstMs, cratesLeft:config.crates,
+  // Rules v6: supply pressure timer, the next allowed nuke crate and the
+  // overcharge window.
+  pressureAt:0, nukeAt:SUPPLY.nukeGapMs, overchargeUntil:0,
   nextBonusAt:bonusAt, bonusTargets:targets, bonusIndex:0,
   // Rules v5: friend bubbles, a stagger counter and the shared enemy throw gate.
   friendCount:0, nextFriendAt:0, nextThrowAt:0, friendCharge:null, friendChargeAt:0,
@@ -64,6 +70,8 @@ export function createRun({version=RULES_VERSION,level=1,weapon='slingshot',seed
 
 export function equipWeapon(state,id){
  if(!Object.prototype.hasOwnProperty.call(WEAPONS,id)||state.weapon===id||state.status!=='playing'||state.time<state.switchAt)return false;
+ // Rules v6: the retired weapons are no longer part of the loadout.
+ if(state.version>=6&&!WEAPON_IDS.includes(id))return false;
  state.inventory[state.weapon]=state.weaponState;
  state.weapon=id;
  state.weaponDef=WEAPONS[id];
@@ -97,7 +105,12 @@ export function eventsSince(state,id){
 
 export function fireBlock(state){
  if(state.status!=='playing')return 'finished';
- const def=state.weaponDef, ws=state.weaponState, now=state.time;
+ return blockFor(state.weaponDef,state.weaponState,state.time);
+}
+
+// Why a weapon state cannot fire right now. Shared by the live weapon and by
+// the stowed ones the radial selector reports on.
+function blockFor(def,ws,now){
  if(now<ws.readyAt)return 'cooldown';
  if(def.kind==='rounds'&&now<ws.reloadUntil)return 'reloading';
  if(def.kind==='rapid'&&now<ws.overheatedUntil)return 'overheated';
@@ -115,13 +128,12 @@ function startReload(state){
  pushEvent(state,{type:'reload',until:ws.reloadUntil});
 }
 
-export function weaponStatus(state){
- const def=state.weaponDef, ws=state.weaponState, now=state.time;
- const blocked=fireBlock(state);
+function describeWeapon(state,def,ws,blocked){
+ const now=state.time;
  let ammo=1, label='Unlimited';
  if(def.kind==='rounds'){
   ammo=(ws.magazine+ws.reserve)/Math.max(1,def.magazine+def.reserve);
-  label=ws.reloadUntil?'Reloading…':`${ws.magazine} / ${ws.reserve}`;
+  label=ws.reloadUntil&&now<ws.reloadUntil?'Reloading…':`${ws.magazine} / ${ws.reserve}`;
  } else if(def.kind==='freeze'){
   ammo=ws.charges/Math.max(1,def.charges);
   label=`${ws.charges} / ${def.charges} charges`;
@@ -138,9 +150,24 @@ export function weaponStatus(state){
  } else if(def.charge){
   label='Hold to charge';
  }
- return {id:def.id,name:def.name,short:def.short,icon:def.icon,tint:def.tint,kind:def.kind,
+ return {id:def.id,name:def.name,short:def.short,icon:def.icon,tint:def.tint,kind:def.kind,charge:!!def.charge,
   blocked,ready:!blocked,ammo:clamp(ammo,0,1),label,heat:ws.heat,
   charges:ws.charges,magazine:ws.magazine,reserve:ws.reserve};
+}
+
+export function weaponStatus(state){
+ return describeWeapon(state,state.weaponDef,state.weaponState,fireBlock(state));
+}
+
+// Every selectable weapon with its own ammo, heat and readiness, so the radial
+// selector can show truthful indicators for weapons that are put away.
+export function arsenalStatus(state){
+ return WEAPON_IDS.map(id=>{
+  const def=WEAPONS[id];
+  const ws=state.weapon===id?state.weaponState:state.inventory?.[id]??initialWeaponState(def);
+  const blocked=state.status!=='playing'?'finished':blockFor(def,ws,state.time);
+  return {...describeWeapon(state,def,ws,blocked),equipped:state.weapon===id};
+ });
 }
 
 export function windDrift(state){
@@ -276,12 +303,13 @@ function resolveShot(state,cast,options,volley){
   if(options.freezeMs>0&&!options.freezeRadius)freezeEnemy(state,target,options.freezeMs);
   const outcome=hitTarget(state,target,point,{...options,crit,fromAbove:!!cast.fromAbove});
   pushEvent(state,{type:'hit',x:point.x,y:point.y,kind:target.kind,targetId:target.id,crit,
-   blocked:outcome.blocked,killed:outcome.killed,score:outcome.score,fromAbove:!!cast.fromAbove});
-  if(options.splash>0)splashDamage(state,point,options.splash,new Set([target.id]));
+   blocked:outcome.blocked,killed:outcome.killed,score:outcome.score,fromAbove:!!cast.fromAbove,
+   damageType:options.damageType||'impact',overcharge:!!options.overcharge});
+  if(options.splash>0)splashDamage(state,point,options.splash*(options.splashBoost??1),new Set([target.id]));
   return {hit:true,point,points:cast.points,killed:outcome.killed,score:outcome.score};
  }
  if(!volley.left&&!volley.hit)registerMiss(state);
- if(options.splash>0)splashDamage(state,point,options.splash*.6,new Set());
+ if(options.splash>0)splashDamage(state,point,options.splash*(options.splashBoost??1)*.6,new Set());
  return {hit:false,point,points:cast.points,killed:false,score:0};
 }
 function splashDamage(state,point,radius,exclude){
@@ -319,7 +347,7 @@ function hitObject(state,object,options={}){
   }
   return {blocked:true,killed:false,score:0};
  }
- if(object.kind==='crate')return openCrate(state,object);
+ if(object.kind==='crate')return popCrate(state,object);
  if(object.kind==='plug'){
   object.hp-=damage;
   if(object.hp<=0){
@@ -410,11 +438,15 @@ export function detonateBomb(state,bomb,{chain=0,seen=new Set(),intercepted=fals
   if(Math.hypot(object.x-bomb.x,object.y-bomb.y)>BOMB_BLAST+object.radius)continue;
   if(object.kind==='bomb'){
    if(!seen.has(object.id))detonateBomb(state,object,{chain:chain+1,seen,intercepted:true});
-  } else if(object.kind==='crate')openCrate(state,object);
+  } else if(object.kind==='crate')popCrate(state,object);
   else if(object.kind==='bolt')object.dead=true;
  }
  if(!intercepted)damageCover(state,bomb.damage||1,{source:'bomb'});
  return points;
+}
+
+function popCrate(state,crate){
+ return state.version>=6?openSupply(state,crate):openCrate(state,crate);
 }
 
 function pickCrateReward(random){
@@ -469,6 +501,176 @@ export function refillWeapon(state,{full=false}={}){
  return false;
 }
 
+// ---------------------------------------------------------------------------
+// Rules v6 battlefield supplies. The crate object is the same container the
+// earlier rules used; a supply adds its `supply` id, emblem and effect. All of
+// the scheduling below reads only engine state and the seeded random stream, so
+// a replay spawns the same supplies at the same spots as the live run.
+export function supplyPressure(state){
+ const health=(MAX_HEARTS-state.hearts)/Math.max(1,MAX_HEARTS-1);
+ const cover=(BARRICADE_MAX-state.cover)/BARRICADE_MAX;
+ const live=state.enemies.filter(enemy=>!enemy.dead).length;
+ const crowd=clamp(live/9,0,1);
+ const boss=state.enemies.some(enemy=>!enemy.dead&&enemy.kind==='boss')?1:0;
+ return {health:clamp(health,0,1),cover:clamp(cover,0,1),crowd,
+  pressure:clamp(.42*health+.3*cover+.2*crowd+.08*boss,0,1)};
+}
+
+// How long until the next supply. Harder tiers drop sooner, and a camp in
+// trouble gets them sooner still.
+export function supplyCadence(state){
+ const tier=clamp(state.config?.tier||1,1,5);
+ const {pressure}=supplyPressure(state);
+ const max=Math.max(9000,SUPPLY.everyMs[1]-tier*1600);
+ const min=Math.max(5600,max-5000);
+ const hurry=1-.38*pressure;
+ return {min:Math.round(min*hurry),max:Math.round(max*hurry),pressure};
+}
+
+// Which supply is worth sending right now: repairs when the barricade is thin,
+// recovery only when hearts are missing, ammunition when the guns run dry, and
+// a nuke only occasionally and never on top of another one.
+export function pickSupplyType(state){
+ const now=state.time;
+ const p=supplyPressure(state);
+ const rifle=state.inventory?.rifle,cannon=state.inventory?.avalanche;
+ const spent=rifle?1-(rifle.magazine+rifle.reserve)/Math.max(1,WEAPONS.rifle.magazine+WEAPONS.rifle.reserve):.5;
+ const heat=cannon?clamp(cannon.heat/100+(cannon.overheatedUntil>now?.5:0),0,1):.3;
+ const nukeLive=state.objects.some(object=>object.kind==='crate'&&!object.dead&&object.supply==='nuke');
+ const weights=[
+  ['shield',2+9*p.cover+(p.cover>=1?3:0)],
+  ['heal',state.hearts<MAX_HEARTS?3+12*p.health*(state.hearts===1?1.3:1):0],
+  ['overcharge',2.4+5.5*p.crowd],
+  ['freeze',1.6+7*p.crowd],
+  ['weapons',1.2+6*spent+4*heat],
+  ['nuke',now>=(state.nukeAt??0)&&!nukeLive?.7+2.4*p.pressure:0],
+ ];
+ let total=0;
+ for(const [,weight] of weights)total+=weight;
+ let roll=state.random()*total;
+ for(const [id,weight] of weights){roll-=weight;if(roll<=0&&weight>0)return id;}
+ return 'shield';
+}
+
+// Weapon Supplies tops up the rifle and vents the cannon, whichever one the
+// player is holding when the crate is hit.
+export function resupplyArsenal(state){
+ let changed=false;
+ for(const id of ['rifle','avalanche']){
+  const def=WEAPONS[id];
+  const ws=id===state.weapon?state.weaponState:(state.inventory[id]??(state.inventory[id]=initialWeaponState(def)));
+  if(def.kind==='rounds'){
+   if(ws.magazine<def.magazine||ws.reserve<def.reserve){
+    ws.magazine=def.magazine;ws.reserve=def.reserve;ws.reloadUntil=0;ws.nextTrickleAt=0;changed=true;
+   }
+  } else if(def.kind==='rapid'){
+   const venting=ws.overheatedUntil>state.time;
+   if(ws.heat>0||venting){
+    ws.heat=Math.max(0,ws.heat-SUPPLY.ventHeat);
+    ws.overheatedUntil=venting?Math.max(0,ws.overheatedUntil-SUPPLY.ventMs):0;
+    changed=true;
+   }
+  }
+ }
+ return changed;
+}
+
+export function openSupply(state,crate){
+ if(crate.dead)return {blocked:false,killed:false,score:0};
+ const kind=SUPPLIES[crate.supply]?crate.supply:'shield';
+ const def=SUPPLIES[kind];
+ if(kind==='nuke'){
+  crate.dead=true;
+  state.counters.crates+=1;
+  state.counters.nukes+=1;
+  detonateNuke(state,{x:crate.x,y:crate.y,source:'supply',cover:SUPPLY.coverDamage});
+  return {blocked:false,killed:true,score:0};
+ }
+ crate.dead=true;
+ state.counters.crates+=1;
+ let effect='',repaired=0;
+ if(kind==='shield'){
+  if(state.cover<BARRICADE_MAX){
+   // A wall that is nearly gone gets two blocks back, so one repair can turn a
+   // lost position around; a scratched wall gets one.
+   repaired=Math.min(BARRICADE_MAX-state.cover,state.cover<=2?2:1);
+   state.cover+=repaired;effect='repaired';
+  }
+  else effect='unused';
+ } else if(kind==='heal'){
+  if(state.hearts<MAX_HEARTS){state.hearts+=1;effect='healed';}
+  else effect='unused';
+ } else if(kind==='overcharge'){
+  state.overchargeUntil=state.time+OVERCHARGE.durationMs;effect='overcharged';
+ } else if(kind==='freeze'){
+  freezeAll(state,SUPPLY.freezeMs);effect='frozen';
+ } else if(kind==='weapons'){
+  effect=resupplyArsenal(state)?'resupplied':'unused';
+ }
+ state.score+=def.score;
+ pushEvent(state,{type:'supply',supply:kind,x:crate.x,y:crate.y,label:def.label,color:def.color,
+  glyph:def.glyph,score:def.score,effect,repaired,cover:state.cover,hearts:state.hearts,
+  until:kind==='overcharge'?state.overchargeUntil:0});
+ return {blocked:false,killed:true,score:def.score};
+}
+
+// A varied, reachable spot on the snow: any lane, any depth between the far
+// snow line and the barricade, never on top of another supply.
+function supplySpot(state,radius){
+ let spot=null;
+ for(let attempt=0;attempt<6;attempt+=1){
+  const lane=Math.floor(state.random()*LANES.length);
+  const depth=.3+state.random()*.5;
+  const x=clamp(laneX(lane)+(state.random()-.5)*30,32,FIELD.width-32);
+  spot=groundPoint(x,depth,radius);
+  const crowded=state.objects.some(object=>object.kind==='crate'&&!object.dead&&
+   Math.hypot(object.x-spot.x,(object.foot??object.y)-spot.foot)<46);
+  if(!crowded)break;
+ }
+ return spot;
+}
+
+export function spawnSupply(state,{type=null,x=null,depth=null,dropped=false,emergency=false}={}){
+ const supply=type&&SUPPLIES[type]?type:pickSupplyType(state);
+ const def=SUPPLIES[supply];
+ const spot=Number.isFinite(x)&&Number.isFinite(depth)
+  ?groundPoint(x,depth,def.radius):supplySpot(state,def.radius);
+ const now=state.time;
+ // Most supplies land on the snow; a few drift down under a parachute.
+ const chute=!dropped&&state.random()<SUPPLY.chuteChance;
+ const landAt=chute?now+SUPPLY.chuteMs:now;
+ const object={id:state.nextId++,kind:'crate',supply,shootable:true,
+  x:spot.x,y:chute?-36:spot.y,foot:spot.foot,depth:spot.depth,radius:spot.radius,hp:1,
+  spawnedAt:now,landAt,expiresAt:landAt+(def.ttlMs??SUPPLY.ttlMs),
+  dropMs:chute?SUPPLY.chuteMs:0,dropFrom:-36,dropTo:spot.y,falling:chute,
+  chute,dropped:!!dropped,emergency:!!emergency};
+ state.objects.push(object);
+ if(supply==='nuke')state.nukeAt=now+SUPPLY.nukeGapMs;
+ if(!dropped&&!emergency){
+  state.cratesLeft=Math.max(0,state.cratesLeft-1);
+  const cadence=supplyCadence(state);
+  state.nextCrateAt=now+randRange(state.random,[cadence.min,cadence.max]);
+ }
+ pushEvent(state,{type:'supplySpawn',supply,x:object.x,y:object.y,until:object.expiresAt,
+  label:def.label,color:def.color,chute,dropped,emergency});
+ return object;
+}
+
+// The level's own supply budget runs on a difficulty-aware cadence. Once that
+// budget is spent, a camp under real pressure still gets an emergency drop; it
+// is spaced out so a bad moment cannot turn into an endless stream of crates.
+function advanceSupplies(state){
+ const now=state.time;
+ const live=state.objects.filter(object=>object.kind==='crate'&&!object.dead).length;
+ if(live>=SUPPLY.maxOnField)return;
+ if(state.cratesLeft>0&&now>=state.nextCrateAt){spawnSupply(state);return;}
+ const threshold=SUPPLY.emergencyAt-(state.config.boss?SUPPLY.bossEase:0);
+ if(!live&&supplyPressure(state).pressure>=threshold&&now>=state.pressureAt){
+  spawnSupply(state,{emergency:true});
+  state.pressureAt=now+SUPPLY.emergencyGapMs;
+ }
+}
+
 export function damageEnemy(state,enemy,options={}){
  if(enemy.dead)return {blocked:false,killed:false,score:0};
  const damageType=options.damageType||'impact';
@@ -477,6 +679,9 @@ export function damageEnemy(state,enemy,options={}){
  if(options.crit)amount*=1.5;
  const frozen=enemy.frozenUntil>state.time;
  if(frozen)amount*=1.5;
+ // Rules v6: an Overcharge supply turns every shot into a heavier round that
+ // breaks plate the way the retired Ice Breaker did.
+ if(options.overcharge)amount*=OVERCHARGE.damage;
  let body=amount;
  let blocked=false;
  if(state.version>=5&&options.fromAbove&&enemy.armour>0){
@@ -526,7 +731,21 @@ export function killEnemy(state,enemy,{frozen=false,source='shot'}={}){
  }
  if(frozen)state.counters.shattered+=1;
  pushEvent(state,{type:'kill',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:enemy.name,boss:isBoss,points,frozen});
+ // Rules v6: a defeated crawler can leave a supply behind; bosses always do.
+ if(state.version>=6&&source!=='avalanche')supplyDropFromEnemy(state,enemy);
  return {blocked:false,killed:true,score:points};
+}
+
+// A dropped supply lands where the enemy fell, so clearing a tough wave is
+// also how the field restocks.
+function supplyDropFromEnemy(state,enemy){
+ const boss=enemy.kind==='boss';
+ const chance=boss?SUPPLY.bossDrop:SUPPLY.dropChance;
+ if(state.random()>=chance)return null;
+ const live=state.objects.filter(object=>object.kind==='crate'&&!object.dead).length;
+ if(live>=SUPPLY.maxOnField)return null;
+ const depth=clamp(enemy.depth??(enemy.y/STOP_Y),.18,.9);
+ return spawnSupply(state,{x:enemy.x,depth,dropped:true});
 }
 
 export function freezeEnemy(state,enemy,ms){
@@ -567,11 +786,13 @@ export function damageCover(state,amount,{source='enemy'}={}){
  return total;
 }
 
-// The blast numbers always come from the Frost Nuke entry, whatever weapon the
-// run was started with, so crates and scripted events share one definition.
-export function detonateNuke(state){
+// The blast numbers always come from the Frost Nuke entry, so the retired
+// weapon and the v6 nuke supply share one definition. Rules v6 detonates the
+// supply where it lies: everything on the field is caught, nearby supplies are
+// wrecked, and the shockwave costs cover that can spill into hearts.
+export function detonateNuke(state,{x=FIELD.width/2,y=FIELD.height*.42,source='weapon',cover=0}={}){
  const def=WEAPONS.nuke;
- pushEvent(state,{type:'nuke',x:FIELD.width/2,y:FIELD.height*.42});
+ pushEvent(state,{type:'nuke',x,y,source,blast:SUPPLY.nukeBlast,cover});
  for(const enemy of [...state.enemies]){
   if(enemy.dead)continue;
   freezeEnemy(state,enemy,def.freezeMs||0);
@@ -580,10 +801,18 @@ export function detonateNuke(state){
  }
  for(const object of [...state.objects]){
   if(object.dead||object.kind==='bonus'||object.kind==='friend')continue;
-  if(object.kind==='crate'){object.dead=true;pushEvent(state,{type:'bombBlast',x:object.x,y:object.y,radius:40});}
+  if(object.kind==='crate'){
+   const near=Math.hypot(object.x-x,(object.foot??object.y)-y)<=SUPPLY.nukeBlast;
+   if(source==='supply'&&!near)continue;
+   object.dead=true;
+   pushEvent(state,source==='supply'
+    ?{type:'supplyLost',reason:'nuke',supply:object.supply||null,x:object.x,y:object.y}
+    :{type:'bombBlast',x:object.x,y:object.y,radius:40});
+  }
   else if(object.kind==='plug'){object.hp=0;object.dead=true;stopAvalanche(state,object);}
   else object.dead=true;
  }
+ if(cover>0)damageCover(state,cover,{source:'nuke'});
 }
 
 // Shard pulls for a fan shot, shared by fire() and the aim preview.
@@ -663,9 +892,12 @@ export function fire(state,{x=0,y=0,heldMs=0,direct=false}={}){
  const damage=typeof def.damage==='object'?def.damage[tier]:def.damage;
  const splash=def.splash?(typeof def.splash==='object'?def.splash[tier]:def.splash):0;
  const freezeMs=def.kind==='freeze'?def.freezeMs:(tier==='perfect'?1800:0);
+ // Rules v6: an active Overcharge supply makes every shot heavier and wider.
+ const charged=state.version>=6&&state.overchargeUntil>state.time;
  const result=launch(state,pull,heldMs,{
   damage,damageType:def.damageType,radiusBoost:def.radiusBoost||1,splash,freezeMs,
   freezeRadius:def.kind==='freeze'?def.freezeRadius:0,
+  overcharge:charged,armourBonus:charged?OVERCHARGE.armourBonus:undefined,splashBoost:charged?OVERCHARGE.splash:1,
  },volley);
  return {ok:true,points:result.points};
 }
@@ -965,7 +1197,7 @@ function crashAvalanche(state,hazard){
  for(const object of [...state.objects]){
   if(object.dead)continue;
   if(object.kind==='plug'&&object.lane===hazard.lane)object.dead=true;
-  else if(object.kind==='crate'&&(object.depth==null?Math.abs(object.x-x)<40:Math.abs(object.x-groundPoint(x,object.depth,0).x)<40*object.radius/CRATE.radius))openCrate(state,object);
+  else if(object.kind==='crate'&&(object.depth==null?Math.abs(object.x-x)<40:Math.abs(object.x-groundPoint(x,object.depth,0).x)<40*object.radius/CRATE.radius))popCrate(state,object);
   else if(object.kind==='bomb'&&Math.abs(object.x-x)<40)detonateBomb(state,object,{intercepted:false});
  }
  for(const enemy of [...state.enemies]){
@@ -1028,9 +1260,19 @@ function advanceObjects(state,dt){
     }
    }
   } else if(object.kind==='crate'){
+   // A parachute supply drifts down to its spot before the fuse starts.
+   if(object.dropMs&&object.landAt>now){
+    const t=clamp((now-(object.landAt-object.dropMs))/object.dropMs,0,1);
+    object.y=object.dropFrom+(object.dropTo-object.dropFrom)*(t*t*(3-2*t));
+    object.falling=true;
+   } else if(object.falling){
+    object.y=object.dropTo;object.falling=false;
+   }
    if(object.expiresAt&&now>=object.expiresAt){
     object.dead=true;
-    pushEvent(state,{type:'crateLost',x:object.x,y:object.y});
+    pushEvent(state,object.supply
+     ?{type:'supplyLost',reason:'expired',supply:object.supply,x:object.x,y:object.y}
+     :{type:'crateLost',x:object.x,y:object.y});
    }
   } else if(object.kind==='bonus'){
    object.x+=object.direction*object.speed*dt/1000;
@@ -1707,6 +1949,7 @@ function advanceMeteors(state){
 
 function advanceRewards(state){
  const now=state.time;
+ if(state.version>=6){advanceSupplies(state);maintainFriends(state);return;}
  if(state.cratesLeft>0&&now>=state.nextCrateAt)spawnCrate(state);
  if(state.version>=5){maintainFriends(state);return;}
  if(state.version>=4){

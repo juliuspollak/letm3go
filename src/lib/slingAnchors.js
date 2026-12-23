@@ -44,6 +44,8 @@ export function solveArm(shoulder,hand,side){
 
 // Where each weapon is held, relative to its grip pivot: the barrel runs along
 // local -Y, X is screen right. `fore` is the support hand, `muzzle` the tip.
+// Rules v6 fields slingshot, rifle and avalanche; the breaker, cryo and nuke
+// poses stay so a retired weapon id still has a rig to sit on.
 export const ARSENAL={
  rifle:{grip:{x:0,y:0},fore:{x:-2,y:-33},muzzle:{x:0,y:-95},recoil:9,swing:.62},
  breaker:{grip:{x:0,y:0},fore:{x:0,y:-26},muzzle:{x:0,y:-66},recoil:7,swing:.58},

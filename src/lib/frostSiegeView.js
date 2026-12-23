@@ -1,7 +1,7 @@
 // Frost Siege canvas renderer and effects. Pure drawing code: it reads engine
 // state, never mutates it, and falls back to vector art when a sprite has not
 // loaded, so the whole layer is testable with a recording 2D context.
-import {BARRICADE_MAX,FIELD,LANES,HORIZON,FRONT,groundPoint,SLING_ORIGIN,STOP_Y} from './frostSiegeDefs.js';
+import {BARRICADE_MAX,FIELD,LANES,HORIZON,FRONT,groundPoint,SLING_ORIGIN,STOP_Y,SUPPLIES} from './frostSiegeDefs.js';
 import {aimPath,projectileRadius,shardPulls,PULL_MAX,PULL_X,PULL_Y,PULL_MIN} from './frostSiegeEngine.js';
 
 export const VIEW={width:FIELD.width,height:FIELD.height};
@@ -32,7 +32,8 @@ export function screenToField(clientX,clientY,rect,view){
 export const MAX_MARKS=150;
 
 export function createFx(){
- return {particles:[],floaters:[],rings:[],trails:[],marks:[],tracks:{},shake:0,flash:0,flashTint:'#ffffff'};
+ return {particles:[],floaters:[],rings:[],trails:[],marks:[],tracks:{},rebuilds:[],
+  shake:0,flash:0,flashTint:'#ffffff',detonation:0,nukeAt:null};
 }
 
 // Battlefield damage persists for the whole level: craters, splats, scorch
@@ -66,8 +67,8 @@ function burst(fx,x,y,{count=10,color='#dff6ff',speed=140,size=3,life=520,gravit
  }
  if(fx.particles.length>MAX_PARTICLES)fx.particles.splice(0,fx.particles.length-MAX_PARTICLES);
 }
-function ring(fx,x,y,{from=4,to=40,life=420,color='#bfefff',width=3}={}){
- fx.rings.push({x,y,from,to,life,maxLife:life,color,width});
+function ring(fx,x,y,{from=4,to=40,life=420,color='#bfefff',width=3,delay=0}={}){
+ fx.rings.push({x,y,from,to,life,maxLife:life,color,width,delay});
 }
 function float(fx,x,y,text,color='#ffffff',size=15){
  if(fx.detonation>550&&y<STOP_Y&&!text.startsWith('Wave'))return;
@@ -85,11 +86,25 @@ export function applyEvents(fx,events){
    case 'hit':{
     if(event.blocked){burst(fx,x,y,{count:5,color:'#cfe2ff',speed:90,size:2.4});float(fx,x,y-12,'BLOCKED','#9db8dd',12);
      stampMark(fx,'splat',x,y,{r:7});break;}
-    burst(fx,x,y,{count:event.crit?16:10,color:event.crit?'#ffe27a':'#e8fbff',speed:event.crit?210:150,size:event.crit?3.6:3});
-    ring(fx,x,y,{to:event.crit?30:22,color:event.crit?'#ffe27a':'#a8e8ff'});
-    stampMark(fx,event.crit?'ice':'splat',x,y,{r:event.crit?14:10});
-    if(event.score>0)float(fx,x,y-14,`+${event.score}`,event.crit?'#ffe27a':'#ffffff',event.crit?18:15);
-    fx.shake=Math.max(fx.shake,event.crit?4:2);
+    const charged=!!event.overcharge;
+    const heavy=event.crit||charged||event.damageType==='shatter';
+    burst(fx,x,y,{count:heavy?18:10,color:charged?'#ffe27a':event.crit?'#ffe27a':'#e8fbff',speed:heavy?220:150,size:heavy?3.8:3});
+    ring(fx,x,y,{to:heavy?32:22,color:charged?'#ffe9a8':event.crit?'#ffe27a':'#a8e8ff'});
+    // Impact reads by ammunition: ice and pierce rounds throw crystal shards,
+    // overcharged shots crackle, and plain snowballs leave a soft splat.
+    if(event.damageType==='pierce'||event.damageType==='frost'||event.crit){
+     for(let i=0;i<4;i+=1){
+      const angle=i*1.9+.4;
+      burst(fx,x+Math.cos(angle)*6,y+Math.sin(angle)*5,{count:2,color:'#bff2ff',speed:150,size:1.8,life:420});
+     }
+     stampMark(fx,'ice',x,y,{r:12});
+    } else stampMark(fx,'splat',x,y,{r:10});
+    if(charged){
+     ring(fx,x,y,{to:44,color:'#fff2a8',life:300,width:2,delay:40});
+     burst(fx,x,y,{count:6,color:'#fffbe0',speed:260,size:2,life:260,gravity:0});
+    }
+    if(event.score>0)float(fx,x,y-14,`+${event.score}`,heavy?'#ffe27a':'#ffffff',heavy?18:15);
+    fx.shake=Math.max(fx.shake,charged?5:event.crit?4:2);
     break;
    }
    case 'kill':
@@ -154,6 +169,42 @@ export function applyEvents(fx,events){
     break;
    case 'crateSpawn':ring(fx,x,y,{to:26,color:'#ffe27a',life:520});break;
    case 'crateLost':float(fx,x,y,'Crate lost','#9db8dd',12);break;
+   case 'supply':{
+    const color=event.color||'#ffe27a';
+    burst(fx,x,y,{count:20,color,speed:200,size:3.4,life:640});
+    ring(fx,x,y,{to:46,color,life:420,width:3});
+    stampMark(fx,'ice',x,y,{r:16});
+    stampMark(fx,'debris',x,y,{r:14});
+    const restored=Math.max(1,Math.round(Number(event.repaired)||1));
+    const extra=event.effect==='repaired'?` · +${restored} cover`:event.effect==='healed'?' · +1 heart':
+     event.effect==='overcharged'?' · 9s':event.effect==='frozen'?' · frozen':
+     event.effect==='resupplied'?' · refilled':'';
+    float(fx,x,y-20,`${event.label||'Supply'}${event.score?` +${event.score}`:''}${extra}`,color,14);
+    // Shield Repair visibly rebuilds every block it paid for.
+    if(event.effect==='repaired'){
+     fx.rebuilds??=[];
+     const last=clamp(Math.round(Number(event.cover)||restored)-1,0,BARRICADE_MAX-1);
+     for(let index=0;index<restored;index+=1){
+      const slot=last-index;
+      if(slot<0)continue;
+      const life=760+index*140;
+      fx.rebuilds.push({slot,life,maxLife:life});
+      burst(fx,VIEW.width/BARRICADE_MAX*(slot+.5),FRONT+20,{count:14,color,speed:120,size:2.8,life:620,gravity:60,up:80});
+     }
+    }
+    break;
+   }
+   case 'supplySpawn':{
+    const color=event.color||'#ffe27a';
+    ring(fx,x,Math.max(28,y),{to:event.supply==='nuke'?54:34,color,life:560,width:event.supply==='nuke'?4:2.6});
+    if(event.supply==='nuke')float(fx,x,Math.max(40,y-20),'Frost Nuke crate!','#ffb86a',15);
+    else if(!event.dropped&&!event.emergency)float(fx,x,Math.max(40,y-18),event.label||'Supply','#dff3ff',11);
+    break;
+   }
+   case 'supplyLost':
+    float(fx,x,y,event.reason==='nuke'?'Caught in the blast':'Supply lost','#9db8dd',12);
+    if(event.reason!=='expired')burst(fx,x,y,{count:10,color:'#cfe6ff',speed:150,size:2.6});
+    break;
    case 'bonus':
     burst(fx,x,y,{count:20,color:'#ffe27a',speed:200,size:3.4});
     float(fx,x,y-18,`${event.name||'Friend'} +${event.score}`,'#ffe27a',15);
@@ -231,19 +282,32 @@ export function applyEvents(fx,events){
     stampMark(fx,'splat',x,STOP_Y+6,{r:38});
     break;
    case 'repair':float(fx,180,366,'+1 COVER','#95ffc1',14);break;
-   case 'nuke':
-    fx.detonation=1250;
-    for(let i=0;i<8;i++){
-     const angle=i*TAU/8;
-     burst(fx,x+Math.cos(angle)*94,y+Math.sin(angle)*94,{count:12,color:i%2?'#b9fbff':'#ffc573',speed:205,size:4,life:1050});
-     stampMark(fx,'crater',x+Math.cos(angle)*84,y+Math.sin(angle)*84,{r:24});
+   case 'nuke':{
+    // Cinematic: a white-hot core, shockwaves staged out across the whole
+    // field, flying ice and debris, and craters that stay for the level.
+    float(fx,x,y-34,'FROST NUKE','#ffe27a',22);
+    fx.detonation=1500;fx.nukeAt={x,y};
+    fx.shake=Math.max(fx.shake,22);fx.flash=Math.max(fx.flash,.72);fx.flashTint='#fff0f6';
+    ring(fx,x,y,{to:62,color:'#ffffff',life:360,width:12});
+    ring(fx,x,y,{to:170,color:'#ffe27a',life:760,width:8,delay:90});
+    ring(fx,x,y,{to:290,color:'#ffc573',life:900,width:6,delay:200});
+    ring(fx,x,y,{to:420,color:'#bfefff',life:1000,width:4,delay:330});
+    for(let i=0;i<10;i+=1){
+     const angle=i*TAU/10+.3;
+     const reach=110+(i*37)%60;
+     const ox=x+Math.cos(angle)*reach,oy=y+Math.sin(angle)*reach*.72;
+     burst(fx,x+Math.cos(angle)*30,y+Math.sin(angle)*22,{count:10,color:i%2?'#b9fbff':'#ffc573',speed:300,size:4.4,life:1100,up:120});
+     stampMark(fx,'crater',ox,oy,{r:26});
+     stampMark(fx,'ice',ox,oy,{r:20});
+     stampMark(fx,'debris',ox+8,oy+6,{r:16});
     }
-    stampMark(fx,'crater',x,y,{r:52});
-    fx.shake=Math.max(fx.shake,18);fx.flash=Math.max(fx.flash,.8);fx.flashTint='#ffe9f4';
-    ring(fx,x,y,{to:340,color:'#ffe27a',life:900,width:7});
-    ring(fx,x,y,{to:220,color:'#bfefff',life:700,width:5});
-    burst(fx,x,y,{count:44,color:'#ffe27a',speed:340,size:5,life:900});
+    stampMark(fx,'crater',x,y,{r:64});
+    stampMark(fx,'debris',x,y,{r:46});
+    stampMark(fx,'scorch',x,y,{r:58});
+    burst(fx,x,y,{count:64,color:'#ffe27a',speed:380,size:5.6,life:1150,up:160});
+    burst(fx,x,y,{count:30,color:'#eafcff',speed:250,size:4.4,life:900,gravity:120,up:60});
     break;
+   }
    case 'hazard':
     if(event.hazard==='blizzard'&&event.stage==='warning')float(fx,VIEW.width/2,120,'Blizzard incoming','#dff3ff',18);
     if(event.hazard==='avalanche'&&event.stage==='warning')float(fx,event.x??VIEW.width/2,event.y??120,'Plug it!','#ffe27a',18);
@@ -287,12 +351,17 @@ export function advanceFx(fx,dt){
   particle.vy+=particle.gravity*step;
  }
  for(const floater of fx.floaters){floater.life-=dt;floater.y-=34*step;}
- for(const halo of fx.rings)halo.life-=dt;
+ for(const halo of fx.rings){
+  if(halo.delay>0){halo.delay=Math.max(0,halo.delay-dt);continue;}
+  halo.life-=dt;
+ }
  for(const trail of fx.trails)trail.life-=dt;
+ for(const slab of fx.rebuilds||[])slab.life-=dt;
  fx.particles=fx.particles.filter(item=>item.life>0);
  fx.floaters=fx.floaters.filter(item=>item.life>0);
- fx.rings=fx.rings.filter(item=>item.life>0);
+ fx.rings=fx.rings.filter(item=>item.life>0||item.delay>0);
  fx.trails=fx.trails.filter(item=>item.life>0);
+ if(fx.rebuilds)fx.rebuilds=fx.rebuilds.filter(item=>item.life>0);
  return fx;
 }
 
@@ -611,10 +680,95 @@ function drawFriendBubble(ctx,object,time,sprites){
  ctx.restore();
 }
 
+// Emblems for the battlefield supplies. Drawn as flat shapes so they stay
+// legible at a glance on a small phone screen.
+function supplyGlyph(ctx,glyph,size,color,x,y){
+ ctx.save();
+ ctx.translate(x,y);
+ ctx.fillStyle=color;ctx.strokeStyle=color;ctx.lineWidth=Math.max(1.6,size*.22);ctx.lineCap='round';
+ if(glyph==='shield'){
+  ctx.beginPath();ctx.moveTo(0,-size);ctx.lineTo(size*.82,-size*.52);
+  ctx.lineTo(size*.82,size*.14);ctx.lineTo(0,size);
+  ctx.lineTo(-size*.82,size*.14);ctx.lineTo(-size*.82,-size*.52);ctx.closePath();ctx.fill();
+ } else if(glyph==='heart'){
+  ctx.beginPath();ctx.moveTo(0,size*.92);ctx.lineTo(-size*.9,-size*.04);
+  ctx.quadraticCurveTo(-size*.95,-size*.92,0,-size*.34);
+  ctx.quadraticCurveTo(size*.95,-size*.92,size*.9,-size*.04);ctx.closePath();ctx.fill();
+ } else if(glyph==='bolt'){
+  ctx.beginPath();ctx.moveTo(size*.24,-size);ctx.lineTo(-size*.56,size*.1);ctx.lineTo(-size*.02,size*.1);
+  ctx.lineTo(-size*.28,size);ctx.lineTo(size*.6,-size*.16);ctx.lineTo(size*.05,-size*.16);ctx.closePath();ctx.fill();
+ } else if(glyph==='snow'){
+  for(let i=0;i<3;i+=1){
+   const angle=i*Math.PI/3,dx=Math.cos(angle)*size,dy=Math.sin(angle)*size;
+   ctx.beginPath();ctx.moveTo(-dx,-dy);ctx.lineTo(dx,dy);ctx.stroke();
+  }
+  ctx.beginPath();ctx.arc(0,0,size*.26,0,TAU);ctx.fill();
+ } else if(glyph==='ammo'){
+  for(const i of [-1,0,1])ctx.fillRect(i*size*.6-size*.17,-size*.85,size*.34,size*1.5);
+  ctx.fillRect(-size,-size*.98,size*2,size*.28);
+ } else {
+  ctx.beginPath();ctx.arc(0,0,size*.22,0,TAU);ctx.fill();
+  for(let i=0;i<3;i+=1){
+   const a=-Math.PI/2+i*TAU/3;
+   ctx.beginPath();ctx.moveTo(0,0);ctx.arc(Math.cos(a)*size*.28,Math.sin(a)*size*.28,size*.42,a-.58,a+.58);
+   ctx.closePath();ctx.fill();
+  }
+ }
+ ctx.restore();
+}
+
+// A battlefield supply: a colour-coded container carrying the emblem of its
+// contents, a halo and a ring that drains as its window closes, and a
+// parachute while it drifts down to the snow.
+function drawSupply(ctx,object,time){
+ const def=SUPPLIES[object.supply]||SUPPLIES.shield;
+ const {x,y}=object,r=object.radius;
+ const color=def.color||'#ffe27a';
+ const nuke=object.supply==='nuke';
+ const pulse=.5+.5*Math.sin(time/(nuke?90:190));
+ if(object.foot!=null)contactShadow(ctx,x,object.foot,r);
+ ctx.save();
+ if(object.falling){
+  const sway=Math.sin(time/260)*5;
+  ctx.strokeStyle='rgba(228,246,255,.8)';ctx.lineWidth=1.6;
+  for(const side of [-1,1]){
+   ctx.beginPath();ctx.moveTo(x+side*r*.5,y-r*.9);
+   ctx.lineTo(x+sway+side*r*.86,y-r*2.3);ctx.stroke();
+  }
+  const canopy=ctx.createLinearGradient(x+sway,y-r*3.3,x+sway,y-r*2.1);
+  canopy.addColorStop(0,'#ffffff');canopy.addColorStop(.62,color);canopy.addColorStop(1,'#27406e');
+  ctx.fillStyle=canopy;
+  ctx.beginPath();ctx.arc(x+sway,y-r*2.15,r*1.05,Math.PI,0);ctx.closePath();ctx.fill();
+  ctx.strokeStyle='rgba(255,255,255,.65)';ctx.lineWidth=1.2;
+  ctx.beginPath();ctx.arc(x+sway,y-r*2.15,r*.62,Math.PI,0);ctx.stroke();
+ }
+ ctx.globalAlpha=.32+.4*pulse;
+ ctx.strokeStyle=color;ctx.lineWidth=nuke?3:2;
+ ctx.beginPath();ctx.arc(x,y,r+7+pulse*2,0,TAU);ctx.stroke();
+ const body=ctx.createLinearGradient(x,y-r,x,y+r);
+ body.addColorStop(0,'#f4fbff');body.addColorStop(.42,color);body.addColorStop(1,'#132a4d');
+ ctx.globalAlpha=1;
+ ctx.fillStyle=body;
+ ctx.beginPath();ctx.roundRect?.(x-r*.86,y-r*.78,r*1.72,r*1.56,5);
+ if(!ctx.roundRect)ctx.rect(x-r*.86,y-r*.78,r*1.72,r*1.56);
+ ctx.fill();
+ ctx.fillStyle='rgba(8,20,44,.32)';ctx.fillRect(x-r*.86,y-r*.22,r*1.72,3);
+ ctx.fillStyle='rgba(255,255,255,.5)';ctx.fillRect(x-r*.7,y-r*.68,r*1.4,2.4);
+ supplyGlyph(ctx,def.glyph,r*.6,nuke?'#2a1206':'#08203c',x,y);
+ const span=Math.max(1,(object.expiresAt||0)-(object.landAt??object.spawnedAt??0));
+ const left=object.expiresAt?clamp((object.expiresAt-time)/span,0,1):1;
+ ctx.strokeStyle='rgba(8,18,42,.62)';ctx.lineWidth=3.2;
+ ctx.beginPath();ctx.arc(x,y,r+11,0,TAU);ctx.stroke();
+ ctx.strokeStyle=left<.28?'#ff8a6a':color;ctx.lineWidth=3;
+ ctx.beginPath();ctx.arc(x,y,r+11,-Math.PI/2,-Math.PI/2+TAU*left);ctx.stroke();
+ ctx.restore();
+}
+
 export function drawObject(ctx,object,time,sprites={}){
  const {x,y}=object;
  if(object.kind==='friend'){drawFriendBubble(ctx,object,time,sprites);return;}
  if(object.kind==='crate'){
+  if(object.supply){drawSupply(ctx,object,time);return;}
   if(object.foot!=null)contactShadow(ctx,x,object.foot,object.radius);
   const span=Math.max(1,(object.expiresAt||0)-(object.spawnedAt||0));
   const left=object.expiresAt?clamp((object.expiresAt-time)/span,0,1):1;
@@ -1015,18 +1169,43 @@ function drawLanes(ctx,time,margin){
  ctx.restore();
 }
 
-function drawBarricade(ctx,state,sprites){
+// One ice slab of the barricade, used by the standing wall and by the Shield
+// Repair rebuild animation.
+function barricadeSlab(ctx,sprites,x,y,cell){
+ if(sprite(ctx,sprites.slab,x,y,42))return;
+ ctx.fillStyle='rgba(86,158,214,.92)';
+ ctx.beginPath();ctx.roundRect?.(x-cell*.42,y-19,cell*.84,38,7);
+ if(!ctx.roundRect)ctx.rect(x-cell*.42,y-19,cell*.84,38);
+ ctx.fill();
+ ctx.fillStyle='rgba(232,248,255,.85)';
+ ctx.fillRect(x-cell*.36,y-21,cell*.72,7);
+}
+
+function drawBarricade(ctx,state,sprites,fx){
  const cover=clamp(Math.round(Number(state.cover)||0),0,BARRICADE_MAX);
  const cell=VIEW.width/BARRICADE_MAX;
+ const building=new Map();
+ for(const slab of fx?.rebuilds||[])building.set(slab.slot,slab);
  for(let index=0;index<cover;index+=1){
   const x=cell*(index+.5),y=FRONT+20;
-  if(sprite(ctx,sprites.slab,x,y,42))continue;
-  ctx.fillStyle='rgba(86,158,214,.92)';
-  ctx.beginPath();ctx.roundRect?.(x-cell*.42,y-19,cell*.84,38,7);
-  if(!ctx.roundRect){ctx.rect(x-cell*.42,y-19,cell*.84,38);}
-  ctx.fill();
-  ctx.fillStyle='rgba(232,248,255,.85)';
-  ctx.fillRect(x-cell*.36,y-21,cell*.72,7);
+  const rebuild=building.get(index);
+  if(rebuild&&rebuild.life>0){
+   // A rebuilt block rises into its slot with a mint glow so the repair is
+   // unmistakable on the wall itself.
+   const t=clamp(1-rebuild.life/rebuild.maxLife,0,1);
+   ctx.save();
+   ctx.translate(0,-(1-t)*28);
+   const glow=ctx.createLinearGradient(x,y-58,x,y+24);
+   glow.addColorStop(0,'rgba(125,255,178,0)');glow.addColorStop(.7,'rgba(125,255,178,.45)');
+   glow.addColorStop(1,'rgba(125,255,178,0)');
+   ctx.fillStyle=glow;ctx.fillRect(x-cell*.5,y-58,cell,82);
+   barricadeSlab(ctx,sprites,x,y,cell);
+   ctx.strokeStyle='rgba(149,255,193,.9)';ctx.lineWidth=2;
+   ctx.setLineDash?.([4,4]);ctx.strokeRect(x-cell*.42,y-19,cell*.84,38);ctx.setLineDash?.([]);
+   ctx.restore();
+   continue;
+  }
+  barricadeSlab(ctx,sprites,x,y,cell);
  }
  // Empty slots read as broken barricade gaps.
  ctx.strokeStyle='rgba(120,180,226,.28)';ctx.lineWidth=1.4;
@@ -1042,14 +1221,15 @@ export function drawFx(ctx,fx){
  if(!fx)return;
  ctx.save();
  if(fx.detonation){
-  const t=1-fx.detonation/1250;
-  const shock=ctx.createRadialGradient(180,218,0,180,218,30+t*370);
+  const t=clamp(1-fx.detonation/1500,0,1);
+  const nx=fx.nukeAt?.x??180,ny=fx.nukeAt?.y??218;
+  const shock=ctx.createRadialGradient(nx,ny,0,nx,ny,30+t*370);
   shock.addColorStop(0,'#fffce5');shock.addColorStop(.28,'#ffbc5bce');
   shock.addColorStop(.7,'#fa732900');shock.addColorStop(.88,'#c4fbffab');shock.addColorStop(1,'#5daaff00');
-  ctx.globalAlpha=1-t;ctx.fillStyle=shock;ctx.fillRect(0,0,360,520);
-  const beam=ctx.createLinearGradient(138,0,222,0);
+  ctx.globalAlpha=(1-t)*.82;ctx.fillStyle=shock;ctx.fillRect(0,0,360,520);
+  const beam=ctx.createLinearGradient(nx-42,0,nx+42,0);
   beam.addColorStop(0,'#a5faff00');beam.addColorStop(.5,'#ffffff');beam.addColorStop(1,'#a5faff00');
-  ctx.fillStyle=beam;ctx.fillRect(138,0,84,218);
+  ctx.fillStyle=beam;ctx.fillRect(nx-42,0,84,Math.max(0,ny));
   ctx.globalAlpha=1;
  }
  for(const trail of fx.trails||[]){
@@ -1065,6 +1245,7 @@ export function drawFx(ctx,fx){
   ctx.globalAlpha=1;
  }
  for(const halo of fx.rings){
+  if(halo.delay>0)continue;
   const t=1-halo.life/halo.maxLife;
   ctx.globalAlpha=Math.max(0,1-t);
   ctx.strokeStyle=halo.color;ctx.lineWidth=halo.width*(1-t*.6);
@@ -1087,6 +1268,7 @@ export function drawFx(ctx,fx){
   ctx.fillStyle=floater.color;
   ctx.fillText(floater.text,floater.x,floater.y);
  }
+ ctx.globalAlpha=1;
  ctx.restore();
 }
 
@@ -1137,6 +1319,97 @@ function drawHorizon(ctx,tier){
  ctx.restore();
 }
 
+// Premium projectile art. The ball is drawn at exactly the radius the engine
+// collides with, textured as packed snow with ice crystals, spun by its own
+// flight age, with a soft ground shadow for depth and a trail of its real past
+// positions. Ammunition changes the palette: plain snow, ice, gold, rifle
+// rounds, cannon shells and overcharged shots.
+const AMMO_LOOK={
+ snow:{core:'#ffffff',mid:'#d5ecff',edge:'#7ea9d2',crystal:null,trail:'rgba(214,238,255,'},
+ ice:{core:'#f2feff',mid:'#8adcff',edge:'#2b7cc0',crystal:'#e4faff',trail:'rgba(140,220,255,'},
+ gold:{core:'#fffce9',mid:'#ffd35a',edge:'#b4700e',crystal:'#fff3b0',trail:'rgba(255,220,120,'},
+ round:{core:'#f7ffff',mid:'#a9ecff',edge:'#3a84b6',crystal:'#d4f6ff',trail:'rgba(180,236,255,'},
+ shell:{core:'#fff4d6',mid:'#ffb45e',edge:'#a04a15',crystal:null,trail:'rgba(255,178,108,'},
+ shard:{core:'#f4ffff',mid:'#b8f4ff',edge:'#3f8fab',crystal:'#e6fcff',trail:'rgba(190,244,255,'},
+ cryo:{core:'#f2fdff',mid:'#7bdcff',edge:'#1f76b4',crystal:'#dff9ff',trail:'rgba(150,226,255,'},
+};
+
+// Which ammunition a shot is carrying. Only the engine's own shot options
+// decide, so the look can never imply damage the projectile does not have.
+export function shotLook(shot){
+ const weapon=shot?.weapon||'slingshot';
+ if(weapon==='rifle')return 'round';
+ if(weapon==='avalanche')return 'shell';
+ if(weapon==='breaker')return 'shard';
+ if(weapon==='cryo')return 'cryo';
+ const damage=shot?.options?.damage??1;
+ return damage>=3?'gold':damage>=2?'ice':'snow';
+}
+
+export function drawProjectile(ctx,shot,time=0){
+ const r=projectileRadius(shot,shot.y);
+ const look=AMMO_LOOK[shotLook(shot)]||AMMO_LOOK.snow;
+ const charged=!!shot.options?.overcharge;
+ const {x,y}=shot;
+ ctx.save();
+ const points=shot.points||[];
+ if(points.length>1&&shot.index>0){
+  const back=Math.min(shot.index,9);
+  for(let i=1;i<=4;i+=1){
+   const p=points[shot.index-Math.min(back,Math.ceil(back*i/4))]||points[0];
+   ctx.globalAlpha=(1-i/5.4)*.5;
+   ctx.fillStyle=`${look.trail}.9)`;
+   ctx.beginPath();ctx.arc(p.x,p.y,r*(1-i*.16),0,TAU);ctx.fill();
+  }
+  ctx.globalAlpha=1;
+ }
+ // Depth: a soft shadow on the snow under the ball.
+ ctx.fillStyle='rgba(8,20,44,.22)';
+ ctx.beginPath();ctx.ellipse(x,y+r*1.5,r*.95,r*.34,0,0,TAU);ctx.fill();
+ if(charged){
+  ctx.globalAlpha=.5+.3*Math.sin(time/60);
+  ctx.strokeStyle='#ffe27a';ctx.lineWidth=2;
+  ctx.beginPath();ctx.arc(x,y,r+4,0,TAU);ctx.stroke();
+  ctx.globalAlpha=1;
+ }
+ const body=ctx.createRadialGradient(x-r*.35,y-r*.4,r*.12,x,y,r);
+ body.addColorStop(0,look.core);body.addColorStop(.55,look.mid);body.addColorStop(1,look.edge);
+ ctx.fillStyle=body;
+ ctx.beginPath();ctx.arc(x,y,r,0,TAU);ctx.fill();
+ // Packed-snow grain, rotating with flight so the ball visibly spins.
+ const spin=shot.age/95+shot.index*.02;
+ for(let i=0;i<7;i+=1){
+  const a=spin+i*1.9,t=Math.sin(i*2.7+1.3)*.42;
+  ctx.fillStyle=i%2?'rgba(255,255,255,.5)':'rgba(90,128,176,.3)';
+  ctx.beginPath();ctx.arc(x+Math.cos(a)*r*t,y+Math.sin(a)*r*t,r*.13,0,TAU);ctx.fill();
+ }
+ // Ice crystals on frozen, gold and overcharged ammunition.
+ if(look.crystal||charged){
+  ctx.fillStyle=charged?'#fff3b0':look.crystal;
+  for(let i=0;i<5;i+=1){
+   const a=spin*1.4+i*TAU/5,rad=r*(.52+.16*Math.sin(i*1.7));
+   const cx=x+Math.cos(a)*rad,cy=y+Math.sin(a)*rad;
+   ctx.beginPath();ctx.moveTo(cx-r*.2,cy+r*.14);ctx.lineTo(cx,cy-r*.22);ctx.lineTo(cx+r*.2,cy+r*.16);
+   ctx.closePath();ctx.fill();
+  }
+ }
+ ctx.strokeStyle='rgba(255,255,255,.75)';ctx.lineWidth=Math.max(1.2,r*.12);
+ ctx.beginPath();ctx.arc(x,y,r*.82,Math.PI*1.05,Math.PI*1.55);ctx.stroke();
+ if(charged){
+  // Electrical arcs around an overcharged shot.
+  ctx.strokeStyle='rgba(255,246,190,.9)';ctx.lineWidth=1.6;
+  for(let i=0;i<2;i+=1){
+   const a=time/90+i*Math.PI;
+   ctx.beginPath();
+   ctx.moveTo(x+Math.cos(a)*(r+2),y+Math.sin(a)*(r+2));
+   ctx.lineTo(x+Math.cos(a+.5)*(r+7),y+Math.sin(a+.5)*(r+7));
+   ctx.lineTo(x+Math.cos(a+.2)*(r+11),y+Math.sin(a+.2)*(r+11));
+   ctx.stroke();
+  }
+ }
+ ctx.restore();
+}
+
 export function drawScene(ctx,state,{marginX=0,marginY=0,sprites={},pull=null,heldMs=0,fx=null,reduced=false,shotAt=-1000}={}){
  const time=state.time;
  ctx.save();
@@ -1165,7 +1438,7 @@ export function drawScene(ctx,state,{marginX=0,marginY=0,sprites={},pull=null,he
  drawLanes(ctx,reduced?0:time,marginX);
  trackScuffs(fx,state.enemies);
  drawMarks(ctx,fx?.marks);
- drawBarricade(ctx,state,sprites);
+ drawBarricade(ctx,state,sprites,fx);
  drawHazard(ctx,state,time);
  const layers=[...state.enemies,...state.objects].sort((a,b)=>(a.foot??a.y)-(b.foot??b.y));
  for(const item of layers){
@@ -1173,11 +1446,7 @@ export function drawScene(ctx,state,{marginX=0,marginY=0,sprites={},pull=null,he
   else drawObject(ctx,item,time,sprites);
  }
  drawLauncher(ctx,state,sprites,pull||(state.weaponDef?.charge?null:state.lastPull),reduced?0:Math.max(0,1-(time-shotAt)/220)**2,reduced);
- for(const shot of state.projectiles||[]){
-  const tail=shot.points[Math.max(0,shot.index-6)];
-  ctx.strokeStyle='#beedff99';ctx.lineWidth=4;ctx.beginPath();ctx.moveTo(tail.x,tail.y);ctx.lineTo(shot.x,shot.y);ctx.stroke();
-  ctx.fillStyle='#f3fcff';ctx.beginPath();ctx.arc(shot.x,shot.y,projectileRadius(shot,shot.y),0,TAU);ctx.fill();
- }
+ for(const shot of state.projectiles||[])drawProjectile(ctx,shot,reduced?0:time);
  if(pull)drawAim(ctx,state,pull,heldMs);
  drawFx(ctx,fx);
  if(fx?.flash>0){

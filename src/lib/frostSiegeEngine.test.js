@@ -1,13 +1,14 @@
 import {it,expect} from 'vitest';
 import {
- createRun,equipWeapon,fire,fireBlock,weaponStatus,aimPath,aimPoint,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
+ createRun,equipWeapon,fire,fireBlock,weaponStatus,arsenalStatus,aimPath,aimPoint,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
  damageCover,detonateBomb,triggerHazard,advanceEnemy,tick,runSummary,retreat,canRetreat,
  eventsSince,spawnEnemy,spawnBomb,spawnCrate,spawnBonus,spawnFriend,hitFriend,
+ spawnSupply,openSupply,supplyCadence,supplyPressure,pickSupplyType,resupplyArsenal,
 } from './frostSiegeEngine.js';
 import {
  WEAPONS,ENEMIES,HORIZON,FRONT,groundPoint,HAZARDS,CRATE_REWARDS,BONUS,FIELD,LANES,MAX_HEARTS,BARRICADE_MAX,
  SLING_ORIGIN,levelConfig,levelPlan,buildWave,seededRandom,bossForLevel,missionsFor,rankForXp,runXp,
- unlockedWeaponIds,WEAPON_IDS,ACHIEVEMENTS,COUNTER_KEYS,FRIEND,THROWERS,THROW_GAP,
+ unlockedWeaponIds,WEAPON_IDS,ACHIEVEMENTS,COUNTER_KEYS,FRIEND,THROWERS,THROW_GAP,SUPPLIES,SUPPLY,OVERCHARGE,
 } from './frostSiegeDefs.js';
 import {snowArc} from '../../supabase/functions/_shared/frostSiege/trajectory.js';
 
@@ -71,8 +72,12 @@ it('builds a run from level data and the chosen weapon',()=>{
  expect(run.waveIndex).toBe(-1);
  expect(Object.keys(run.counters).sort()).toEqual([...COUNTER_KEYS].sort());
  expect(createRun({level:3,weapon:'rifle',seed:1}).weaponState).toMatchObject({magazine:8,reserve:24,charges:0});
- expect(createRun({level:3,weapon:'cryo',seed:1}).weaponState.charges).toBe(WEAPONS.cryo.charges);
- expect(createRun({level:3,weapon:'nuke',seed:1}).weaponState.charges).toBe(1);
+ // Rules v6 retired the six-weapon loadout, so those definitions only run
+ // under the rules that shipped them.
+ expect(createRun({version:5,level:3,weapon:'cryo',seed:1}).weaponState.charges).toBe(WEAPONS.cryo.charges);
+ expect(createRun({version:5,level:3,weapon:'nuke',seed:1}).weaponState.charges).toBe(1);
+ expect(createRun({level:3,weapon:'cryo',seed:1}).weapon).toBe('slingshot');
+ expect(createRun({level:3,weapon:'nuke',seed:1}).weapon).toBe('slingshot');
 });
 
 it('plays the same seed to the same run',()=>{
@@ -156,14 +161,14 @@ it('trickles ammo back when a limited weapon runs dry',()=>{
  tick(rifle,WEAPONS.rifle.reloadMs+40);
  expect(rifle.weaponState.magazine).toBe(1);
  expect(rifle.weaponState.reserve).toBe(0);
- const cryo=createRun({level:2,weapon:'cryo',seed:5});
+ const cryo=createRun({version:5,level:2,weapon:'cryo',seed:5});
  cryo.nextWaveAt=Infinity;
  cryo.weaponState.charges=0;
  expect(fire(cryo,{x:0,y:90}).reason).toBe('empty');
  tick(cryo,WEAPONS.cryo.trickleMs+80);
  expect(cryo.weaponState.charges).toBe(1);
  expect(types(cryo)).toContain('ammoDrop');
- const nuke=createRun({level:2,weapon:'nuke',seed:5});
+ const nuke=createRun({version:5,level:2,weapon:'nuke',seed:5});
  nuke.nextWaveAt=Infinity;
  expect(fire(nuke,{})).toEqual({ok:true,nuke:true});
  expect(nuke.weaponState.charges).toBe(0);
@@ -203,7 +208,7 @@ it('cools the avalanche cannon and forces a vent at full heat',()=>{
 });
 
 it('re-cocks the breaker between fans',()=>{
- const run=createRun({level:2,weapon:'breaker',seed:12});
+ const run=createRun({version:5,level:2,weapon:'breaker',seed:12});
  expect(fire(run,{x:0,y:80}).ok).toBe(true);
  expect(fireBlock(run)).toBe('cooldown');
  expect(fire(run,{x:0,y:80}).reason).toBe('cooldown');
@@ -283,7 +288,7 @@ it('scores frozen kills higher and counts them',()=>{
 });
 
 it('chains nearby bombs, damages cover once and opens crates',()=>{
- const run=createRun({level:6,weapon:'slingshot',seed:8});
+ const run=createRun({version:5,level:6,weapon:'slingshot',seed:8});
  run.nextWaveAt=Infinity;
  const first=spawnBomb(run,{x:120,y:300,targetX:120,damage:1});
  const second=spawnBomb(run,{x:150,y:310,targetX:150,damage:1});
@@ -308,7 +313,7 @@ it('chains nearby bombs, damages cover once and opens crates',()=>{
 });
 
 it('opens supply crates with weighted rewards',()=>{
- const run=createRun({level:6,weapon:'rifle',seed:16});
+ const run=createRun({version:5,level:6,weapon:'rifle',seed:16});
  run.nextWaveAt=Infinity;
  const crate=spawnCrate(run);
  crate.x=100;crate.y=200;
@@ -319,7 +324,7 @@ it('opens supply crates with weighted rewards',()=>{
  expect(run.weaponState.reserve).toBe(WEAPONS.rifle.magazine);
  expect(run.counters.crates).toBe(1);
  expect(run.score).toBe(CRATE_REWARDS.ammo.score);
- const trapped=createRun({level:6,weapon:'rifle',seed:16});
+ const trapped=createRun({version:5,level:6,weapon:'rifle',seed:16});
  trapped.nextWaveAt=Infinity;
  const trap=spawnCrate(trapped);
  trap.x=100;trap.y=200;
@@ -333,7 +338,7 @@ it('opens supply crates with weighted rewards',()=>{
 });
 
 it('detonates the frost nuke across the field and damages the barricade',()=>{
- const run=createRun({level:10,weapon:'nuke',seed:14});
+ const run=createRun({version:5,level:10,weapon:'nuke',seed:14});
  run.nextWaveAt=Infinity;
  const boss=spawnEnemy(run,'boss',2,{bossDef:run.config.boss});
  const bossMax=boss.maxHp;
@@ -417,7 +422,7 @@ it('drops an avalanche when the plug survives and stops it when the plug breaks'
  expect(doomed.dead).toBe(true);
  expect(run.objects.some(object=>object.kind==='plug')).toBe(false);
  expect(types(run)).toContain('avalanche');
- const saved=createRun({level:16,weapon:'nuke',seed:33});
+ const saved=createRun({version:5,level:16,weapon:'nuke',seed:33});
  expect(triggerHazard(saved,'avalanche')).toBe(true);
  const before=saved.score;
  expect(fire(saved,{})).toEqual({ok:true,nuke:true});
@@ -429,7 +434,7 @@ it('drops an avalanche when the plug survives and stops it when the plug breaks'
 });
 
 it('leaves off-screen enemies alone until they step onto the field',()=>{
- const run=createRun({level:11,weapon:'cryo',seed:51});
+ const run=createRun({version:5,level:11,weapon:'cryo',seed:51});
  run.nextWaveAt=Infinity;
  const visible=spawnEnemy(run,'spider',2);
  visible.x=LANES[2];visible.y=40;visible.hp=2;visible.maxHp=2;
@@ -493,7 +498,7 @@ it('refills limited ammo without overfilling',()=>{
  expect(ws.reserve).toBe(WEAPONS.rifle.reserve);
  ws.magazine=WEAPONS.rifle.magazine;
  expect(refillWeapon(rifle)).toBe(false);
- const cryo=createRun({level:7,weapon:'cryo',seed:3});
+ const cryo=createRun({version:5,level:7,weapon:'cryo',seed:3});
  cryo.weaponState.charges=0;
  expect(refillWeapon(cryo)).toBe(true);
  expect(cryo.weaponState.charges).toBe(2);
@@ -502,7 +507,7 @@ it('refills limited ammo without overfilling',()=>{
  cryo.weaponState.charges=WEAPONS.cryo.charges-1;
  expect(refillWeapon(cryo,{full:true})).toBe(true);
  expect(cryo.weaponState.charges).toBe(WEAPONS.cryo.charges);
- const nuke=createRun({level:7,weapon:'nuke',seed:3});
+ const nuke=createRun({version:5,level:7,weapon:'nuke',seed:3});
  nuke.weaponState.charges=0;
  expect(refillWeapon(nuke)).toBe(false);
  expect(nuke.weaponState.charges).toBe(0);
@@ -692,13 +697,15 @@ it('rotates missions deterministically and ranks by xp',()=>{
  expect(rankForXp(220)).toMatchObject({rank:2,name:'Frost Cadet'});
  expect(rankForXp(99999)).toMatchObject({rank:8,next:null,progress:1});
  expect(unlockedWeaponIds(1)).toEqual(['slingshot']);
- expect(unlockedWeaponIds(3)).toEqual(['slingshot','rifle','breaker']);
+ expect(unlockedWeaponIds(3)).toEqual(['slingshot','rifle','avalanche']);
  expect(unlockedWeaponIds(6)).toEqual(WEAPON_IDS);
+ expect(WEAPON_IDS).toEqual(['slingshot','rifle','avalanche']);
  expect(runXp({score:1000,waves:5,stars:3,victory:true})).toBe(120+40+75+20);
  expect(runXp({score:1000,waves:5,stars:3,victory:true,firstClear:true})).toBe(120+40+75+50);
  expect(runXp({})).toBe(0);
  const arsenal=ACHIEVEMENTS.find(entry=>entry.id==='arsenal');
- expect(arsenal.value({weaponsUnlocked:6})).toBe(arsenal.goal);
+ expect(arsenal.goal).toBe(3);
+ expect(arsenal.value({weaponsUnlocked:3})).toBe(arsenal.goal);
  expect(arsenal.value({weaponsUnlocked:2})).toBe(2);
  const sharpshooter=ACHIEVEMENTS.find(entry=>entry.id==='sharpshooter');
  expect(sharpshooter.value({shots:99,accuracy:1})).toBe(0);
@@ -1115,4 +1122,216 @@ it('projects every footstep, hit radius and crate onto the snow while flyers sta
   }
   expect(crawler.foot).toBe(FRONT);
  }
+});
+
+// ---------------------------------------------------------------------------
+// Rules v6: battlefield supplies, the nuke crate and the three-weapon loadout.
+it('rules v6: each supply gives its own effect and reports what it did',()=>{
+ const run=createRun({level:10,weapon:'slingshot',seed:21});
+ run.nextWaveAt=Infinity;
+ const ship=type=>{
+  run.objects.length=0;
+  const supply=spawnSupply(run,{type,x:120,depth:.5});
+  supply.chute=false;supply.falling=false;supply.dropMs=0;supply.y=supply.dropTo;
+  return supply;
+ };
+ // Shield Repair rebuilds one barricade block and never overfills the wall.
+ run.cover=4;
+ const shield=ship('shield');
+ expect(openSupply(run,shield)).toMatchObject({killed:true});
+ expect(run.cover).toBe(5);
+ expect(run.events.at(-1)).toMatchObject({type:'supply',supply:'shield',effect:'repaired',cover:5});
+ run.cover=BARRICADE_MAX;
+ const spare=ship('shield');
+ expect(openSupply(run,spare).killed).toBe(true);
+ expect(run.cover).toBe(BARRICADE_MAX);
+ expect(run.events.at(-1)).toMatchObject({effect:'unused'});
+ // A barricade that is nearly gone gets two blocks back from one repair.
+ run.cover=1;
+ expect(openSupply(run,ship('shield')).killed).toBe(true);
+ expect(run.cover).toBe(3);
+ expect(run.events.at(-1)).toMatchObject({supply:'shield',effect:'repaired',repaired:2,cover:3});
+ // Recovery restores a heart, and is wasted at full health.
+ run.hearts=1;
+ expect(openSupply(run,ship('heal')).killed).toBe(true);
+ expect(run.hearts).toBe(2);
+ expect(run.events.at(-1)).toMatchObject({supply:'heal',effect:'healed',hearts:2});
+ run.hearts=MAX_HEARTS;
+ expect(openSupply(run,ship('heal')).killed).toBe(true);
+ expect(run.hearts).toBe(MAX_HEARTS);
+ expect(run.events.at(-1)).toMatchObject({effect:'unused'});
+ // Deep Freeze chills everything on the field.
+ const spider=spawnEnemy(run,'spider',2);
+ spider.y=140;spider.hp=2;spider.maxHp=2;
+ expect(openSupply(run,ship('freeze')).killed).toBe(true);
+ expect(spider.frozenUntil).toBeGreaterThan(run.time+1000);
+ expect(run.events.at(-1)).toMatchObject({supply:'freeze',effect:'frozen'});
+ // Overcharge arms a timed window that makes the next shot heavier.
+ expect(openSupply(run,ship('overcharge')).killed).toBe(true);
+ expect(run.overchargeUntil).toBe(run.time+OVERCHARGE.durationMs);
+ expect(run.events.at(-1)).toMatchObject({supply:'overcharge',effect:'overcharged'});
+ const big=spawnEnemy(run,'brute',3);
+ big.y=180;big.hp=20;big.maxHp=20;big.armour=0;big.maxArmour=0;big.frozenUntil=0;
+ // Hold the brute mid-swing so the measurement is the shot, not its walk.
+ big.state='windup';big.strikeAt=run.time+600000;
+ run.random=()=>.5;
+ shoot(run,{x:big.x,y:big.y},0);
+ tick(run,1200);
+ expect(20-big.hp).toBeCloseTo(OVERCHARGE.damage,2);
+ run.overchargeUntil=0;
+ big.hp=20;big.frozenUntil=0;big.state='windup';big.strikeAt=run.time+600000;
+ shoot(run,{x:big.x,y:big.y},0);
+ tick(run,1200);
+ expect(big.hp).toBeCloseTo(19,2);
+ // Weapon Supplies refills the rifle and vents the cannon.
+ run.inventory.rifle={...run.inventory.rifle,magazine:0,reserve:3,reloadUntil:run.time+900};
+ run.inventory.avalanche={...run.inventory.avalanche,heat:80,overheatedUntil:run.time+1500};
+ expect(openSupply(run,ship('weapons')).killed).toBe(true);
+ expect(run.inventory.rifle.magazine).toBe(WEAPONS.rifle.magazine);
+ expect(run.inventory.rifle.reserve).toBe(WEAPONS.rifle.reserve);
+ expect(run.inventory.avalanche.heat).toBe(80-SUPPLY.ventHeat);
+ expect(run.inventory.avalanche.overheatedUntil).toBeLessThan(run.time+1500);
+ // Every supply is a crate on the snow that scores and counts.
+ expect(run.counters.crates).toBe(8);
+ expect(run.score).toBeGreaterThan(0);
+});
+
+it('rules v6: the frost nuke is a crate the player shoots to detonate',()=>{
+ const run=createRun({level:10,weapon:'slingshot',seed:31});
+ run.nextWaveAt=Infinity;
+ const drop=(type,x,depth)=>{
+  const supply=spawnSupply(run,{type,x,depth});
+  supply.chute=false;supply.falling=false;supply.dropMs=0;supply.y=supply.dropTo;
+  return supply;
+ };
+ const nuke=drop('nuke',180,.55);
+ const far=drop('heal',340,.95);
+ const boss=spawnEnemy(run,'boss',2,{bossDef:run.config.boss});
+ const spider=spawnEnemy(run,'spider',0);
+ spider.y=150;spider.hp=2;spider.maxHp=2;spider.armour=0;spider.maxArmour=0;
+ const cover=run.cover;
+ run.random=()=>.5;
+ const shot=shoot(run,{x:nuke.x,y:nuke.y},0);
+ expect(shot.result.ok).toBe(true);
+ tick(run,900);
+ expect(nuke.dead).toBe(true);
+ expect(types(run)).toContain('nuke');
+ expect(run.counters.nukes).toBe(1);
+ expect(spider.dead).toBe(true);
+ expect(boss.dead).not.toBe(true);
+ expect(run.cover).toBe(cover-SUPPLY.coverDamage);
+ expect(!!far.dead).toBe(false);
+ expect(run.events.some(event=>event.type==='nuke'&&event.source==='supply')).toBe(true);
+ // Supplies inside the blast radius are wrecked; far ones survive.
+ const blast=createRun({level:10,weapon:'slingshot',seed:31});
+ blast.nextWaveAt=Infinity;
+ const src=spawnSupply(blast,{type:'nuke',x:180,depth:.55});
+ const near=spawnSupply(blast,{type:'shield',x:200,depth:.6});
+ const away=spawnSupply(blast,{type:'heal',x:340,depth:.95});
+ for(const supply of [src,near,away]){supply.chute=false;supply.falling=false;supply.dropMs=0;supply.y=supply.dropTo;}
+ openSupply(blast,src);
+ expect(near.dead).toBe(true);
+ expect(!!away.dead).toBe(false);
+ expect(blast.events.some(event=>event.type==='supplyLost'&&event.reason==='nuke')).toBe(true);
+ // With the wall already gone the blast costs a heart instead.
+ const bare=createRun({level:10,weapon:'slingshot',seed:31});
+ bare.nextWaveAt=Infinity;
+ bare.cover=1;
+ const own=spawnSupply(bare,{type:'nuke',x:180,depth:.55});
+ own.chute=false;own.falling=false;own.dropMs=0;own.y=own.dropTo;
+ bare.random=()=>.5;
+ shoot(bare,{x:own.x,y:own.y},0);
+ tick(bare,900);
+ expect(own.dead).toBe(true);
+ expect(bare.cover).toBe(0);
+ expect(bare.hearts).toBe(MAX_HEARTS-1);
+});
+
+it('rules v6: supply drops react to difficulty, pressure and health',()=>{
+ const calm=createRun({level:1,weapon:'slingshot',seed:3});
+ calm.nextWaveAt=Infinity;
+ const deep=createRun({level:18,weapon:'slingshot',seed:3});
+ deep.nextWaveAt=Infinity;
+ expect(supplyCadence(deep).max).toBeLessThan(supplyCadence(calm).max);
+ const hurt=createRun({level:1,weapon:'slingshot',seed:3});
+ hurt.nextWaveAt=Infinity;
+ hurt.cover=0;hurt.hearts=1;
+ expect(supplyPressure(hurt).pressure).toBeGreaterThan(supplyPressure(calm).pressure);
+ expect(supplyCadence(hurt).max).toBeLessThan(supplyCadence(calm).max);
+ for(const enemy of ['spider','stalker','armoured','bomber','brute','sniper'])spawnEnemy(hurt,enemy,2);
+ expect(supplyPressure(hurt).crowd).toBeGreaterThan(0);
+ expect(supplyPressure(hurt).pressure).toBeGreaterThan(supplyPressure({...hurt,enemies:[]}).pressure);
+ // A full-health camp is rarely offered Recovery; a hurt one is.
+ const seen=new Set();
+ for(let roll=0;roll<1;roll+=.05){
+  seen.add(pickSupplyType({...hurt,time:SUPPLY.nukeGapMs+1,nukeAt:0,enemies:[],objects:[],random:()=>roll}));
+ }
+ expect(seen.has('heal')).toBe(true);
+ expect(seen.has('nuke')).toBe(true);
+ expect(seen.has('shield')).toBe(true);
+ expect(pickSupplyType({...calm,time:60e3,nukeAt:1e9,enemies:[],objects:[],random:()=>.999})).not.toBe('heal');
+ // The level's own budget plus emergency drops keep a bad level 10 recoverable.
+ expect(levelConfig(10).crates).toBeGreaterThan(levelConfig(10,5).crates);
+ const run=createRun({level:10,weapon:'slingshot',seed:17});
+ run.nextWaveAt=Infinity;
+ run.cover=2;run.hearts=1;
+ advance(run,60000);
+ const spawns=run.events.filter(event=>event.type==='supplySpawn');
+ expect(spawns.length).toBeGreaterThanOrEqual(4);
+ expect(spawns.some(event=>event.chute)).toBe(true);
+ expect(spawns.some(event=>event.emergency)).toBe(true);
+});
+
+it('rules v6: supplies land by parachute, drop from enemies and expire',()=>{
+ const run=createRun({level:4,weapon:'slingshot',seed:5});
+ run.nextWaveAt=Infinity;
+ run.random=()=>.01;
+ const supply=spawnSupply(run,{type:'shield'});
+ expect(supply.chute).toBe(true);
+ expect(supply.y).toBe(-36);
+ advance(run,SUPPLY.chuteMs+120);
+ expect(supply.falling).toBe(false);
+ expect(supply.y).toBeCloseTo(supply.dropTo,4);
+ expect(supply.expiresAt).toBeGreaterThan(supply.landAt);
+ advance(run,SUPPLY.ttlMs+200);
+ expect(supply.dead).toBe(true);
+ expect(run.events.some(event=>event.type==='supplyLost'&&event.reason==='expired')).toBe(true);
+ // A defeated crawler can leave a crate behind where it fell.
+ const loot=createRun({level:4,weapon:'slingshot',seed:6});
+ loot.nextWaveAt=Infinity;
+ loot.random=()=>.01;
+ const enemy=spawnEnemy(loot,'spider',1);
+ enemy.y=200;enemy.depth=.5;enemy.hp=2;enemy.maxHp=2;enemy.armour=0;
+ killEnemy(loot,enemy);
+ const dropped=loot.objects.find(object=>object.kind==='crate');
+ expect(dropped).toBeTruthy();
+ expect(dropped.dropped).toBe(true);
+ expect(dropped.supply).toBeTruthy();
+ expect(dropped.foot).toBeGreaterThan(HORIZON);
+});
+
+it('rules v6: reports every loadout weapon with its own ammo and heat',()=>{
+ const run=createRun({level:2,weapon:'slingshot',seed:9});
+ run.nextWaveAt=Infinity;
+ const list=arsenalStatus(run);
+ expect(list.map(weapon=>weapon.id)).toEqual(['slingshot','rifle','avalanche']);
+ expect(list.find(weapon=>weapon.id==='slingshot')).toMatchObject({equipped:true,ready:true});
+ expect(list.find(weapon=>weapon.id==='rifle')).toMatchObject({equipped:false,magazine:8,reserve:24});
+ expect(list.find(weapon=>weapon.id==='avalanche').label).toBe('Heat 0%');
+ expect(equipWeapon(run,'rifle')).toBe(true);
+ run.weaponState.magazine=3;
+ expect(arsenalStatus(run).find(weapon=>weapon.id==='rifle')).toMatchObject({equipped:true,magazine:3});
+ expect(arsenalStatus(run).find(weapon=>weapon.id==='slingshot')).toMatchObject({equipped:false,ready:true});
+ // A stowed cannon still cools while another weapon is held.
+ tick(run,400);
+ expect(equipWeapon(run,'avalanche')).toBe(true);
+ run.weaponState.heat=60;
+ tick(run,400);
+ expect(equipWeapon(run,'slingshot')).toBe(true);
+ tick(run,400);
+ expect(run.inventory.avalanche.heat).toBeLessThan(60);
+ run.inventory.rifle.magazine=WEAPONS.rifle.magazine;
+ run.inventory.avalanche.heat=0;run.inventory.avalanche.overheatedUntil=0;
+ expect(resupplyArsenal(run)).toBe(false);
+ expect(SUPPLIES.nuke.label).toBe('Frost Nuke');
 });

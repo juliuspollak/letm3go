@@ -90,17 +90,35 @@
 .frost-wind{display:flex;gap:3px;align-items:center;color:#bfeaff}
 .frost-wind[data-phase=active]{color:#ffe27a}
 .frost-boss-label{color:#ffb3b3}
-.frost-weapon{position:absolute;left:10px;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:4px;
- padding:8px 10px;border-radius:16px;background:#0b1638cc;border:1px solid #ffffff26;font-size:11px;max-width:44%}
-.frost-weapon[data-ready=false]{border-color:#ffd0a866}
-.frost-weapon-icon{position:absolute;right:10px;top:8px;font-size:16px;color:var(--tint,#9fe8ff)}
-.frost-weapon-name{font-size:12px;font-weight:800;color:#eaf6ff;padding-right:22px}
-.frost-weapon-label{color:#a8cdf0;font-variant-numeric:tabular-nums}
-.frost-ammo{height:5px;border-radius:4px;background:#ffffff26;overflow:hidden;min-width:84px}
-.frost-ammo i{display:block;height:100%;background:var(--tint,#9fe8ff)}
+/* Compact weapon chip and the radial selector it opens. */
+.frost-wheel{position:absolute;left:12px;bottom:calc(59px + env(safe-area-inset-bottom));width:0;height:0;z-index:4}
+.frost-wheel-backdrop{position:fixed;inset:0;margin:0;padding:0;border:0;border-radius:0;z-index:-1;
+ background:#04102a80;backdrop-filter:blur(1.5px);cursor:default}
+.frost-weapon-button{position:absolute;left:0;bottom:0;width:60px;height:60px;padding:6px 4px 9px;display:grid;place-items:center;
+ border-radius:18px;border:1px solid #bfe9ff59;background:linear-gradient(160deg,#17406bde,#0a1c3be6);color:#eaf8ff;
+ box-shadow:inset 0 1px #e9fbff3d,0 6px 16px #030b1866}
+.frost-weapon-button[data-ready=false]{border-color:#ffd0a899}
+.frost-weapon-button[aria-expanded=true]{border-color:var(--tint,#9fe8ff);box-shadow:0 0 0 2px #9fe8ff40,0 6px 18px #030b1866}
+.frost-weapon-badge{position:absolute;left:0;right:0;bottom:14px;font-size:10px;font-weight:800;text-align:center;
+ font-variant-numeric:tabular-nums;color:#d6f2ff;line-height:1;text-shadow:0 1px 3px #030b18cc}
+.frost-weapon-ammo{position:absolute;left:9px;right:9px;bottom:5px;height:3px;border-radius:3px;background:#ffffff2b;overflow:hidden}
+.frost-weapon-ammo i{display:block;height:100%;background:var(--tint,#9fe8ff);border-radius:3px}
+.frost-radial-item{position:absolute;width:68px;height:86px;padding:6px 4px 5px;display:flex;flex-direction:column;align-items:center;gap:2px;
+ border-radius:20px;border:1px solid #9fd6ff4d;background:linear-gradient(165deg,#1a4a7ae6,#0a1c3bf2);color:#eaf8ff;
+ box-shadow:0 8px 18px #030b1866;animation:frost-pop .18s ease-out both}
+.frost-radial-item[data-equipped=true]{border-color:var(--tint,#9fe8ff);background:linear-gradient(165deg,#2a6ca6f2,#0f2c55f5);
+ box-shadow:0 0 0 2px #9fe8ff33,0 8px 20px #030b1866}
+.frost-radial-item[data-ready=false]{border-color:#ffd0a899}
+.frost-radial-name{font-size:11px;font-weight:800;line-height:1;color:#eaf8ff}
+.frost-radial-ammo{width:46px;height:4px;border-radius:3px;background:#ffffff2b;overflow:hidden}
+.frost-radial-ammo i{display:block;height:100%;background:var(--tint,#9fe8ff);border-radius:3px}
+.frost-radial-label{max-width:60px;font-size:9px;font-weight:700;line-height:1.1;color:#a8cdf0;text-align:center;
+ overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frost-overcharge{color:#ffe27a;font-weight:800}
 .frost-bank{position:absolute;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));display:flex;flex-direction:column;align-items:center;
  padding:10px 14px;border-radius:16px;border:1px solid #ffd98a88;background:#1b3160dd;color:#ffe27a;font-size:13px;font-weight:800}
 .frost-bank small{font-size:10px;color:#cfe9ff;font-weight:700}
+@keyframes frost-pop{from{transform:scale(.72);opacity:0}to{transform:scale(1);opacity:1}}
 .frost-overlay{position:absolute;inset:0;display:grid;place-content:center;justify-items:center;gap:8px;padding:24px;text-align:center;
  background:#04091ecc;backdrop-filter:blur(2px)}
 .frost-overlay strong{font-size:24px}
@@ -129,7 +147,6 @@
 @media(max-height:560px){
  .frost-hud{padding:6px 8px}
  .frost-hud .frost-icon{width:32px;height:32px}
- .frost-weapon{padding:6px 8px}
 }
 @media(prefers-reduced-motion:reduce){
  .frost-cover i{transition:none}
@@ -146,11 +163,7 @@
 .frost-siege .frost-level:disabled{opacity:.7}
 .frost-siege .frost-play{background:linear-gradient(#06122c,#163762 53%,#081631);isolation:isolate}
 .frost-canvas{position:absolute;inset:62px 0 112px;height:calc(100% - 174px);mask-image:linear-gradient(transparent,#000 7%,#000 93%,transparent)}
-.frost-switch{position:absolute;inset:auto 8px 8px;display:flex;gap:4px}
-.frost-siege .frost-switch button{flex:1;min-width:0;background:#0c2341de;border:1px solid #9fcfff66;border-radius:13px;padding:0 2px;font-size:11px;font-weight:700;height:44px}
-.frost-switch button[aria-pressed=true]{color:#061935;background:#91e7ff;opacity:1}
-.frost-weapon,.frost-bank{bottom:59px;max-width:57%}
-.frost-detonate{position:absolute;bottom:64px;right:9px;border:1px solid #ffac78;border-radius:12px;background:#852c1c;padding:10px;font-size:12px!important}
+.frost-bank{bottom:59px;max-width:57%}
 .frost-hud{background:linear-gradient(#041128ed,transparent)}
 .frost-hud-row>*:not(button){pointer-events:none}
 .frost-result,.frost-reward,.frost-levels{animation:frost-rise .32s ease-out both}

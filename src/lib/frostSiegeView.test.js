@@ -1,10 +1,10 @@
 import {expect,it} from 'vitest';
 import {
  VIEW,pointerPull,screenToField,pouchPoint,stampMark,MAX_MARKS,createFx,applyEvents,advanceFx,drawScene,drawEnemy,drawObject,drawAim,drawFx,shotTrail,
- CLASSIC_PULL,descendingCrossing,
+ drawProjectile,shotLook,CLASSIC_PULL,descendingCrossing,
 } from './frostSiegeView.js';
-import {aimPath,createRun,tick} from './frostSiegeEngine.js';
-import {ENEMIES,FIELD,LANES,SLING_ORIGIN,STOP_Y} from './frostSiegeDefs.js';
+import {aimPath,createRun,fire,tick} from './frostSiegeEngine.js';
+import {ENEMIES,FIELD,LANES,SLING_ORIGIN,STOP_Y,SUPPLIES} from './frostSiegeDefs.js';
 
 // Records every draw call so tests can assert both "it did not throw" and "it
 // actually drew the thing".
@@ -142,6 +142,10 @@ it('maps every engine event the player can see onto some effect',()=>{
   {type:'crate',x:80,y:150,label:'Ammo',score:40,color:'#9ff0ff'},
   {type:'crateSpawn',x:80,y:150},
   {type:'crateLost',x:80,y:150},
+  {type:'supply',supply:'shield',x:80,y:150,label:'Shield Repair',color:'#7dffb2',score:80,effect:'repaired',cover:3},
+  {type:'supply',supply:'overcharge',x:80,y:150,label:'Overcharge',color:'#ffd76a',score:100,effect:'overcharged'},
+  {type:'supplySpawn',supply:'nuke',x:80,y:150,label:'Frost Nuke',color:'#ffe27a'},
+  {type:'supplyLost',reason:'nuke',supply:'shield',x:80,y:150},
   {type:'bonus',x:60,y:120,name:'Ada',score:120},
   {type:'bonusSpawn',x:60,y:120,name:'Ada'},
   {type:'bonusLost',x:60,y:120,name:'Ada'},
@@ -365,5 +369,101 @@ it('rules v5: draws friend bubbles with their shield, charge ring and knockout',
  drawObject(down.ctx,{...friend,down:true,downAt:1000,respawnAt:10000},4000,{});
  expect(down.count('fillText')).toBe(1);
  expect(down.ctx.globalAlpha).toBe(1);
+});
+
+it('rules v6: draws every supply with its own emblem, ring and parachute',()=>{
+ for(const id of Object.keys(SUPPLIES)){
+  const def=SUPPLIES[id];
+  const {ctx,count}=recorder();
+  const supply={kind:'crate',supply:id,x:150,y:240,radius:def.radius,foot:270,depth:.5,
+   spawnedAt:1000,landAt:1000,expiresAt:16000};
+  drawObject(ctx,supply,4000,{});
+  // Halo, container body and the countdown ring around the crate.
+  expect(count('arc'),id).toBeGreaterThanOrEqual(3);
+  expect(count('fill'),id).toBeGreaterThanOrEqual(2);
+  expect(ctx.globalAlpha,id).toBe(1);
+ }
+ // A falling supply shows lines and a canopy above the container.
+ const gliding=recorder();
+ drawObject(gliding.ctx,{kind:'crate',supply:'nuke',x:150,y:80,radius:SUPPLIES.nuke.radius,foot:300,falling:true,dropTo:260,
+  spawnedAt:1000,landAt:3400,expiresAt:18000},2000,{});
+ expect(gliding.count('lineTo')).toBeGreaterThanOrEqual(2);
+ // Old rules crates still draw as crates without a supply id.
+ const legacy=recorder();
+ drawObject(legacy.ctx,{kind:'crate',x:150,y:240,radius:19,spawnedAt:1000,expiresAt:9000},3000,{});
+ expect(legacy.count('arc')).toBeGreaterThan(0);
+ const scene=recorder();
+ const state=fakeState();
+ state.objects=[
+  {kind:'crate',supply:'nuke',x:LANES[0],y:200,radius:22,foot:224,spawnedAt:3000,expiresAt:6000},
+  {kind:'crate',supply:'overcharge',x:LANES[3],y:180,radius:18,foot:200,spawnedAt:3000,landAt:4200,expiresAt:9000,falling:true,dropTo:180},
+ ];
+ expect(()=>drawScene(scene.ctx,state,{fx:createFx()})).not.toThrow();
+});
+
+it('rules v6: draws a rebuilt barricade block rising into its slot',()=>{
+ const fx=createFx();
+ applyEvents(fx,[{type:'supply',supply:'shield',x:120,y:220,label:'Shield Repair',color:'#7dffb2',score:80,effect:'repaired',cover:4}]);
+ expect(fx.rebuilds).toHaveLength(1);
+ const {ctx,calls}=recorder();
+ drawScene(ctx,{...fakeState(),cover:4,objects:[],enemies:[]},{fx});
+ // The glow column and dashed outline mark the slab being rebuilt.
+ expect(calls.filter(call=>call[0]==='fillRect').length).toBeGreaterThan(3);
+ expect(calls.some(call=>call[0]==='strokeRect')).toBe(true);
+ advanceFx(fx,1000);
+ expect(fx.rebuilds).toHaveLength(0);
+});
+
+it('rules v6: projectile art matches the ammunition the engine actually fired',()=>{
+ expect(shotLook({weapon:'slingshot',options:{damage:1}})).toBe('snow');
+ expect(shotLook({weapon:'slingshot',options:{damage:2}})).toBe('ice');
+ expect(shotLook({weapon:'slingshot',options:{damage:3}})).toBe('gold');
+ expect(shotLook({weapon:'rifle',options:{damage:2}})).toBe('round');
+ expect(shotLook({weapon:'avalanche',options:{damage:1}})).toBe('shell');
+ const run=createRun({level:2,weapon:'slingshot',seed:5});
+ run.nextWaveAt=Infinity;
+ fire(run,{x:0,y:60,heldMs:0});
+ const shot=run.projectiles[0];
+ expect(shotLook(shot)).toBe('snow');
+ tick(run,120);
+ const draw=recorder();
+ drawProjectile(draw.ctx,shot,shot.age);
+ // Body, spinning grain, shadow and a trail back along the real path.
+ expect(draw.count('arc')).toBeGreaterThanOrEqual(9);
+ expect(draw.count('ellipse')).toBe(1);
+ expect(draw.count('fill')).toBeGreaterThanOrEqual(10);
+ // An overcharged shot adds the charge halo and arcs.
+ const charged=recorder();
+ drawProjectile(charged.ctx,{...shot,options:{...shot.options,overcharge:true}},600);
+ expect(charged.count('stroke')).toBeGreaterThan(draw.count('stroke'));
+ // Every weapon and charge tier draws safely with the collision radius.
+ for(const weapon of ['slingshot','rifle','avalanche','breaker','cryo']){
+  for(const damage of [1,2,3]){
+   const scratch=recorder();
+   expect(()=>drawProjectile(scratch.ctx,{weapon,options:{damage},radius:damage>=2?21:13,frameMs:11,age:340,index:12,
+    x:180,y:220,points:Array.from({length:20},(_,i)=>({x:180,y:412-i*10}))},900)).not.toThrow();
+  }
+ }
+});
+
+it('rules v6: the nuke cinematic is anchored on the crate that blew up',()=>{
+ const fx=createFx();
+ applyEvents(fx,[{type:'nuke',x:120,y:260,source:'supply',cover:2,blast:110}]);
+ expect(fx.detonation).toBeGreaterThan(1000);
+ expect(fx.nukeAt).toEqual({x:120,y:260});
+ // Staged shockwaves: outer rings wait their turn.
+ expect(fx.rings.filter(halo=>halo.delay>0).length).toBeGreaterThanOrEqual(2);
+ expect(fx.marks.filter(mark=>mark.type==='crater').length).toBeGreaterThan(5);
+ const {ctx,calls}=recorder();
+ drawScene(ctx,{...fakeState(),enemies:[],objects:[]},{fx});
+ // The field-wide shockwash is painted over the whole battlefield.
+ expect(calls.some(call=>call[0]==='fillRect'&&call[3]===360&&call[4]===520)).toBe(true);
+ advanceFx(fx,400);
+ // The core ring has already burst; the outer shockwaves are still waiting.
+ expect(fx.rings.length).toBe(3);
+ expect(fx.rings.every(halo=>halo.delay===0&&halo.life===halo.maxLife)).toBe(true);
+ advanceFx(fx,4000);
+ expect(fx.rings).toHaveLength(0);
+ expect(fx.detonation).toBe(0);
 });
 

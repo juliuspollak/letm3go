@@ -12,17 +12,35 @@ const fixtures=JSON.parse(readFileSync(resolve(process.cwd(),'tests/fixtures/fro
 // later rule change cannot quietly alter the classic slingshot, the friend
 // bubbles or the crawler throws.
 const recorded=JSON.parse(readFileSync(resolve(process.cwd(),'tests/fixtures/frost-v5-replays.json'),'utf8'));
+// One rules v6 run, recorded with the three-weapon loadout and the supply
+// drops, so the current rules stay reproducible tick for tick.
+const current=JSON.parse(readFileSync(resolve(process.cwd(),'tests/fixtures/frost-v6-replays.json'),'utf8'));
 
 it('replays the recorded rules v5 run to exactly the summary it was saved with',()=>{
  expect(recorded.length).toBeGreaterThan(0);
  for(const row of recorded){
+  // v5 replays keep verifying under their own rules after the v6 bump.
+  expect(row.payload.v).toBe(5);
+  const replay=verifyFinishedRun(row.payload);
+  expect(replay.summary).toEqual(row.expect);
+  expect(replay.summary.rules).toBe(5);
+  expect(replay.summary.objective).toMatchObject({kind:'friends',done:true});
+  // The run exercised the v5 mechanics that have no earlier equivalent.
+  expect(replay.summary.counters.bonus).toBeGreaterThan(0);
+ }
+});
+
+it('replays the recorded rules v6 run to exactly the summary it was saved with',()=>{
+ expect(current.length).toBeGreaterThan(0);
+ for(const row of current){
   expect(row.payload.v).toBe(RULES_VERSION);
   const replay=verifyFinishedRun(row.payload);
   expect(replay.summary).toEqual(row.expect);
   expect(replay.summary.rules).toBe(RULES_VERSION);
-  expect(replay.summary.objective).toMatchObject({kind:'friends',done:true});
-  // The run exercised the v5 mechanics that have no earlier equivalent.
-  expect(replay.summary.counters.bonus).toBeGreaterThan(0);
+  expect(replay.summary.victory).toBe(true);
+  // The run opened supplies and swapped between the loadout weapons.
+  expect(replay.summary.counters.crates).toBeGreaterThan(0);
+  expect(Object.keys(replay.summary.weaponStats).length).toBeGreaterThan(1);
  }
 });
 

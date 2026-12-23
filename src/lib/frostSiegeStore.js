@@ -1,7 +1,7 @@
 // Local persistence and cloud sync for Frost Siege. Everything here is pure
 // except the storage and api objects passed in, so the offline queue and
 // recovery paths are unit-testable without a network or a browser.
-import {COUNTER_KEYS,COUNTER_MODES,WEAPON_IDS} from './frostSiegeDefs.js';
+import {ALL_WEAPON_IDS,COUNTER_KEYS,COUNTER_MODES,WEAPON_IDS} from './frostSiegeDefs.js';
 import {
  MAX_LEVEL,SYNC_BATCH_SIZE,MAX_RECENT,PROFILE_VERSION,applyRun,emptyProfile,zeroCounters,weaponUnlocked,
 } from './frostSiegeProfile.js';
@@ -34,7 +34,7 @@ export function sanitizeLevels(raw){
   if(!level||!row||typeof row!=='object')continue;
   levels[String(level)]={cleared:row.cleared===true,stars:int(row.stars,0,3),
    bestScore:int(row.bestScore,0,2e9),plays:int(row.plays,0,1e6),
-   bestWeapon:WEAPON_IDS.includes(row.bestWeapon)?row.bestWeapon:null,clearedAt:iso(row.clearedAt)};
+   bestWeapon:ALL_WEAPON_IDS.includes(row.bestWeapon)?row.bestWeapon:null,clearedAt:iso(row.clearedAt)};
  }
  return levels;
 }

@@ -38,36 +38,45 @@ export const WEAPONS={
   blurb:'Fast, accurate rounds that pierce armour. Reload after eight shots; limited rounds per level.',
   stats:{power:3,speed:5,control:5},
  },
+ avalanche:{
+  id:'avalanche',name:'Avalanche Cannon',short:'Cannon',icon:'✹',tint:'#ffd98a',kind:'rapid',
+  charge:false,unlimited:true,cooldownMs:120,damage:1,damageType:'impact',splash:24,
+  heatPerShot:9,coolPerSecond:17,overheatMs:2200,unlockRank:3,
+  blurb:'Rapid-fire rounds. Heat builds with every shot and forces a vent when it hits maximum.',
+  stats:{power:2,speed:5,control:2},
+ },
+ // Rules v6: the selectable arsenal is three weapons. Ice Breaker, Cryo
+ // Launcher and Frost Nuke are retired from the loadout; their definitions stay
+ // so earned weapon stats, achievements and ticketed v1-v5 replays still
+ // resolve. Shattering armour and area-freezing now arrive as the Overcharge
+ // and Deep Freeze supplies, and the nuke is a crate on the battlefield.
  breaker:{
-  id:'breaker',name:'Ice Breaker',short:'Breaker',icon:'✦',tint:'#b8f4ff',kind:'fan',
+  id:'breaker',name:'Ice Breaker',short:'Breaker',icon:'✦',tint:'#b8f4ff',kind:'fan',legacy:true,
   charge:false,unlimited:true,cooldownMs:900,damage:2,damageType:'shatter',
   shards:3,spread:12,armourBonus:1.5,unlockRank:3,
   blurb:'Fires three ice shards in a fan. Shatters armour but needs a moment to re-cock.',
   stats:{power:3,speed:2,control:3},
  },
- avalanche:{
-  id:'avalanche',name:'Avalanche Cannon',short:'Cannon',icon:'✹',tint:'#ffd98a',kind:'rapid',
-  charge:false,unlimited:true,cooldownMs:120,damage:1,damageType:'impact',splash:24,
-  heatPerShot:9,coolPerSecond:17,overheatMs:2200,unlockRank:4,
-  blurb:'Rapid-fire rounds. Heat builds with every shot and forces a vent when it hits maximum.',
-  stats:{power:2,speed:5,control:2},
- },
  cryo:{
-  id:'cryo',name:'Cryo Launcher',short:'Cryo',icon:'✵',tint:'#a9f7ff',kind:'freeze',
+  id:'cryo',name:'Cryo Launcher',short:'Cryo',icon:'✵',tint:'#a9f7ff',kind:'freeze',legacy:true,
   charge:false,unlimited:false,charges:14,cooldownMs:1280,damage:3,damageType:'frost',
   freezeMs:1600,freezeRadius:98,radiusBoost:1.15,trickleMs:2600,waveResupply:14,unlockRank:5,
   blurb:'Freezes every enemy in the blast, then hits them while they are brittle. Fourteen charges, restocked every wave.',
   stats:{power:3,speed:2,control:4},
  },
  nuke:{
-  id:'nuke',name:'Frost Nuke',short:'Nuke',icon:'☄',tint:'#ffe27a',kind:'nuke',
+  id:'nuke',name:'Frost Nuke',short:'Nuke',icon:'☄',tint:'#ffe27a',kind:'nuke',legacy:true,
   charge:false,unlimited:false,charges:1,cooldownMs:600,damage:30,bossDamage:14,damageType:'shatter',
   freezeMs:3200,trickleMs:0,waveResupply:0,unlockRank:6,
   blurb:'One battlefield-wide detonation that hits every enemy and destroys supplies. One per run, costs two cover, and bosses shrug off most of it.',
   stats:{power:5,speed:1,control:1},
  },
 };
-export const WEAPON_IDS=Object.keys(WEAPONS);
+// The selectable loadout, in unlock order.
+export const WEAPON_IDS=Object.keys(WEAPONS).filter(id=>!WEAPONS[id].legacy);
+// Retired weapons: still resolvable for historical stats and older replays.
+export const LEGACY_WEAPON_IDS=Object.keys(WEAPONS).filter(id=>WEAPONS[id].legacy);
+export const ALL_WEAPON_IDS=Object.keys(WEAPONS);
 export function weaponById(id){return WEAPONS[id]||WEAPONS.slingshot;}
 
 
@@ -156,6 +165,38 @@ export const CRATE_REWARDS={
  points:{label:'Bonus points',color:'#ffe27a',score:150},
  trap:{label:'Booby trap!',color:'#ff8a6a',score:0},
 };
+// Rules v6: the mystery crate becomes a battlefield supply drop. Every supply is
+// a shoot-to-activate container on the snow with its own emblem, colour and
+// effect; the Frost Nuke is one of them instead of a selectable weapon.
+export const SUPPLIES={
+ shield:{id:'shield',label:'Shield Repair',short:'Repair',color:'#7dffb2',glyph:'shield',score:80,radius:21,weight:3,
+  blurb:'Rebuilds up to two barricade blocks'},
+ heal:{id:'heal',label:'Recovery',short:'Recovery',color:'#ff9bb0',glyph:'heart',score:80,radius:20,weight:3,
+  blurb:'Restores one heart'},
+ overcharge:{id:'overcharge',label:'Overcharge',short:'Overcharge',color:'#ffd76a',glyph:'bolt',score:100,radius:21,weight:3,
+  blurb:'Nine seconds of heavier, armour-shattering shots'},
+ freeze:{id:'freeze',label:'Deep Freeze',short:'Freeze',color:'#a9f7ff',glyph:'snow',score:90,radius:21,weight:2,
+  blurb:'Freezes every enemy on the field'},
+ weapons:{id:'weapons',label:'Weapon Supplies',short:'Ammo',color:'#8fe9ff',glyph:'ammo',score:80,radius:21,weight:3,
+  blurb:'Refills rounds and vents cannon heat'},
+ nuke:{id:'nuke',label:'Frost Nuke',short:'Nuke',color:'#ff8a5c',glyph:'nuke',score:0,radius:26,weight:1,
+  blurb:'Shot to detonate: hits everything, costs two cover'},
+};
+export const SUPPLY_IDS=Object.keys(SUPPLIES);
+// Supply drops replace crates from rules v6. `everyMs` is the base gap on tier
+// one; higher tiers shorten it. Pressure (lost cover, lost hearts, a crowded
+// field) shortens it further and can trigger an emergency drop that does not
+// spend the level's own supply budget.
+export const SUPPLY={
+ radius:20,ttlMs:15000,firstMs:7000,everyMs:[12000,17000],
+ maxOnField:3,dropChance:.14,bossDrop:1,chuteChance:.3,chuteMs:2400,
+ emergencyAt:.52,bossEase:.1,emergencyGapMs:9000,
+ nukeGapMs:42000,nukeBlast:110,coverDamage:2,
+ freezeMs:2600,ventHeat:60,ventMs:1200,
+};
+// Overcharge is the Ice Breaker's armour-shattering punch as a temporary
+// upgrade: every projectile hits harder, wider and strips plate faster.
+export const OVERCHARGE={durationMs:9000,damage:1.75,armourBonus:1.5,splash:1.35};
 export const BONUS={firstMs:22000,everyMs:26000,score:150,radius:19,speed:22,
  // Rules v4: friend bubbles are a regular part of the fight, not a rare extra.
  v4:{firstMs:4200,everyMs:12000,radius:21,speed:42,ttlMs:9500}};
@@ -278,10 +319,12 @@ const legacyLevelConfig=level=>{
 // ---------------------------------------------------------------------------
 // Rules version 4: an authored campaign, enemy roles and friend objectives.
 // Version 5 restores the classic Snowball Fight slingshot arc, the flying
-// friend bubbles and crawlers that throw from range. Earlier versions keep
-// their original rules so ticketed replays recorded by installed builds still
-// verify to the same result.
-export const RULES_VERSION=5;
+// friend bubbles and crawlers that throw from range. Version 6 turns the
+// mystery crate into battlefield supplies (including the Frost Nuke), trims
+// the loadout to three weapons and adds pressure-aware supply drops. Earlier
+// versions keep their original rules so ticketed replays recorded by installed
+// builds still verify to the same result.
+export const RULES_VERSION=6;
 
 // Formation lanes. Every wave names its formation, so the same units arrive
 // differently from one level to the next.
@@ -513,7 +556,7 @@ function endlessConfigV4(n,version=4){
   speed:Math.round((1.3+cycle*.09)*100)/100,hpScale:1+cycle*.06,
   pool:tier.pool,sizes:tier.sizes,waveCount:null,minWaves:ENDLESS_MIN_WAVES,
   starScores:null,starWaves:[ENDLESS_MIN_WAVES,ENDLESS_MIN_WAVES+3,ENDLESS_MIN_WAVES+6],
-  hazards:[...tier.hazards],crates:tier.crates,meteors:tier.meteors,
+  hazards:[...tier.hazards],crates:tier.crates+(version>=6?1:0),meteors:tier.meteors,
   objective:{kind:'clear',friends:0},bubbles:version>=5?FRIEND.everyMs:11000,
   spawnGapMs:Math.max(340,520-cycle*24),plans:null};
 }
@@ -539,7 +582,7 @@ function levelConfigV4(level,version=4){
   speed:Math.round((.98+.022*n)*100)/100,hpScale:1,pool:tier.pool,sizes:tier.sizes,
   waveCount:plans.length,minWaves:null,
   starScores:[Math.round(base*.55),Math.round(base*.9)],starWaves:null,
-  hazards:[...row.hazards],crates:row.crates,meteors:row.meteors,
+  hazards:[...row.hazards],crates:row.crates+(version>=6?(row.objective.kind==='boss'?2:1):0),meteors:row.meteors,
   objective:{kind:row.objective.kind==='boss'?'boss':row.objective.kind,friends:row.objective.friends||0},
   bubbles:row.bubbles||(version>=5?FRIEND.everyMs:0),
   spawnGapMs:Math.max(360,600-(n-1)*10),plans};
@@ -547,7 +590,7 @@ function levelConfigV4(level,version=4){
 
 export function levelConfig(level,version=RULES_VERSION){
  const rules=Number(version)||RULES_VERSION;
- if(rules>=5)return levelConfigV4(level,5);
+ if(rules>=5)return levelConfigV4(level,rules);
  return rules>=4?levelConfigV4(level,4):legacyLevelConfig(level);
 }
 
@@ -599,7 +642,7 @@ export const DAILY_MISSIONS=[
  {id:'crates4',title:'Open 4 mystery crates',metric:'crates',target:4,xp:60},
  {id:'meteors5',title:'Shatter 5 falling meteors',metric:'meteors',target:5,xp:70},
  {id:'score2500',title:'Score 2,500 in a single level',metric:'bestScore',target:2500,xp:80},
- {id:'freeze10',title:'Freeze 10 enemies with the Cryo Launcher',metric:'frozen',target:10,xp:70},
+ {id:'freeze10',title:'Freeze 10 enemies with Deep Freeze',metric:'frozen',target:10,xp:70},
  {id:'streak12',title:'Reach a 12 kill streak',metric:'streak',target:12,xp:70},
  {id:'endless6',title:'Survive 6 waves in Endless Storm',metric:'endlessWaves',target:6,xp:90},
  {id:'ufos4',title:'Destroy 4 flying saucers',metric:'ufos',target:4,xp:70},
@@ -643,7 +686,7 @@ export const ACHIEVEMENTS=[
  {id:'chain_reaction',title:'Chain Reaction',desc:'Intercept 25 bombs',goal:25,value:p=>Math.min(25,p.bombsIntercepted)},
  {id:'untouched',title:'Untouched',desc:'Clear 5 levels without losing cover',goal:5,value:p=>Math.min(5,p.flawless)},
  {id:'combo',title:'Avalanche Combo',desc:'Reach a 25 kill streak',goal:25,value:p=>Math.min(25,p.streak)},
- {id:'arsenal',title:'Fully Loaded',desc:'Unlock all six weapons',goal:6,value:p=>p.weaponsUnlocked},
+ {id:'arsenal',title:'Fully Loaded',desc:'Unlock all three weapons',goal:3,value:p=>p.weaponsUnlocked},
  {id:'frost_master',title:'Frost Master',desc:'Complete level 20',goal:20,value:p=>Math.min(20,p.highestLevel)},
  {id:'beyond_storm',title:'Beyond the Storm',desc:'Complete an Endless Storm level',goal:1,value:p=>Math.min(1,p.endlessWins)},
  {id:'long_haul',title:'Long Haul',desc:'Survive 5 minutes in one level',goal:300000,value:p=>Math.min(300000,p.survivalMs)},

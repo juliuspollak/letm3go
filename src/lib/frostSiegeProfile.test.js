@@ -77,6 +77,10 @@ it('rejects payloads the engine would never produce',()=>{
  expect(()=>validateRunPayload({...good,id:'bad id'})).toThrow(/run id/i);
  expect(()=>validateRunPayload({...good,level:0})).toThrow(/level/i);
  expect(()=>validateRunPayload({...good,weapon:'laser'})).toThrow(/weapon/i);
+ // Rules v6 only fields the three-weapon loadout; older rules keep the six.
+ expect(()=>validateRunPayload({...good,v:RULES_VERSION,weapon:'cryo'})).toThrow(/weapon/i);
+ expect(validateRunPayload({...good,v:5,weapon:'cryo'}).weapon).toBe('cryo');
+ expect(()=>validateRunPayload({...good,v:RULES_VERSION,inputs:[{step:2,equip:'nuke'}]})).toThrow(/switch/i);
  expect(()=>validateRunPayload({...good,seed:'x'})).toThrow(/seed/i);
  expect(()=>validateRunPayload({...good,steps:0})).toThrow(/length/i);
  expect(()=>validateRunPayload({...good,inputs:[{step:10,x:0,y:0,heldMs:0}]})).toThrow(/input/i);
@@ -177,26 +181,34 @@ it('maintains deterministic flight and per-weapon stats through swaps',async()=>
  const {equipWeapon}=await import('./frostSiegeEngine.js');
  const run=createRun({id:'fs-switch-test',seed:44,weapon:'rifle'});
  const inputs=[];
+ const swaps={3:'avalanche',60:'slingshot',120:'rifle',240:'slingshot',360:'rifle'};
+ const shots={0:{direct:true,x:180,y:40},14:{direct:true,x:180,y:40},70:{x:0,y:60},
+  130:{direct:true,x:180,y:40},190:{direct:true,x:180,y:40},250:{x:8,y:74,heldMs:400},
+  340:{x:0,y:92,heldMs:2400},370:{direct:true,x:180,y:40}};
  for(let step=0;step<420;step++){
-  const weapon={3:'breaker',60:'avalanche',120:'cryo',180:'nuke',240:'slingshot',360:'rifle'}[step];
+  const weapon=swaps[step];
   if(weapon){
    expect(equipWeapon(run,weapon)).toBe(true);
    inputs.push({step,equip:weapon});
-  }else if([0,14,70,74,78,130,190,340,370].includes(step)){
-   const input=step===340?{x:0,y:92,heldMs:2400}:{direct:true,x:180,y:40,heldMs:0};
+  }else if(shots[step]){
+   const input={heldMs:0,...shots[step]};
    expect(fire(run,input).ok).toBe(true);
    inputs.push({step,...input});
    if(step===0)expect(run.hits).toBe(0);
-   if(step===14)expect(run.projectiles.filter(s=>s.weapon==='breaker')).toHaveLength(3);
+   if(step===14)expect(run.projectiles.filter(s=>s.weapon==='avalanche').length).toBeGreaterThan(0);
   }
   tick(run,STEP_MS);
  }
- expect(run.weaponState.magazine).toBe(6);
- expect(run.inventory.nuke.charges).toBe(0);
+ // Rules v6: only the three loadout weapons can be equipped.
+ expect(equipWeapon(run,'cryo')).toBe(false);
+ expect(equipWeapon(run,'nuke')).toBe(false);
+ expect(equipWeapon(run,'breaker')).toBe(false);
  const replay=replayRun(JSON.parse(JSON.stringify(buildRunPayload(run,{steps:420,inputs}))));
  expect(replay.summary).toEqual(runSummary(run));
- expect(eligibleRun({...emptyProfile(),xp:900},replay.run)).toBe(false);
- expect(Object.keys(replay.summary.weaponStats)).toHaveLength(6);
+ expect(Object.keys(replay.summary.weaponStats).sort()).toEqual(['avalanche','rifle','slingshot']);
+ // A profile below rank 3 cannot own the cannon the run swapped to.
+ expect(eligibleRun({...emptyProfile(),xp:220},replay.run)).toBe(false);
+ expect(eligibleRun({...emptyProfile(),xp:900},replay.run)).toBe(true);
 });
 
 it('enforces simulation-time charge and one input per step',()=>{

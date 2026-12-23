@@ -5,11 +5,11 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {ChevronLeft,Pause,Play as PlayIcon,Wind} from 'lucide-react';
 import {
- canRetreat,equipWeapon,createRun,eventsSince,fire,retreat,runSummary,tick,weaponStatus,
+ canRetreat,equipWeapon,createRun,eventsSince,fire,retreat,runSummary,tick,weaponStatus,arsenalStatus,
 } from '../lib/frostSiegeEngine.js';
 import {buildRunPayload,newRunId,STEP_MS} from '../lib/frostSiegeReplay.js';
 import {advanceFx,applyEvents,createFx,drawScene,pointerPull,screenToField,VIEW,CLASSIC_PULL} from '../lib/frostSiegeView.js';
-import {BARRICADE_MAX,WEAPONS,RUN_LIMIT_MS} from '../lib/frostSiegeDefs.js';
+import {BARRICADE_MAX,RUN_LIMIT_MS} from '../lib/frostSiegeDefs.js';
 import {PULL_MIN} from '../lib/frostSiegeEngine.js';
 import {buzz} from '../lib/snowFeedback.js';
 import background from '../assets/snowball/winter-background.webp';
@@ -22,6 +22,46 @@ import explorerArt from '../assets/snowball/explorer.webp';
 const SPRITES={background,crate:crateArt,ice:iceArt,slab:slabArt,fork:forkArt,explorer:explorerArt};
 const MIN_PULL=14;
 
+// Weapon illustrations for the radial selector: recognisable silhouettes drawn
+// as inline SVG so they stay sharp at any phone pixel ratio without shipping
+// more art. Each keeps the weapon's own tint.
+function WeaponArt({id,size=40}){
+ const common={width:size,height:size,viewBox:'0 0 48 48','aria-hidden':true,focusable:'false'};
+ if(id==='rifle'){
+  return <svg {...common}>
+   <path d="M6 30 L15 22 L31 22 L31 26 L42 26 L42 30 L30 30 L28 34 L22 34 L22 30 L14 36 L6 36 Z" fill="#cfeeff" stroke="#5fa8d6" strokeWidth="1.4" strokeLinejoin="round"/>
+   <rect x="20" y="17" width="13" height="5" rx="2" fill="#8fe9ff" stroke="#4f9dc9" strokeWidth="1.2"/>
+   <circle cx="26.5" cy="19.5" r="1.6" fill="#0d2b46"/>
+   <path d="M31 26 L34 26 L34 41 L31 41 Z" fill="#7fb4d4"/>
+  </svg>;
+ }
+ if(id==='avalanche'){
+  return <svg {...common}>
+   <rect x="14" y="17" width="20" height="24" rx="5" fill="#ffd98a" stroke="#b9761e" strokeWidth="1.5"/>
+   <rect x="17" y="11" width="14" height="8" rx="3" fill="#ffe9b8" stroke="#b9761e" strokeWidth="1.4"/>
+   <circle cx="24" cy="9" r="3.2" fill="#ffb35c" stroke="#a8541a" strokeWidth="1.3"/>
+   <path d="M6 22 L14 22 L14 28 L6 28 Z M34 22 L42 22 L42 28 L34 28 Z" fill="#9fd8f2" stroke="#4f8eb0" strokeWidth="1.3"/>
+   <rect x="20" y="26" width="8" height="10" rx="2" fill="#b9761e" opacity=".55"/>
+  </svg>;
+ }
+ return <svg {...common}>
+  <path d="M24 44 L24 28" stroke="#b8733d" strokeWidth="5" strokeLinecap="round"/>
+  <path d="M24 30 L14 12 M24 30 L34 12" stroke="#b8733d" strokeWidth="5" strokeLinecap="round"/>
+  <path d="M14 14 L21 26 M34 14 L27 26" stroke="#1d2b3a" strokeWidth="2.4" strokeLinecap="round"/>
+  <circle cx="24" cy="30" r="4.6" fill="#eaf8ff" stroke="#7fb2d6" strokeWidth="1.4"/>
+  <circle cx="24" cy="30" r="1.8" fill="#9fe8ff"/>
+ </svg>;
+}
+
+// Radial layout: the equipped weapon is the hub, the others fan out into the
+// free space up and to the right of it so one thumb can reach every option.
+function radialOffsets(count){
+ if(count<=1)return [[0,0]];
+ // [dx to the right, dy up] from the bottom-left corner the hub sits on.
+ const spread=count===2?[[2,98],[86,38]]:[[6,104],[88,70],[100,2]];
+ return spread.slice(0,count);
+}
+
 // Short synthesised cues keep the game audible without shipping audio files.
 const TONES={
  shot:{freq:245,to:52,dur:.14,gain:.047,type:'triangle'},
@@ -31,6 +71,9 @@ const TONES={
  kill:{freq:300,to:760,dur:.18,gain:.05,type:'triangle'},
  damage:{freq:190,to:70,dur:.3,gain:.07,type:'sawtooth'},
  reward:{freq:660,to:990,dur:.22,gain:.05,type:'sine'},
+ supply:{freq:700,to:1050,dur:.26,gain:.055,type:'sine'},
+ overcharge:{freq:330,to:1320,dur:.42,gain:.06,type:'triangle'},
+ warning:{freq:300,to:210,dur:.36,gain:.05,type:'square'},
  wave:{freq:400,to:600,dur:.3,gain:.05,type:'sine'},
  boss:{freq:140,to:90,dur:.6,gain:.08,type:'sawtooth'},
  nuke:{freq:90,to:50,dur:.7,gain:.09,type:'square'},
@@ -51,7 +94,11 @@ function snapshot(state){
   wins:state.wavesCleared, boss:bossDef?bossDef.name+' · '+Math.ceil(bossDef.hp)+' HP · '+bossDef.armour+' armour':null,remaining:Math.ceil((RUN_LIMIT_MS-state.time)/1000),
   hazard:hazard?{type:hazard.type,phase:hazard.phase,wind:Number(hazard.wind)||0}:null,
   weapon:{id:ws.id,name:ws.name,short:ws.short,icon:ws.icon,tint:ws.tint,label:ws.label,
-   ready:ws.ready,ammo:ws.ammo,blocked:ws.blocked,kind:ws.kind,tintColor:ws.tint,charge:!!state.weaponDef.charge},
+   ready:ws.ready,ammo:ws.ammo,blocked:ws.blocked,kind:ws.kind,tintColor:ws.tint,charge:!!state.weaponDef.charge,
+   badge:ws.kind==='rounds'?`${ws.magazine}/${ws.reserve}`:ws.kind==='rapid'?`${Math.round(ws.heat)}%`:ws.charge?'∞':''},
+  // Every loadout weapon with its own ammo, heat and readiness for the radial.
+  arsenal:arsenalStatus(state),
+  overcharge:Math.max(0,Math.ceil((state.overchargeUntil-state.time)/1000)),
   objective:{kind:goal.kind,friends:goal.friends||0,hit:state.counters.bonus||0,
    done:goal.kind!=='friends'||(state.counters.bonus||0)>=goal.friends},
   canRetreat:canRetreat(state), enemies:state.enemies.length,
@@ -80,6 +127,8 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
  const [hud,setHud]=useState(()=>snapshot(runState));
  const [paused,setPaused]=useState(false);
  const [over,setOver]=useState(null);
+ // The radial weapon selector sits over the battlefield while it is open.
+ const [wheel,setWheel]=useState(false);
 
  const cue=useCallback(kind=>{
   if(settingsRef.current?.sound===false)return;
@@ -144,6 +193,14 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
     case 'bossDown':cue('boss');if(haptics)buzz(60,true);break;
     case 'nuke':cue('nuke');if(haptics)buzz(60,true);break;
     case 'crate':case 'bonus':cue('reward');break;
+    case 'supply':
+     cue(event.effect==='overcharged'?'overcharge':'supply');
+     if(haptics)buzz(event.effect==='overcharged'?26:18);
+     break;
+    case 'supplySpawn':
+     // A Frost Nuke crate gets its own warning so the player looks for it.
+     if(event.supply==='nuke'){cue('warning');if(haptics)buzz(30,true);}
+     break;
     case 'waveStart':cue('wave');break;
     case 'bombBlast':case 'meteorImpact':case 'bomberBlast':if(haptics)buzz(26,true);break;
     case 'avalanche':if(haptics)buzz(55,true);break;
@@ -191,6 +248,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   }
   function finish(){
    play.finished=true;
+   setWheel(false);
    const payload=runId?buildRunPayload(state,{inputs:play.inputs,steps:play.step}):{};
    const summary=runSummary(state);
    setOver({outcome:state.outcome||state.status,score:state.score,waves:state.wavesCleared});
@@ -294,7 +352,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
  }
  function pointerDown(event){
   const state=runRef.current,play=playBag();
-  if(state.status!=='playing'||play.paused||play.drag||play.pending||state.weapon==='nuke')return;
+  if(state.status!=='playing'||play.paused||play.drag||play.pending||wheel)return;
   try{event.currentTarget.setPointerCapture?.(event.pointerId);}catch{/* optional */}
   play.drag={id:event.pointerId,x:event.clientX,y:event.clientY,at:state.time};
   pointerMove(event);
@@ -323,15 +381,30 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   const play=playBag();
   if(play.drag?.id===event.pointerId)resetGesture(play);
  }
- function selectWeapon(id){
+ // The radial selector: tapping the equipped weapon opens it, picking a weapon
+ // records one equip input on the next simulation step and closes it again.
+ // A profile with a single unlocked weapon has nothing to pick, so the chip
+ // stays a read-out instead of opening an empty wheel.
+ function toggleWheel(){
   const play=playBag();
-  if(play.paused||play.finished||play.pending)return;
+  if(play.paused||play.finished)return;
+  if((available?.length??1)<=1)return;
+  if(!wheel)resetGesture(play);
+  setWheel(open=>!open);
+ }
+ function selectWeapon(id){
+  const play=playBag(),state=runRef.current;
+  if(play.paused||play.finished||play.pending){setWheel(false);return;}
+  if(state.weapon===id){setWheel(false);return;}
   resetGesture(play);
   play.pending={equip:id};
+  if(settingsRef.current?.haptics!==false)buzz(14);
+  setWheel(false);
  }
  function togglePause(){
   const play=playBag();
   if(runRef.current.status!=='playing')return;
+  setWheel(false);
   if(pauseLoop.current)return pauseLoop.current(!play.paused);
   play.paused=!play.paused;
   play.last=0;play.tx=0;
@@ -344,7 +417,10 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   play.pending={retreat:true};
  }
  const waveText=hud.endless?`Wave ${hud.wave} · ${Math.floor(hud.remaining/60)}:${String(hud.remaining%60).padStart(2,'0')}`:`Wave ${Math.min(hud.wave,hud.waveCount||hud.wave)} / ${hud.waveCount}`;
- const hint=hud.weapon.charge?'Pull down to lob, sideways to steer':hud.weapon.kind==='rapid'?'Hold and slide to aim':hud.weapon.kind==='nuke'?'Use the detonate button':'Tap a target, slide to adjust';
+ const hint=hud.weapon.charge?'Pull down to lob, sideways to steer':hud.weapon.kind==='rapid'?'Hold and slide to aim':'Tap a target, slide to adjust';
+ // Only the weapons this profile has unlocked can appear in the radial.
+ const wheelItems=(available?.length?available:[hud.weapon.id]).map(id=>hud.arsenal.find(item=>item.id===id)).filter(Boolean);
+ const offsets=radialOffsets(Math.max(1,wheelItems.length));
  return <div className="frost-play" ref={wrapRef}>
   <canvas ref={canvasRef} className="frost-canvas" data-testid="frost-canvas"
    aria-label={`Frost Siege level ${level}. ${hud.weapon.name}. ${hint}.`}
@@ -368,21 +444,35 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
     {hud.objective.kind==='friends'&&<span className="frost-objective" data-done={hud.objective.done}
      aria-label={`Friends ${hud.objective.hit} of ${hud.objective.friends}`}>❄ Friends {Math.min(hud.objective.hit,hud.objective.friends)}/{hud.objective.friends}</span>}
     {hud.hazard?.type==='blizzard'&&<span className="frost-wind" data-phase={hud.hazard.phase}><Wind size={14}/> {hud.hazard.phase==='active'?`${hud.hazard.wind>0?'→':'←'} wind`:'Blizzard'}</span>}
+    {hud.overcharge>0&&<span className="frost-overcharge" aria-label={`Overcharge ${hud.overcharge} seconds left`}>⚡ Overcharge {hud.overcharge}s</span>}
     {hud.boss&&<span className="frost-boss-label">{hud.boss}</span>}
    </div>
   </div>
   {!paused&&!over&&<>
-  <div className="frost-weapon" data-ready={hud.weapon.ready} data-kind={hud.weapon.kind} style={{'--tint':hud.weapon.tint}}>
-
-   <span className="frost-weapon-name">{hud.weapon.name}</span>
-   <span className="frost-weapon-label">{hud.weapon.blocked==='cooldown'?'Cycling…':hud.weapon.label} · {hud.weapon.charge?'Pull & release':hud.weapon.kind==='rapid'?'Hold & aim':hud.weapon.kind==='nuke'?'−2 cover':'Tap or slide'}</span>
-   <span className="frost-ammo" aria-hidden="true"><i style={{width:`${Math.round(hud.weapon.ammo*100)}%`}}/></span>
+  {hud.canRetreat&&<button type="button" className="frost-bank" onClick={bank}>Bank run<small>+{hud.score} pts</small></button>}
+  <div className="frost-wheel" data-open={wheel}>
+   {wheel&&<button type="button" className="frost-wheel-backdrop" tabIndex={-1} aria-label="Close weapon selector"
+    onClick={()=>setWheel(false)}/>}
+   {wheel&&wheelItems.map((item,index)=>{
+    const [dx,dy]=offsets[index]||[0,0];
+    return <button type="button" key={item.id} className="frost-radial-item" data-equipped={item.equipped}
+     data-ready={item.ready} style={{left:`${dx}px`,bottom:`${dy}px`,'--tint':item.tint}}
+     aria-pressed={item.equipped} aria-label={`${item.name}${item.equipped?' equipped':''}, ${item.label}`}
+     onClick={()=>selectWeapon(item.id)}>
+     <WeaponArt id={item.id} size={34}/>
+     <span className="frost-radial-name">{item.short}</span>
+     <span className="frost-radial-ammo" aria-hidden="true"><i style={{width:`${Math.round(item.ammo*100)}%`}}/></span>
+     <small className="frost-radial-label">{item.equipped?'Equipped':item.label}</small>
+    </button>;
+   })}
+   <button type="button" className="frost-weapon-button" data-kind={hud.weapon.kind} data-ready={hud.weapon.ready}
+    style={{'--tint':hud.weapon.tint}} onClick={toggleWheel} aria-expanded={wheel}
+    aria-label={`${hud.weapon.name}: ${hud.weapon.label}. ${wheel?'Close':'Open'} weapon selector`}>
+    <WeaponArt id={hud.weapon.id} size={32}/>
+    {hud.weapon.badge&&<span className="frost-weapon-badge">{hud.weapon.badge}</span>}
+    <span className="frost-weapon-ammo" aria-hidden="true"><i style={{width:`${Math.round(hud.weapon.ammo*100)}%`}}/></span>
+   </button>
   </div>
-  {hud.canRetreat&&!over&&<button type="button" className="frost-bank" onClick={bank}>Bank run<small>+{hud.score} pts</small></button>}
-  {available.length>1&&<nav className="frost-switch" aria-label="Weapons">
-   {available.map(id=><button type="button" key={id} aria-pressed={hud.weapon.id===id} disabled={hud.weapon.id===id} onClick={()=>selectWeapon(id)}>{WEAPONS[id].short}</button>)}
-  </nav>}
-  {hud.weapon.kind==='nuke'&&<button className="frost-detonate" disabled={!hud.weapon.ready} onClick={()=>{playBag().pending={direct:true,x:0,y:14,heldMs:0};}}>Detonate · −2 cover</button>}
   </>}
   {paused&&!over&&<div className="frost-overlay">
    <strong>Paused</strong>
