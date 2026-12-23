@@ -1,0 +1,10 @@
+{
+  // supabase/functions is Deno code type-checked by `npm run check:edge` (deno check),
+  // not by the web toolchain. VS Code's built-in TypeScript service has no Deno globals
+  // and cannot resolve `npm:` specifiers, so it reports phantom errors for every Edge
+  // Function entry file (TS2304 Deno, TS2307 npm:, TS7006 untyped Deno.serve handlers).
+  // Every .ts file in this repo lives in supabase/functions, so validation is turned off
+  // for TypeScript only; JavaScript/JSX validation stays on and ESLint ignores supabase/**.
+  // Installing the recommended Deno extension hands these files to Deno's own checker.
+  "[typescript]": { "js/ts.validate.enabled": false }
+}
