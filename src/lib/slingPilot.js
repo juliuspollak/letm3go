@@ -1,7 +1,7 @@
 import {BufferGeometry,Float32BufferAttribute,Scene,Group,Mesh,OrthographicCamera,
  WebGLRenderer,MeshStandardMaterial,MeshBasicMaterial,TextureLoader,SRGBColorSpace,
  CylinderGeometry,Vector3,DirectionalLight,HemisphereLight,PointLight} from 'three';
-import {pilotRoot,pilotPoint,grip as handle,weaponPose} from './slingAnchors.js';
+import {pilotRoot,pilotPoint,grip as handle,weaponPose,BONES,SHOULDERS,solveArm} from './slingAnchors.js';
 import artwork from '../assets/snowball/explorer.webp';
 
 // Each row describes an elliptical cross section of a solid in the 468px
@@ -65,28 +65,21 @@ export function createPilot(canvas,repaint,mount){
  const light=new PointLight(0xff9123,38,18);lamp.add(light);light.position.set(6,-33,24);
  const sleeve=[[189,148,151,0],[207,125,180,21],[228,120,184,30],[250,127,182,28],[280,125,181,27],[303,116,178,25],[329,108,169,24],[352,99,161,19],[360,116,145,5]];
  const glove=[[331,135,136,0],[341,111,158,18],[363,103,151,25],[389,97,142,24],[412,97,132,17],[421,105,121,4]];
+ // A skeleton: every arm is two bones of the fixed lengths in BONES plus a
+ // mitten. The sleeve mesh spans 171 atlas units along its own axis, so it is
+ // scaled by the bone length over 171 and never stretched past the bone.
+ const SLEEVE=171;
  const arms=[-1,1].map(side=>({
   side,upper:piece(root,sleeve,[202,152],0,true),lower:piece(root,sleeve,[202,152],0,true),
-  glove:piece(root,glove,[377,123],0,true)
+  glove:piece(root,glove,[421,123],0,true)
  }));
  const loop=new Mesh(new CylinderGeometry(1,1,1,10),new MeshBasicMaterial({color:0x653629}));
  resources.push(loop.geometry,loop.material);root.add(loop);
  const axis=new Vector3(1,0,0),up=new Vector3(0,1,0);
  function pose(m,a,b){
   const delta=b.clone().sub(a);
-  m.position.copy(a);m.scale.set(delta.length()/145,1,1);
+  m.position.copy(a);m.scale.set(delta.length()/SLEEVE,1,1);
   m.quaternion.setFromUnitVectors(axis,delta.normalize());
- }
- // Two-bone elbow solve so a short reach bends the arm instead of folding it
- // through the body. Segments are 145 atlas units, like the lofted sleeves.
- function elbowAt(shoulder,hand,grip,dropScale){
-  const gap=shoulder.distanceTo(hand);
-  const half=Math.min(144,Math.max(0,gap/2));
-  const drop=Math.sqrt(Math.max(0,145*145-half*half));
-  const elbow=shoulder.clone().lerp(hand,.5);
-  elbow.y-=drop*(grip?.57:dropScale??.85);
-  elbow.z+=grip?17:-24;
-  return elbow;
  }
  const poseEquipment=mount?.(scene,resources);
  return {draw(time,x,y,firing,kick,weapon,aim){
@@ -95,7 +88,9 @@ export function createPilot(canvas,repaint,mount){
   const armed=!!weapon&&weapon!=='slingshot';
   const weaponPoseResult=armed?weaponPose(weapon,aim||{x:0,y:-160},kick):null;
   const pull=armed?0:Math.min(1,y/75),breath=Math.sin(t*2.7);
-  const bend=armed?weaponPoseResult.angle*.34-.05*kick:.055*pull-.07*kick;
+  // Lean into the aim and absorb recoil. The body pivots at the waist so the
+  // shoulders keep their distance from the hands.
+  const bend=armed?-weaponPoseResult.angle*.24-.05*kick:.055*pull-.07*kick;
   body.rotation.z=bend;
   body.position.set(180-180*Math.cos(bend)-240*Math.sin(bend)+kick*10,
    -240-180*Math.sin(bend)+240*Math.cos(bend)-pull*12+breath*4,0);
@@ -107,21 +102,24 @@ export function createPilot(canvas,repaint,mount){
   body.updateMatrix();
   for(const arm of arms){
    const grip=arm.side>0;
-   const shoulder=new Vector3(217,-146,grip?77:-19).applyMatrix4(body.matrix);
+   const socket=grip?SHOULDERS.near:SHOULDERS.far;
+   const shoulder=new Vector3(socket.x,-socket.y,socket.z).applyMatrix4(body.matrix);
    const hand=new Vector3();
    if(armed){
     // Both gloves sit on the weapon's own grip and support points, so they
     // follow the aim and the recoil with the model.
     const anchor=grip?weaponPoseResult.grip:weaponPoseResult.fore;
     const [px,py]=pilotPoint(anchor.x,anchor.y);
-    hand.set(px,py,grip?88:104);
+    hand.set(px,py,grip?40:26);
     loop.visible=false;
    }else{
-    const pouch=new Vector3(...pilotPoint(x,y),20);
-    hand.set(...pilotPoint(handle.x,handle.y),85);
+    const pouch=new Vector3(...pilotPoint(x,y),12);
+    hand.set(...pilotPoint(handle.x,handle.y),34);
     if(!grip){
      const dir=pouch.clone().sub(shoulder);
-     hand.copy(shoulder).addScaledVector(dir.clone().normalize(),Math.min(214,Math.max(20,dir.length()-64)));
+     // Reach toward the pouch only as far as the arm goes; the elastic band
+     // covers the rest instead of the arm stretching to the ball.
+     hand.copy(shoulder).addScaledVector(dir.clone().normalize(),Math.min(BONES.upper+BONES.fore-14,Math.max(24,dir.length()-70)));
      if(firing)hand.set(282+kick*53,-118+kick*49,-9);
      loop.visible=!firing&&pouch.distanceTo(hand)>64;
      if(loop.visible){
@@ -131,10 +129,10 @@ export function createPilot(canvas,repaint,mount){
      }
     }else loop.visible=false;
    }
-   const elbow=elbowAt(shoulder,hand,grip);
-   const wrist=hand.clone().addScaledVector(elbow.clone().sub(hand).normalize(),35);
-   pose(arm.upper,shoulder,elbow);pose(arm.lower,elbow,wrist);
-   arm.glove.position.copy(hand);arm.glove.quaternion.copy(arm.lower.quaternion);
+   const {elbow,hand:at}=solveArm(shoulder,hand,grip?1:-1);
+   const elbowAt=new Vector3(elbow.x,elbow.y,elbow.z),handAt=new Vector3(at.x,at.y,at.z);
+   pose(arm.upper,shoulder,elbowAt);pose(arm.lower,elbowAt,handAt);
+   arm.glove.position.copy(handAt);arm.glove.quaternion.copy(arm.lower.quaternion);
    arm.glove.scale.set(.88,1,1);
   }
   poseEquipment?.(weapon,time,x,kick,weaponPoseResult);

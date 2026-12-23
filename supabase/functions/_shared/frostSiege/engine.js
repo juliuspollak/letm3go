@@ -2,11 +2,12 @@
 // level: waves, weapons, enemy AI, hazards, rewards and scoring read their
 // numbers from defs.js. State is a plain object mutated in place so the React
 // layer can render it at animation speed without copying.
-import {snowArc,flightArc,snowPower,ballScale,PULL_MAX} from './trajectory.js';
-export {PULL_MAX};
+import {snowArc,flightArc,snowPower,ballScale,PULL_MAX,classicPull,PULL_MIN,PULL_X,PULL_Y} from './trajectory.js';
+export {PULL_MAX,PULL_X,PULL_Y,classicPull,PULL_MIN};
 import {
  FIELD,LANES,laneX,groundPoint,HORIZON,FRONT,STOP_Y,WEAPONS,weaponById,ENEMIES,HAZARDS,CRATE,CRATE_REWARDS,BONUS,SLING_ORIGIN,
  RUN_LIMIT_MS,levelPlan,buildWave,seededRandom,clamp,COUNTER_KEYS,BARRICADE_MAX,runXp,RULES_VERSION,ROLES,STOP_DEPTH,
+ FRIEND,THROWERS,THROW_GAP,
 } from './defs.js';
 
 // How each damage type meets armour. impact splats and only spills once the
@@ -35,7 +36,7 @@ export function createRun({version=RULES_VERSION,level=1,weapon='slingshot',seed
  const targets=(Array.isArray(people)?people:[]).filter(person=>person&&(person.userId||person.id)).slice(0,8);
  fallbackId+=1;
  const goal=config.objective||{kind:'clear',friends:0};
- const bonusAt=rules>=4?BONUS.v4.firstMs:BONUS.firstMs;
+ const bonusAt=rules>=5?FRIEND.firstMs:rules>=4?BONUS.v4.firstMs:BONUS.firstMs;
  return {
   // The fallback id uses Math.random so the seeded stream stays untouched: a
   // replay that supplies the id must draw the exact same random sequence.
@@ -54,6 +55,8 @@ export function createRun({version=RULES_VERSION,level=1,weapon='slingshot',seed
   hazard:null, hazardAt:Object.fromEntries(config.hazards.map(type=>[type,HAZARDS[type].firstMs])),
   nextMeteorAt:4200, nextCrateAt:CRATE.firstMs, cratesLeft:config.crates,
   nextBonusAt:bonusAt, bonusTargets:targets, bonusIndex:0,
+  // Rules v5: friend bubbles, a stagger counter and the shared enemy throw gate.
+  friendCount:0, nextFriendAt:0, nextThrowAt:0, friendCharge:null, friendChargeAt:0,
   objective:{kind:goal.kind||'clear',friends:goal.kind==='friends'?goal.friends||0:0},
   lastShot:null, lastPull:null,
  };
@@ -178,7 +181,8 @@ export function aimPath(state,pull,heldMs=0){
    x:SLING_ORIGIN.x+(aim.x-SLING_ORIGIN.x)*i/frames,
    y:SLING_ORIGIN.y+(aim.y-SLING_ORIGIN.y)*i/frames,
   }));
- }else base=state.version>=4?flightArc(FIELD,pull):snowArc(FIELD,pull);
+ }else if(state.version>=5)base=snowArc(FIELD,classicPull(pull));
+ else base=state.version>=4?flightArc(FIELD,pull):snowArc(FIELD,pull);
  const drift=windDrift(state);
  const points=drift?base.map((point,index)=>{
   const t=index/60;
@@ -220,13 +224,22 @@ function advanceProjectiles(state,dt){
   const end=Math.min(shot.points.length-1,Math.floor(shot.age/shot.frameMs));
   while(shot.index<end){
    const point=shot.points[++shot.index];
+   const previous=shot.points[shot.index-1]||point;
    shot.x=point.x;shot.y=point.y;
    const r=projectileRadius(shot,point.y);
-   const target=targets.find(t=>!t.dead&&Math.hypot(t.x-point.x,t.y-point.y)<=t.radius+r);
+   // Rules v5: a ball that is coming down can drop past an ice shield and
+   // strike the body underneath. Anything else meets the shield first.
+   const descending=point.y>previous.y+.01;
+   const target=targets.find(t=>{
+    if(t.dead)return false;
+    const reach=t.kind==='friend'&&t.shield>0?t.radius*1.18:t.radius;
+    return Math.hypot(t.x-point.x,t.y-point.y)<=reach+r;
+   });
    if(!target&&shot.index<shot.points.length-1)continue;
+   const fromAbove=!!target&&descending&&point.y<=target.y;
    const before=state.score,kills=state.kills;
    state.impactWeapon=shot.weapon;
-   resolveShot(state,{target,point,points:shot.points},shot.options,shot.volley);
+   resolveShot(state,{target,point,points:shot.points,fromAbove},shot.options,shot.volley);
    state.impactWeapon=null;
    const stats=usage(state,shot.weapon);
    stats.score+=state.score-before;stats.kills+=state.kills-kills;
@@ -261,9 +274,9 @@ function resolveShot(state,cast,options,volley){
   // A gold charge chills what it hits; the area-freeze weapon already froze it
   // above, so only non-area shots top the target up here.
   if(options.freezeMs>0&&!options.freezeRadius)freezeEnemy(state,target,options.freezeMs);
-  const outcome=hitTarget(state,target,point,{...options,crit});
+  const outcome=hitTarget(state,target,point,{...options,crit,fromAbove:!!cast.fromAbove});
   pushEvent(state,{type:'hit',x:point.x,y:point.y,kind:target.kind,targetId:target.id,crit,
-   blocked:outcome.blocked,killed:outcome.killed,score:outcome.score});
+   blocked:outcome.blocked,killed:outcome.killed,score:outcome.score,fromAbove:!!cast.fromAbove});
   if(options.splash>0)splashDamage(state,point,options.splash,new Set([target.id]));
   return {hit:true,point,points:cast.points,killed:outcome.killed,score:outcome.score};
  }
@@ -324,7 +337,55 @@ function hitObject(state,object,options={}){
   pushEvent(state,{type:'bonus',x:object.x,y:object.y,name:object.name,score:BONUS.score});
   return {blocked:false,killed:true,score:BONUS.score};
  }
+ if(object.kind==='friend')return hitFriend(state,object,options);
  return {blocked:false,killed:false,score:0};
+}
+
+// Any hit on a friend bubble interrupts its throw: the six-second charge ring
+// empties and the friend has to wind up again.
+function cancelFriendCharge(state,friend){
+ if(!friend.windupUntil&&state.friendCharge!==friend.id)return false;
+ friend.windupUntil=0;friend.chargeAt=0;
+ if(state.friendCharge===friend.id)state.friendCharge=null;
+ friend.nextThrowAt=Math.max(friend.nextThrowAt,state.time+FRIEND.throwEvery[0]);
+ return true;
+}
+
+// A friend bubble carries its own ice shield. Side-on shots chip and finally
+// shatter the shield; a ball coming down onto the bubble from above slips
+// behind the shield and hits the friend inside. Enough body hits knock the
+// friend out for a few seconds and that knockout counts towards a friends
+// objective.
+export function hitFriend(state,friend,options={}){
+ if(friend.dead||friend.down)return {blocked:false,killed:false,score:0};
+ const damage=Math.max(1,Math.round(options.damage??1));
+ const fromAbove=!!options.fromAbove;
+ const now=state.time;
+ const interrupted=cancelFriendCharge(state,friend);
+ if(interrupted)pushEvent(state,{type:'friendReset',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId});
+ if(!fromAbove&&friend.shield>0){
+  friend.shield=Math.max(0,friend.shield-damage);
+  friend.shieldHitAt=now;
+  const broken=friend.shield===0;
+  const points=broken?FRIEND.score.break:FRIEND.score.shield;
+  state.score+=points;
+  pushEvent(state,{type:'friendShield',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId,
+   shield:friend.shield,maxShield:friend.maxShield,broken,points});
+  return {blocked:true,killed:false,score:points};
+ }
+ friend.hp=Math.max(0,friend.hp-damage);
+ const down=friend.hp<=0;
+ let points=FRIEND.score.body;
+ if(down){
+  friend.down=true;friend.shootable=false;friend.windupUntil=0;
+  friend.respawnAt=now+FRIEND.respawnMs;friend.downAt=now;
+  state.counters.bonus+=1;
+  points+=FRIEND.score.down;
+ }
+ state.score+=points;
+ pushEvent(state,{type:down?'friendDown':'friendHit',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId,
+  hp:friend.hp,maxHp:friend.maxHp,fromAbove,points,respawnAt:friend.respawnAt});
+ return {blocked:false,killed:down,score:points};
 }
 
 export function detonateBomb(state,bomb,{chain=0,seen=new Set(),intercepted=false}={}){
@@ -418,7 +479,11 @@ export function damageEnemy(state,enemy,options={}){
  if(frozen)amount*=1.5;
  let body=amount;
  let blocked=false;
- if(enemy.armour>0){
+ if(state.version>=5&&options.fromAbove&&enemy.armour>0){
+  // Rules v5: a shot dropping onto the enemy from above goes over its plate
+  // and into the body underneath.
+  pushEvent(state,{type:'shieldBypass',enemyId:enemy.id,x:enemy.x,y:enemy.y,name:enemy.name});
+ } else if(enemy.armour>0){
   const armourDamage=amount*rule.toArmour*(options.armourBonus??1);
   const spent=Math.min(enemy.armour,armourDamage);
   enemy.armour=Math.round((enemy.armour-spent)*100)/100;
@@ -514,7 +579,7 @@ export function detonateNuke(state){
   hitTarget(state,enemy,{x:enemy.x,y:enemy.y},{damage,damageType:def.damageType,crit:false});
  }
  for(const object of [...state.objects]){
-  if(object.dead||object.kind==='bonus')continue;
+  if(object.dead||object.kind==='bonus'||object.kind==='friend')continue;
   if(object.kind==='crate'){object.dead=true;pushEvent(state,{type:'bombBlast',x:object.x,y:object.y,radius:40});}
   else if(object.kind==='plug'){object.hp=0;object.dead=true;stopAvalanche(state,object);}
   else object.dead=true;
@@ -525,16 +590,20 @@ export function detonateNuke(state){
 export function shardPulls(state,pull){
  const def=state.weaponDef;
  const shards=Math.max(1,def.shards||1);
+ const limit=state.version>=5?70:52;
  return Array.from({length:shards},(_,i)=>{
   const offset=(i-(shards-1)/2)*(def.spread||0);
-  return {centre:!offset,pull:pull.direct?{...pull,x:pull.x+offset*4}:{x:clamp(pull.x+offset,-52,52),y:pull.y}};
+  return {centre:!offset,pull:pull.direct?{...pull,x:pull.x+offset*4}:{x:clamp(pull.x+offset,-limit,limit),y:pull.y}};
  });
 }
 
 export function fire(state,{x=0,y=0,heldMs=0,direct=false}={}){
  if(state.status!=='playing')return {ok:false,reason:'finished'};
  const def=state.weaponDef, ws=state.weaponState, now=state.time;
- const pull=direct&&!def.charge?{direct:true,x:clamp(x,0,360),y:clamp(y,14,390)}:{x:clamp(Number(x)||0,-52,52),y:clamp(Number(y)||0,0,150)};
+ const classic=state.version>=5;
+ const pull=direct&&!def.charge?{direct:true,x:clamp(x,0,360),y:clamp(y,14,390)}
+  :classic?classicPull({x,y})
+  :{x:clamp(Number(x)||0,-52,52),y:clamp(Number(y)||0,0,150)};
  if(def.kind==='nuke'){
   const blocked=fireBlock(state);
   if(blocked)return {ok:false,reason:blocked};
@@ -550,10 +619,11 @@ export function fire(state,{x=0,y=0,heldMs=0,direct=false}={}){
   damageCover(state,2,{source:'nuke'});
   return {ok:true,nuke:true};
  }
- // A pull is measured along the finger's drag: v4 accepts any direction as
- // long as the pouch actually moved, earlier rules only counted vertical pull.
- const pulled=state.version>=4?Math.hypot(pull.x,pull.y):pull.y;
- if(pulled<MIN_PULL)return {ok:false,reason:'pull'};
+ // A pull is measured along the finger's drag: v4 accepted any direction as
+ // long as the pouch moved, v5 and earlier count the vertical draw like the
+ // classic pouch.
+ const pulled=classic?pull.y:state.version>=4?Math.hypot(pull.x,pull.y):pull.y;
+ if(pulled<(classic?PULL_MIN:MIN_PULL))return {ok:false,reason:'pull'};
  if(def.kind==='rounds'&&ws.magazine<=0){
   if(ws.reserve>0){startReload(state);return {ok:false,reason:'reloading'};}
   return {ok:false,reason:'empty'};
@@ -723,10 +793,10 @@ function spawnBomb(state,{x,y,targetX,fallMs=2600,damage=1}){
  return object;
 }
 
-function spawnBolt(state,{x,y,targetX,windupMs=900,travelMs=640}){
- const object={id:state.nextId++,kind:'bolt',shootable:true,
+function spawnBolt(state,{x,y,targetX,windupMs=900,travelMs=640,damage=1,source='sniper'}){
+ const object={id:state.nextId++,kind:'bolt',shootable:true,source,
   x,y,startX:x,startY:y,targetX:clamp(targetX,26,FIELD.width-26),targetY:state.version>=3?FRONT:STOP_Y+52,
-  dropAt:state.time,launchAt:state.time+windupMs,travelMs,radius:12,hp:1,damage:1};
+  dropAt:state.time,launchAt:state.time+windupMs,travelMs,radius:12,hp:1,damage};
  state.objects.push(object);
  return object;
 }
@@ -766,6 +836,94 @@ function spawnBonus(state){
  state.objects.push(object);
  pushEvent(state,{type:'bonusSpawn',x:object.x,y:object.y,name:object.name});
  return object;
+}
+
+// Rules v5 friend bubble: one per available friend avatar, topped up with snow
+// pals so a friends objective never stalls offline. Every bubble owns its own
+// loop (centre, drift, bob, period, phase), so they never move as a group.
+function friendPosition(friend,now){
+ const angle=now/friend.periodMs*Math.PI*2+friend.phase;
+ const x=clamp(friend.cx+Math.sin(angle)*friend.drift,friend.radius+8,FIELD.width-friend.radius-8);
+ const y=clamp(friend.baseY+Math.sin(angle*1.3+friend.phase*1.7)*friend.bob,46,HORIZON-friend.radius-8);
+ return {x,y};
+}
+
+export function spawnFriend(state){
+ const targets=state.bonusTargets||[];
+ const index=state.friendCount||0;
+ state.friendCount=index+1;
+ const person=targets.length?targets[index%targets.length]:null;
+ const band=index%3;
+ const wait=FRIEND.throwEvery[0]+state.random()*(FRIEND.throwEvery[1]-FRIEND.throwEvery[0]);
+ const friend={
+  id:state.nextId++,kind:'friend',shootable:true,
+  name:person?(person.name||'Friend'):'Snow pal',userId:person?(person.userId||person.id||null):null,
+  radius:FRIEND.radius,hp:FRIEND.life,maxHp:FRIEND.life,shield:FRIEND.shield,maxShield:FRIEND.shield,
+  cx:clamp(180+(index%2?1:-1)*(50+22*Math.floor(index/2)),74,286),
+  baseY:[64,104,144][band]+(state.random()-.5)*14,
+  drift:FRIEND.drift[0]+state.random()*(FRIEND.drift[1]-FRIEND.drift[0]),
+  bob:FRIEND.bob[0]+state.random()*(FRIEND.bob[1]-FRIEND.bob[0]),
+  periodMs:FRIEND.periodMs[0]+state.random()*(FRIEND.periodMs[1]-FRIEND.periodMs[0]),
+  phase:state.random()*Math.PI*2,
+  down:false,respawnAt:0,downAt:0,shieldHitAt:0,windupUntil:0,
+  nextThrowAt:state.time+wait,bornAt:state.time,
+ };
+ Object.assign(friend,friendPosition(friend,state.time));
+ state.objects.push(friend);
+ pushEvent(state,{type:'friendSpawn',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId});
+ return friend;
+}
+
+function maintainFriends(state){
+ const now=state.time;
+ const targets=state.bonusTargets||[];
+ const wanted=Math.max(FRIEND.minCount,Math.min(FRIEND.maxCount,targets.length));
+ const live=state.objects.filter(object=>object.kind==='friend'&&!object.dead).length;
+ if(live>=wanted)return;
+ if(!state.nextFriendAt)state.nextFriendAt=now;
+ if(now<state.nextFriendAt)return;
+ spawnFriend(state);
+ state.nextFriendAt=now+FRIEND.gapMs;
+}
+
+// Friends fly their loop, charge and throw snowballs at the camp, and stand
+// back up after their respawn delay.
+function advanceFriends(state){
+ const now=state.time;
+ for(const friend of [...state.objects]){
+  if(friend.dead||friend.kind!=='friend')continue;
+  if(friend.down){
+   if(now<friend.respawnAt)continue;
+   friend.down=false;friend.shootable=true;friend.hp=friend.maxHp;friend.shield=friend.maxShield;
+   friend.windupUntil=0;
+   friend.nextThrowAt=now+FRIEND.throwEvery[0]+state.random()*(FRIEND.throwEvery[1]-FRIEND.throwEvery[0]);
+   Object.assign(friend,friendPosition(friend,now));
+   pushEvent(state,{type:'friendUp',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId});
+   continue;
+  }
+  Object.assign(friend,friendPosition(friend,now));
+  if(friend.windupUntil){
+   if(now<friend.windupUntil)continue;
+   friend.windupUntil=0;friend.chargeAt=0;
+   if(state.friendCharge===friend.id)state.friendCharge=null;
+   friend.nextThrowAt=now+FRIEND.throwEvery[0]+state.random()*(FRIEND.throwEvery[1]-FRIEND.throwEvery[0]);
+   // The whole flight rests between throws, so a gang of friends never turns
+   // into a firing squad.
+   state.friendChargeAt=now+FRIEND.throwEvery[0]+state.random()*(FRIEND.throwEvery[1]-FRIEND.throwEvery[0]);
+   const lane=Math.floor(state.random()*LANES.length);
+   spawnBolt(state,{x:friend.x,y:friend.y+friend.radius*.35,targetX:laneX(lane),
+    windupMs:0,travelMs:FRIEND.throwTravelMs,damage:1,source:'friend'});
+   pushEvent(state,{type:'friendThrow',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId});
+   continue;
+  }
+  // Only one friend charges at a time, so the camp faces a steady stream of
+  // telegraphed throws rather than a volley from every bubble at once.
+  if(!state.friendCharge&&now>=(state.friendChargeAt||0)&&now>=friend.nextThrowAt){
+   friend.windupUntil=now+FRIEND.chargeMs;friend.chargeAt=now;
+   state.friendCharge=friend.id;
+   pushEvent(state,{type:'friendWindup',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId,until:friend.windupUntil,chargeMs:FRIEND.chargeMs});
+  }
+ }
 }
 
 export function triggerHazard(state,type,{source='schedule'}={}){
@@ -890,6 +1048,7 @@ function advanceObjects(state,dt){
 const walkerStop=enemy=>enemy.def.kind==='bomber'?STOP_Y-22:enemy.kind==='boss'?STOP_Y-18:STOP_Y;
 
 export function advanceEnemy(state,enemy,dt){
+ if(state.version>=5)return advanceEnemyV5(state,enemy,dt);
  if(state.version>=4)return advanceEnemyV4(state,enemy,dt);
  const now=state.time;
  if(enemy.frozenUntil>now){
@@ -1050,7 +1209,7 @@ function advanceDrone(state,enemy){
  const count=enemy.def.volley||2;
  for(let i=0;i<count;i++){
   spawnBolt(state,{x:enemy.x,y:enemy.y+enemy.radius*.6,
-   targetX:laneX(Math.floor(state.random()*LANES.length)),windupMs:windup+i*150,travelMs:640});
+   targetX:laneX(Math.floor(state.random()*LANES.length)),windupMs:windup+i*150,travelMs:640,source:'drone'});
  }
  enemy.state='windup';
  enemy.strikeAt=now+windup;
@@ -1202,6 +1361,104 @@ function advanceHeavyV4(state,enemy){
  windupV4(state,enemy,enemy.damage,enemy.def.windupMs||1100,enemy.role);
 }
 
+// ---------------------------------------------------------------------------
+// Rules v5 ground combat. Every crawler keeps walking its own path but throws
+// snowballs at the barricade from its own staked depth, on its own tempo, and
+// every throw is a real projectile the player can see and shoot down. A shared
+// gate spaces the throws out so they arrive staggered instead of as a wall.
+function advanceEnemyV5(state,enemy,dt){
+ const now=state.time;
+ if(enemy.frozenUntil>now){enemy.state='frozen';return;}
+ if(enemy.state==='frozen')enemy.state='approach';
+ const kind=enemy.def.kind,role=enemy.role;
+ if(kind==='meteor'){advanceMeteor(state,enemy);return;}
+ if(enemy.kind==='boss'){
+  if(enemy.depth!=null)moveGroundV4(state,enemy,dt);
+  else moveFlyer(state,enemy,dt);
+  advanceBoss(state,enemy);
+  return;
+ }
+ if(role==='saucer'||role==='drone'){
+  moveFlyer(state,enemy,dt);
+  if(role==='saucer')advanceSaucerV4(state,enemy);else advanceDrone(state,enemy);
+  return;
+ }
+ moveGroundV4(state,enemy,dt);
+ if(role==='bomber')advanceBomberV4(state,enemy);
+ else if(role==='sniper')advanceSniperV4(state,enemy);
+ else advanceThrowV5(state,enemy);
+}
+
+function throwNextAt(state,spec){
+ return state.time+spec.interval[0]+state.random()*(spec.interval[1]-spec.interval[0]);
+}
+
+// Braking guards and rushing brutes keep their own beats; their attack is a
+// thrown boulder rather than a contact slam, so it can be seen and stopped.
+function advanceThrowV5(state,enemy){
+ const now=state.time;
+ const spec=THROWERS[enemy.type]||THROWERS.spider;
+ const reach=enemy.stopDepth??1;
+ if(enemy.state==='windup'){
+  if(now<enemy.strikeAt)return;
+  enemy.state='approach';
+  const attack=enemy.pendingAttack||{};
+  enemy.pendingAttack=null;
+  enemy.nextAttackAt=throwNextAt(state,spec);
+  if(attack.melee){
+   damageCover(state,attack.damage||enemy.damage,{source:enemy.type,x:enemy.x,y:enemy.y});
+   return;
+  }
+  // Like the classic raiders, crawlers get more accurate as they close in: a
+  // throw from the woods often sails wide, one from the wall rarely does.
+  const accuracy=clamp(.62+Math.max(0,(enemy.travel??0)-spec.from)*.55,.4,.94);
+  const miss=state.random()>=accuracy;
+  const drift=(state.random()-.5)*1.6;
+  const lane=clamp(Math.round((enemy.laneFloat??enemy.lane)+drift),0,LANES.length-1);
+  const wide=state.random()<.5?-16:FIELD.width+16;
+  spawnBolt(state,{x:enemy.x,y:enemy.y+enemy.radius*.35,
+   targetX:miss?wide:laneX(lane)+(state.random()-.5)*spec.spread,
+   windupMs:0,travelMs:spec.travelMs,damage:miss?0:enemy.damage,source:enemy.type});
+  pushEvent(state,{type:'throwFire',miss,enemyId:enemy.id,x:enemy.x,y:enemy.y,kind:enemy.type,name:enemy.name});
+  state.nextThrowAt=now+THROW_GAP[0]+state.random()*(THROW_GAP[1]-THROW_GAP[0]);
+  return;
+ }
+ if(enemy.state==='guard'){
+  if(now<enemy.guardUntil)return;
+  enemy.state='approach';enemy.guardUntil=0;
+ }
+ if((enemy.travel??0)<spec.from-.001)return;
+ if(enemy.role==='brute'&&!enemy.charged&&enemy.hp<enemy.maxHp*.65){
+  enemy.charged=true;enemy.rushingUntil=now+2800;enemy.nextAttackAt=Math.max(enemy.nextAttackAt||0,now+420);
+  pushEvent(state,{type:'charge',enemyId:enemy.id,x:enemy.x,y:enemy.y});
+ }
+ if(!enemy.nextAttackAt)enemy.nextAttackAt=now+spec.wait+state.random()*spec.wait;
+ if(now<enemy.nextAttackAt)return;
+ // A crawler that has actually reached the wall stops throwing and claws at
+ // the barricade instead, with a short telegraphed swing.
+ if((enemy.travel??0)>=reach-.01){
+  enemy.state='windup';
+  enemy.strikeAt=now+spec.windup*.6;
+  enemy.pendingAttack={damage:enemy.damage,melee:true};
+  pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'claw',x:enemy.x,y:enemy.y,
+   until:enemy.strikeAt,name:enemy.name,damage:enemy.damage});
+  return;
+ }
+ if(enemy.role==='guard'&&!enemy.guarded){
+  enemy.guarded=true;enemy.state='guard';enemy.guardUntil=now+900+state.random()*600;
+  enemy.nextAttackAt=enemy.guardUntil+spec.interval[0]*.6;
+  pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'armoured',x:enemy.x,y:enemy.y,
+   until:enemy.guardUntil,name:enemy.name,damage:0});
+  return;
+ }
+ if(state.nextThrowAt&&now<state.nextThrowAt)return;
+ enemy.state='windup';
+ enemy.strikeAt=now+spec.windup;
+ enemy.pendingAttack={damage:enemy.damage};
+ pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'throw',x:enemy.x,y:enemy.y,
+  until:enemy.strikeAt,name:enemy.name,damage:enemy.damage});
+}
+
 function advanceBomberV4(state,enemy){
  const now=state.time;
  if(enemy.state==='arming'){
@@ -1322,7 +1579,7 @@ function executeBossAttack(state,enemy,attack){
   const windup=attack.windupMs||900;
   for(let i=0;i<count;i++){
    spawnBolt(state,{x:enemy.x,y:enemy.y+enemy.radius*.5,targetX:laneX(Math.floor(state.random()*LANES.length)),
-    windupMs:windup+i*150,travelMs:640});
+    windupMs:windup+i*150,travelMs:640,source:'boss'});
   }
   pushEvent(state,{type:'enemyWindup',enemyId:enemy.id,kind:'drone',x:enemy.x,y:enemy.y,
    until:now+windup,name:enemy.name});
@@ -1451,6 +1708,7 @@ function advanceMeteors(state){
 function advanceRewards(state){
  const now=state.time;
  if(state.cratesLeft>0&&now>=state.nextCrateAt)spawnCrate(state);
+ if(state.version>=5){maintainFriends(state);return;}
  if(state.version>=4){
   // Bubbles are part of the fight: one is always around, and a friends
   // objective keeps two in the air until the target count is reached.
@@ -1525,6 +1783,7 @@ function advance(state,dt){
  }
  advanceProjectiles(state,dt);
  advanceObjects(state,dt);
+ if(state.version>=5)advanceFriends(state);
  if(state.status==='playing'&&state.time>=RUN_LIMIT_MS)finishRun(state,canRetreat(state)?'victory':'defeat');
 }
 

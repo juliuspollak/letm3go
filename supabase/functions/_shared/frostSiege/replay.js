@@ -6,10 +6,11 @@ import {MAX_LEVEL,levelUnlocked,weaponUnlocked} from './profile.js';
 import {RUN_LIMIT_MS,WEAPON_IDS} from './defs.js';
 
 export const STEP_MS=40;
-// Rules version 4: authored campaign, new slingshot arc, enemy roles and
-// friend objectives. Versions 1-3 keep their original rules so ticketed runs
-// recorded by installed builds still verify.
-export const REPLAY_VERSION=4;
+// Rules version 5: the classic Snowball Fight slingshot arc, flying friend
+// bubbles with shields and return fire, and crawlers that throw from range.
+// Versions 1-4 keep their original rules so ticketed runs recorded by
+// installed builds still verify.
+export const REPLAY_VERSION=5;
 export const MAX_STEPS=RUN_LIMIT_MS/STEP_MS;
 export const MAX_INPUTS=MAX_STEPS;
 export const MAX_PEOPLE=8;
@@ -32,7 +33,9 @@ const number=(value,min,max,fallback=0)=>{
 // outside the engine's own limits is rejected before a single tick is spent.
 export function validateRunPayload(value){
  if(!value||typeof value!=='object'||Array.isArray(value))throw new Error('Invalid run payload.');
- if(![1,2,3,REPLAY_VERSION].includes(value.v))throw new Error('Unsupported run version.');
+ if(![1,2,3,4,REPLAY_VERSION].includes(value.v))throw new Error('Unsupported run version.');
+ // v5 restores the classic pouch: the drag is bounded to the sling's draw.
+ const pullX=value.v>=5?70:52,pullY=value.v>=5?78:150;
  const id=String(value.id||'');
  if(!RUN_ID.test(id))throw new Error('Invalid run id.');
  const level=Math.floor(Number(value.level));
@@ -66,7 +69,7 @@ export function validateRunPayload(value){
   const charge=Number(row.heldMs??0);
   if(!Number.isInteger(charge)||charge<0||charge%STEP_MS!==0||charge>elapsed||charge>3600)throw new Error('Invalid charge duration.');
   if(row.retreat===true)return {step,retreat:true};
-  return {step,x:number(row.x,-52,52),y:number(row.y,0,150),heldMs:number(row.heldMs,0,4000)};
+  return {step,x:number(row.x,-pullX,pullX),y:number(row.y,0,pullY),heldMs:number(row.heldMs,0,4000)};
  });
  const played=typeof value.playedAt==='string'?Date.parse(value.playedAt):NaN;
  const playedAt=Number.isFinite(played)?new Date(played).toISOString():null;

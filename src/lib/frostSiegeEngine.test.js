@@ -2,19 +2,21 @@ import {it,expect} from 'vitest';
 import {
  createRun,equipWeapon,fire,fireBlock,weaponStatus,aimPath,aimPoint,windDrift,refillWeapon,damageEnemy,killEnemy,freezeEnemy,
  damageCover,detonateBomb,triggerHazard,advanceEnemy,tick,runSummary,retreat,canRetreat,
- eventsSince,spawnEnemy,spawnBomb,spawnCrate,spawnBonus,
+ eventsSince,spawnEnemy,spawnBomb,spawnCrate,spawnBonus,spawnFriend,hitFriend,
 } from './frostSiegeEngine.js';
 import {
  WEAPONS,ENEMIES,HORIZON,FRONT,groundPoint,HAZARDS,CRATE_REWARDS,BONUS,FIELD,LANES,MAX_HEARTS,BARRICADE_MAX,
  SLING_ORIGIN,levelConfig,levelPlan,buildWave,seededRandom,bossForLevel,missionsFor,rankForXp,runXp,
- unlockedWeaponIds,WEAPON_IDS,ACHIEVEMENTS,COUNTER_KEYS,
+ unlockedWeaponIds,WEAPON_IDS,ACHIEVEMENTS,COUNTER_KEYS,FRIEND,THROWERS,THROW_GAP,
 } from './frostSiegeDefs.js';
 import {snowArc} from '../../supabase/functions/_shared/frostSiege/trajectory.js';
 
 // Coarse aim solver: enough to land a shot in tests without copying the bot.
 function pullFor(state,target,heldMs=0){
+ const classic=state.version>=5;
  let best=null;
- for(let px=-48;px<=48;px+=4)for(let py=20;py<=150;py+=6){
+ for(let px=classic?-70:-48;px<=(classic?70:48);px+=classic?5:4)
+ for(let py=classic?12:20;py<=(classic?78:150);py+=classic?3:6){
   const {points}=aimPath(state,{x:px,y:py},heldMs);
   for(const point of points){
    const gap=Math.hypot(point.x-target.x,point.y-target.y);
@@ -793,17 +795,34 @@ it('asks for moving friend bubbles on selected levels and holds them open until 
  expect(levelConfig(18).objective).toMatchObject({kind:'friends',friends:4});
  expect(levelConfig(1).objective.kind).toBe('clear');
  expect(levelConfig(5).objective.kind).toBe('boss');
- const run=createRun({level:3,weapon:'slingshot',seed:12,people:[{userId:'u-ada',name:'Ada'}]});
- expect(run.objective).toEqual({kind:'friends',friends:2});
- // Bubbles arrive regularly and drift above the snow line.
- advance(run,BONUS.v4.firstMs+120);
- const bubbles=run.objects.filter(object=>object.kind==='bonus');
+ // Rules v4: floating bonus bubbles drift above the snow line.
+ const legacy=createRun({version:4,level:3,weapon:'slingshot',seed:12,people:[{userId:'u-ada',name:'Ada'}]});
+ expect(legacy.objective).toEqual({kind:'friends',friends:2});
+ advance(legacy,BONUS.v4.firstMs+120);
+ const bubbles=legacy.objects.filter(object=>object.kind==='bonus');
  expect(bubbles.length).toBeGreaterThan(0);
  expect(bubbles[0].radius).toBe(BONUS.v4.radius);
  expect(bubbles[0].y).toBeLessThan(HORIZON);
  expect(bubbles[0].name).toBe('Ada');
+ // Rules v5: the bubbles are the friends themselves, each on its own loop.
+ const run=createRun({level:3,weapon:'slingshot',seed:12,people:[{userId:'u-ada',name:'Ada'}]});
+ expect(run.objective).toEqual({kind:'friends',friends:2});
+ advance(run,FRIEND.firstMs+FRIEND.gapMs*5);
+ const squad=run.objects.filter(object=>object.kind==='friend');
+ expect(squad.length).toBeGreaterThanOrEqual(FRIEND.minCount);
+ expect(squad[0].radius).toBe(FRIEND.radius);
+ expect(squad[0].y).toBeLessThan(HORIZON);
+ expect(squad.map(friend=>friend.name)).toContain('Ada');
+ for(const friend of squad)expect(friend.shield).toBe(FRIEND.shield);
+ expect(new Set(squad.map(friend=>friend.periodMs)).size).toBeGreaterThan(1);
+ const before=squad.map(friend=>({x:friend.x,y:friend.y}));
+ advance(run,900);
+ expect(squad.some((friend,index)=>Math.hypot(friend.x-before[index].x,friend.y-before[index].y)>2)).toBe(true);
  // Clear every wave; the level waits for the friend targets.
- clearRun(run);
+ for(let step=0;step<4000&&run.wavesCleared<run.config.waveCount;step+=1){
+  tick(run,40);
+  for(const enemy of run.enemies)if(!enemy.dead)killEnemy(run,enemy);
+ }
  expect(run.status).toBe('playing');
  expect(run.wavesCleared).toBe(run.config.waveCount);
  run.counters.bonus=2;
@@ -812,8 +831,8 @@ it('asks for moving friend bubbles on selected levels and holds them open until 
  expect(runSummary(run).objective).toEqual({kind:'friends',friends:2,hit:2,done:true});
  const solo=createRun({level:3,weapon:'slingshot',seed:12,people:[]});
  solo.nextWaveAt=Infinity;
- advance(solo,BONUS.v4.firstMs+120);
- expect(solo.objects.some(object=>object.kind==='bonus'&&object.name==='Snow pal')).toBe(true);
+ advance(solo,FRIEND.firstMs+FRIEND.gapMs*5);
+ expect(solo.objects.some(object=>object.kind==='friend'&&object.name==='Snow pal')).toBe(true);
  expect(solo.bonusTargets).toEqual([]);
 });
 
@@ -876,8 +895,8 @@ it('moves enemies on their own terms: flanks, standoff fire, guards and coordina
  for(let step=0;step<80;step+=1){hurt.time+=40;advanceEnemy(hurt,wounded,40);}
  expect(wounded.charged).toBe(true);
  expect(types(hurt)).toContain('charge');
- // Two nearby attackers are pulled into the same beat.
- const pair=createRun({level:1,weapon:'slingshot',seed:3});
+ // Rules v4: two nearby attackers are pulled into the same beat.
+ const pair=createRun({version:4,level:1,weapon:'slingshot',seed:3});
  pair.nextWaveAt=Infinity;
  const [first,second]=[spawnEnemy(pair,'spider',1),spawnEnemy(pair,'spider',2)];
  pair.time=1000;first.travel=1;second.travel=1;
@@ -887,6 +906,191 @@ it('moves enemies on their own terms: flanks, standoff fire, guards and coordina
  expect(first.state).toBe('windup');
  expect(types(pair)).toContain('coordinate');
  expect(second.nextAttackAt-first.strikeAt).toBeLessThanOrEqual(80);
+});
+
+// Rules v5 tests. The class rules are the classic slingshot: the same target
+// can be reached by a flat line drive or a lob that drops onto it, friends fly
+// their own bubbles with shields and throw back, and crawlers throw from range.
+function arcsTo(state,target,radius){
+ const arcs=[];
+ for(let py=14;py<=78;py+=4)for(let px=-70;px<=70;px+=5){
+  const {points}=aimPath(state,{x:px,y:py},0);
+  let gap=Infinity,apex=Infinity;
+  for(const point of points){
+   gap=Math.min(gap,Math.hypot(point.x-target.x,point.y-target.y));
+   apex=Math.min(apex,point.y);
+  }
+  if(gap<=radius)arcs.push({pull:{x:px,y:py},apex,gap});
+ }
+ return arcs;
+}
+
+it('rules v5: the same crawler can be hit by a low line drive or a high lob',()=>{
+ const run=createRun({level:1,weapon:'slingshot',seed:9});
+ run.nextWaveAt=Infinity;
+ const scout=spawnEnemy(run,'spider',2);
+ advanceEnemy(run,scout,40);
+ freezeEnemy(run,scout,8000);
+ const arcs=arcsTo(run,{x:scout.x,y:scout.y},scout.radius);
+ expect(arcs.length).toBeGreaterThan(2);
+ const low=arcs.reduce((a,b)=>a.apex>b.apex?a:b),lob=arcs.reduce((a,b)=>a.apex<b.apex?a:b);
+ expect(low.apex-lob.apex).toBeGreaterThan(120);
+ expect(lob.pull.y).toBeGreaterThan(low.pull.y);
+ for(const arc of [low,lob]){
+  const shot=createRun({level:1,weapon:'slingshot',seed:9});
+  shot.nextWaveAt=Infinity;
+  const spider=spawnEnemy(shot,'spider',2);
+  advanceEnemy(shot,spider,40);
+  freezeEnemy(shot,spider,8000);
+  const hp=spider.hp;
+  expect(fire(shot,arc.pull)).toMatchObject({ok:true});
+  for(let step=0;step<120&&!spider.dead&&spider.hp===hp;step+=1)tick(shot,40);
+  expect(spider.dead||spider.hp<hp).toBe(true);
+ }
+});
+
+// Pins one bubble at a known spot and parks the rest of the flight out of the
+// way, so a single shot can be traced against it.
+function pinFriend(state,x,y){
+ const keep=spawnFriend(state);
+ state.objects=state.objects.filter(object=>object.kind!=='friend'||object===keep);
+ Object.assign(keep,{cx:x,baseY:y,drift:0,bob:0,x,y});
+ let parked=1;
+ while(parked<FRIEND.minCount){
+  const extra=spawnFriend(state);
+  Object.assign(extra,{cx:30,baseY:50,drift:0,bob:0,x:30,y:50});
+  parked+=1;
+ }
+ return keep;
+}
+
+it('rules v5: a ball dropping from above slips behind a friend shield and over a plate',()=>{
+ const run=createRun({level:1,weapon:'slingshot',seed:4});
+ run.nextWaveAt=Infinity;
+ const friend=pinFriend(run,246,146);
+ // Find a pull whose arc comes down onto the bubble; the way up passes wide.
+ let lob=null;
+ for(let py=40;py<=78&&!lob;py+=2)for(let px=-70;px<=70;px+=4){
+  const {points}=aimPath(run,{x:px,y:py},0);
+  let below=Infinity,passing=false,under=false;
+  for(let i=1;i<points.length;i++){
+   const point=points[i],gap=Math.hypot(point.x-friend.x,point.y-friend.y);
+   if(point.y>points[i-1].y){if(gap<below){below=gap;under=point.y<=friend.y;}}
+   else if(gap<30)passing=true;
+  }
+  if(below<6&&under&&!passing){lob={x:px,y:py};break;}
+ }
+ expect(lob).toBeTruthy();
+ expect(fire(run,lob)).toMatchObject({ok:true});
+ for(let step=0;step<120&&friend.hp===FRIEND.life;step+=1)tick(run,40);
+ expect(friend.shield).toBe(FRIEND.shield);
+ expect(friend.hp).toBeLessThan(FRIEND.life);
+ expect(run.events.some(event=>event.type==='friendHit'&&event.fromAbove)).toBe(true);
+ // A side-on ball chips a bubble's shield instead.
+ const sideRun=createRun({level:1,weapon:'slingshot',seed:4});
+ sideRun.nextWaveAt=Infinity;
+ const side=pinFriend(sideRun,246,146);
+ const straight=arcsTo(sideRun,{x:side.x,y:side.y},side.radius)[0];
+ expect(straight).toBeTruthy();
+ expect(fire(sideRun,straight.pull)).toMatchObject({ok:true});
+ for(let step=0;step<120&&side.shield===FRIEND.shield;step+=1)tick(sideRun,40);
+ expect(side.shield).toBe(FRIEND.shield-1);
+ expect(side.hp).toBe(FRIEND.life);
+ expect(types(sideRun)).toContain('friendShield');
+ // Plates behave the same way: a lob goes over the plate, a level shot does not.
+ const guard=spawnEnemy(run,'armoured',3);
+ expect(damageEnemy(run,guard,{damage:1,damageType:'impact'})).toMatchObject({blocked:true});
+ expect(guard.hp).toBe(guard.maxHp);
+ const plate=guard.armour;
+ damageEnemy(run,guard,{damage:2,damageType:'impact',fromAbove:true});
+ expect(guard.armour).toBe(plate);
+ expect(guard.hp).toBe(guard.maxHp-2);
+ expect(types(run)).toContain('shieldBypass');
+});
+
+it('rules v5: friends charge a throw, can be interrupted and respawn after a knockout',()=>{
+ const run=createRun({level:1,weapon:'slingshot',seed:8});
+ run.nextWaveAt=Infinity;
+ const friend=spawnFriend(run);
+ Object.assign(friend,{drift:0,bob:0,nextThrowAt:run.time+80});
+ let bolt=null,charge=null;
+ for(let step=0;step<400&&!bolt;step+=1){
+  tick(run,40);
+  if(friend.windupUntil>run.time&&!charge)charge={at:run.time,until:friend.windupUntil,chargeAt:friend.chargeAt};
+  bolt=run.objects.find(object=>object.kind==='bolt'&&object.source==='friend');
+ }
+ expect(charge).toBeTruthy();
+ expect(charge.until-charge.chargeAt).toBe(FRIEND.chargeMs);
+ expect(bolt).toBeTruthy();
+ expect(bolt.damage).toBe(1);
+ expect(bolt.shootable).toBe(true);
+ expect(types(run)).toContain('friendWindup');
+ expect(types(run)).toContain('friendThrow');
+ // Only one bubble charges at a time, even with a full flight of them.
+ const squad=run.objects.filter(object=>object.kind==='friend');
+ expect(squad.length).toBeGreaterThan(1);
+ expect(squad.filter(object=>object.windupUntil>run.time).length).toBeLessThanOrEqual(1);
+ // A hit cancels a charge ring instead of letting the throw land.
+ run.friendChargeAt=run.time;friend.nextThrowAt=run.time;
+ for(let step=0;step<400&&!(friend.windupUntil>run.time);step+=1)tick(run,40);
+ expect(friend.windupUntil).toBeGreaterThan(run.time);
+ expect(run.friendCharge).toBe(friend.id);
+ hitFriend(run,friend,{damage:1});
+ expect(friend.windupUntil).toBe(0);
+ expect(run.friendCharge).not.toBe(friend.id);
+ expect(types(run)).toContain('friendReset');
+ // Body hits knock the bubble out; it floats back at full health.
+ hitFriend(run,friend,{damage:friend.hp,fromAbove:true});
+ expect(friend.down).toBe(true);
+ expect(friend.respawnAt).toBe(run.time+FRIEND.respawnMs);
+ expect(run.counters.bonus).toBe(1);
+ expect(types(run)).toContain('friendDown');
+ tick(run,FRIEND.respawnMs+80);
+ expect(friend.down).toBe(false);
+ expect(friend.hp).toBe(FRIEND.life);
+ expect(friend.shield).toBe(FRIEND.shield);
+ expect(types(run)).toContain('friendUp');
+});
+
+it('rules v5: crawlers throw from range on staggered beats and claw at the wall',()=>{
+ const run=createRun({level:1,weapon:'slingshot',seed:5});
+ run.nextWaveAt=Infinity;
+ const spider=spawnEnemy(run,'spider',1);
+ const stalker=spawnEnemy(run,'stalker',3);
+ expect(THROWERS.stalker.from).toBeLessThan(THROWERS.spider.from);
+ expect(THROWERS.spider.from).toBeLessThan(.5);
+ const marks={};
+ let seen=0;
+ for(let step=0;step<900&&!(marks.spider&&marks.stalker);step+=1){
+  run.time+=40;
+  advanceEnemy(run,spider,40);advanceEnemy(run,stalker,40);
+  while(seen<run.events.length){
+   const event=run.events[seen++];
+   if(event.type!=='throwFire'||marks[event.kind])continue;
+   const thrower=event.enemyId===spider.id?spider:stalker;
+   marks[event.kind]={travel:thrower.travel,at:run.time};
+  }
+ }
+ expect(Object.keys(marks).sort()).toEqual(['spider','stalker']);
+ for(const mark of Object.values(marks))expect(mark.travel).toBeLessThan(.7);
+ // Staggered: one throw leaves at a time, with a gap the player can answer.
+ const times=Object.values(marks).map(mark=>mark.at).sort((a,b)=>a-b);
+ expect(times[1]-times[0]).toBeGreaterThanOrEqual(THROW_GAP[0]-80);
+ expect(run.events.some(event=>event.type==='enemyWindup'&&event.kind==='throw')).toBe(true);
+ for(const bolt of run.objects.filter(object=>object.kind==='bolt')){
+  expect(['spider','stalker','friend']).toContain(bolt.source);
+  expect(bolt.shootable).toBe(true);
+  expect(bolt.startY).toBeGreaterThan(HORIZON);
+ }
+ // A crawler that reaches the barricade stops throwing and claws instead.
+ const wall=createRun({level:1,weapon:'slingshot',seed:6});
+ wall.nextWaveAt=Infinity;
+ const claw=spawnEnemy(wall,'spider',2);
+ claw.travel=1;claw.nextAttackAt=wall.time+40;
+ const cover=wall.cover;
+ for(let step=0;step<140;step+=1){wall.time+=40;advanceEnemy(wall,claw,40);}
+ expect(wall.events.some(event=>event.type==='enemyWindup'&&event.kind==='claw')).toBe(true);
+ expect(wall.cover).toBeLessThan(cover);
 });
 
 it('projects every footstep, hit radius and crate onto the snow while flyers stay above it',()=>{

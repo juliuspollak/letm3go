@@ -51,6 +51,23 @@ export function snowArc({width,height},pull,{frames=190}={}){
 }
 
 // ---------------------------------------------------------------------------
+// Rules v5: the original Snowball Fight pull. The pouch position *is* the
+// shot: a vertical pull (pull.y) sets elevation and speed, a sideways pull
+// (pull.x) only steers how far left or right the ball drifts while it flies.
+// Gravity follows the pull so every long pull peaks just under the top of the
+// field, which is what lets the same ground target be reached with a flat
+// line drive or a high lob that drops onto it from above. The guide, the
+// rubber band, the pouch and the projectile all read this one arc.
+export const PULL_X=70;
+export const PULL_Y=78;
+// Below this the ball stays in the pouch: a tap is not a shot.
+export const PULL_MIN=12;
+export function classicPull(pull){
+ const x=Number(pull?.x)||0,y=Number(pull?.y)||0;
+ return {x:Math.max(-PULL_X,Math.min(PULL_X,x)),y:Math.max(0,Math.min(PULL_Y,y))};
+}
+
+// ---------------------------------------------------------------------------
 // Rules v4 arc. The old arc switched its gravity at any pull past ~87 px, so a
 // longer pull stopped going higher and started flying sideways off the field —
 // which read as the ball firing backwards. The arc below is one ballistic

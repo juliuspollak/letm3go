@@ -1,12 +1,14 @@
 // Reproducible balance smoke test. Simulated reaction time and pointing error
 // are deliberately independent of the engine's seeded wave generation.
 import {createRun,fire,fireBlock,tick,equipWeapon,canRetreat,retreat} from '../src/lib/frostSiegeEngine.js';
-import {seededRandom} from '../src/lib/frostSiegeDefs.js';
-import {flightArc} from '../supabase/functions/_shared/frostSiege/trajectory.js';
+import {seededRandom,FIELD} from '../src/lib/frostSiegeDefs.js';
+import {snowArc,classicPull,PULL_X,PULL_Y} from '../supabase/functions/_shared/frostSiege/trajectory.js';
+// Rules v5: the classic pouch. Every pull inside the draw is a real shot, so
+// the bot aims with the same arcs the player's guide draws.
 const paths=[];
-for(let x=-52;x<=52;x+=4)for(let y=20;y<=140;y+=8){
+for(let x=-PULL_X;x<=PULL_X;x+=5)for(let y=14;y<=PULL_Y;y+=3){
  const pull={x,y};
- for(const pt of flightArc({width:360,height:520},pull).filter((_,i)=>i%4===0))paths.push({...pt,pull});
+ for(const pt of snowArc(FIELD,classicPull(pull)).filter((_,i)=>i%3===0))paths.push({...pt,pull});
 }
 const cache=new Map();
 function aim(x,y){
@@ -29,12 +31,12 @@ function simulate(level,weapon,seed,delay,error){
  while(state.status==='playing'){
   if(canRetreat(state)){retreat(state);break;}
   if(state.time>=ready){
-   const targets=[...state.enemies,...state.objects.filter(o=>['plug','bomb','bolt','bonus'].includes(o.kind))]
-    .filter(o=>!o.dead&&o.y>=15&&o.x>0&&o.x<360).sort((a,b)=>b.y-a.y);
+   const targets=[...state.enemies,...state.objects.filter(o=>['plug','bomb','bolt','bonus','friend'].includes(o.kind))]
+    .filter(o=>!o.dead&&!o.down&&o.y>=15&&o.x>0&&o.x<360).sort((a,b)=>b.y-a.y);
    // The friends objective is part of the level, so the bot shoots bubbles first.
    const need=state.objective?.kind==='friends'&&(state.counters.bonus||0)<state.objective.friends;
-   const bubble=targets.find(o=>o.kind==='bonus');
-   const target=need&&bubble?bubble:targets.find(o=>o.kind!=='bonus');
+   const bubble=targets.find(o=>o.kind==='friend'||o.kind==='bonus');
+   const target=need&&bubble?bubble:targets.find(o=>o.kind!=='friend'&&o.kind!=='bonus');
    if(weapon==='mixed'&&target){
     const boss=targets.find(o=>o.kind==='boss');
     const want=boss&&targets.length>=3&&!state.counters.nukes&&state.cover>=2?'nuke':

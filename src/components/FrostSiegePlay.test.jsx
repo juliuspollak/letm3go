@@ -2,6 +2,7 @@ import {act,cleanup,fireEvent,render,screen} from '@testing-library/react';
 import {afterEach,expect,it,vi} from 'vitest';
 import FrostSiegePlay from './FrostSiegePlay.jsx';
 import {verifyFinishedRun} from '../lib/frostSiegeReplay.js';
+import {RULES_VERSION} from '../lib/frostSiegeDefs.js';
 
 afterEach(()=>{cleanup();vi.restoreAllMocks();vi.unstubAllGlobals();});
 
@@ -41,13 +42,28 @@ it('records a slingshot pull as a reversed drag, and ignores a tap',()=>{
  fireEvent.pointerUp(canvas,{clientX:220,clientY:360,pointerId:2});
  runUntilFinished();
  const {payload}=finish.mock.calls[0][0];
- expect(payload.v).toBe(4);
+ expect(payload.v).toBe(RULES_VERSION);
  const shots=payload.inputs.filter(Array.isArray);
  expect(shots).toHaveLength(1);
  expect(shots[0].slice(1,3)).toEqual([40,60]);
  expect(shots[0][4]).toBe(0);
  expect(shots[0][3]).toBeGreaterThan(0);
  expect(shots[0][3]%40).toBe(0);
+});
+
+it('rules v5: bounds a slingshot drag to the classic draw in the payload',()=>{
+ const {canvas,finish,frames,runUntilFinished}=mountPlay({weapon:'slingshot'});
+ frames(2);
+ fireEvent.pointerDown(canvas,{clientX:120,clientY:200,pointerId:1});
+ fireEvent.pointerMove(canvas,{clientX:360,clientY:440,pointerId:1});
+ frames(2);
+ fireEvent.pointerUp(canvas,{clientX:360,clientY:440,pointerId:1});
+ runUntilFinished();
+ const {payload}=finish.mock.calls[0][0];
+ const shots=payload.inputs.filter(Array.isArray);
+ expect(shots).toHaveLength(1);
+ expect(shots[0].slice(1,3)).toEqual([70,78]);
+ expect(payload.v).toBe(RULES_VERSION);
 });
 
 it('aims direct-fire weapons at the finger, following it before the release',()=>{

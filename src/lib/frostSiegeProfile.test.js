@@ -4,7 +4,7 @@ import {
 } from './frostSiegeProfile.js';
 import {buildRunPayload,newRunId,newSeed,replayRun,verifyFinishedRun,eligibleRun,validateRunPayload,STEP_MS} from './frostSiegeReplay.js';
 import {aimPath,canRetreat,createRun,fire,retreat,runSummary,tick} from './frostSiegeEngine.js';
-import {WEAPONS,levelConfig,rankForXp,runXp} from './frostSiegeDefs.js';
+import {WEAPONS,levelConfig,rankForXp,runXp,RULES_VERSION} from './frostSiegeDefs.js';
 
 const NOW=new Date('2026-12-21T10:00:00.000Z');
 
@@ -41,7 +41,7 @@ it('replays a recorded run to exactly the summary the live engine produced',()=>
  const live=liveRun();
  expect(live.inputs.length).toBeGreaterThan(3);
  const payload=buildRunPayload(live.state,{inputs:live.inputs,steps:live.steps});
- expect(payload.v).toBe(4);
+ expect(payload.v).toBe(RULES_VERSION);
  const replayed=replayRun(payload);
  expect(replayed.summary).toEqual(runSummary(live.state));
  expect(replayed.finished).toBe(live.state.status!=='playing');
@@ -70,7 +70,10 @@ it('banks an Endless Storm run only after the minimum waves and logs the retreat
 it('rejects payloads the engine would never produce',()=>{
  const good={v:1,id:'fs-valid-id-1',level:1,weapon:'slingshot',seed:5,steps:10,people:[],inputs:[{step:2,x:0,y:40,heldMs:0}]};
  expect(validateRunPayload(good)).toMatchObject({id:'fs-valid-id-1',steps:10});
- expect(()=>validateRunPayload({...good,v:5})).toThrow(/version/i);
+ expect(()=>validateRunPayload({...good,v:RULES_VERSION+1})).toThrow(/version/i);
+ // Rules v5 runs are accepted and bounded to the classic pouch draw.
+ const classic=validateRunPayload({...good,v:RULES_VERSION,inputs:[{step:2,x:90,y:96,heldMs:0}]});
+ expect(classic.inputs[0]).toMatchObject({x:70,y:78});
  expect(()=>validateRunPayload({...good,id:'bad id'})).toThrow(/run id/i);
  expect(()=>validateRunPayload({...good,level:0})).toThrow(/level/i);
  expect(()=>validateRunPayload({...good,weapon:'laser'})).toThrow(/weapon/i);

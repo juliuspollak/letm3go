@@ -160,6 +160,35 @@ export const BONUS={firstMs:22000,everyMs:26000,score:150,radius:19,speed:22,
  // Rules v4: friend bubbles are a regular part of the fight, not a rare extra.
  v4:{firstMs:4200,everyMs:12000,radius:21,speed:42,ttlMs:9500}};
 
+// Rules v5: friend bubbles are combatants, as they were in the classic
+// Snowball Fight. Every available friend avatar flies its own loop with an
+// individual ice shield, throws snowballs back at the camp and is knocked out
+// and revived rather than scored once and forgotten.
+export const FRIEND={
+ minCount:4,maxCount:8,firstMs:1500,gapMs:650,everyMs:6000,
+ // Two shield hits and two body hits from the side, or two lobs from above.
+ radius:18,shield:2,life:2,
+ periodMs:[6800,11600],drift:[30,64],bob:[10,24],
+ // Like the classic charge ring: one friend winds up at a time for six
+ // seconds, then throws. Interrupting the bubble cancels its throw.
+ throwEvery:[13000,19000],chargeMs:6000,throwTravelMs:640,respawnMs:9000,
+ score:{shield:20,break:45,body:40,down:150},
+};
+
+// Rules v5: crawlers throw snowballs at the barricade from their own staked
+// depth instead of waiting at the wall. `from` is the depth (0 far, 1 at the
+// barricade) where a type may first throw, `interval` its own tempo in ms.
+export const THROWERS={
+ spider:{from:.42,interval:[4200,6200],windup:640,travelMs:680,spread:26,wait:520},
+ stalker:{from:.3,interval:[3600,5200],windup:540,travelMs:600,spread:34,wait:380},
+ armoured:{from:.88,interval:[4600,6200],windup:900,travelMs:720,spread:20,wait:620},
+ brute:{from:.86,interval:[4200,5800],windup:1000,travelMs:740,spread:16,wait:660},
+};
+// One volley at a time, like the classic: after a throw leaves, no other
+// crawler may start a windup for this long, so the camp can always answer the
+// ball that is in the air.
+export const THROW_GAP=[2300,3400];
+
 // Rules v4 roles. Each role reads its own movement and attack pattern in the
 // engine, so a wave's composition decides how the fight plays out.
 export const ROLES={spider:'walker',stalker:'flanker',armoured:'guard',bomber:'bomber',
@@ -248,9 +277,11 @@ const legacyLevelConfig=level=>{
 
 // ---------------------------------------------------------------------------
 // Rules version 4: an authored campaign, enemy roles and friend objectives.
-// Earlier versions keep the tier tables above so ticketed replays recorded by
-// installed builds still verify to the same result.
-export const RULES_VERSION=4;
+// Version 5 restores the classic Snowball Fight slingshot arc, the flying
+// friend bubbles and crawlers that throw from range. Earlier versions keep
+// their original rules so ticketed replays recorded by installed builds still
+// verify to the same result.
+export const RULES_VERSION=5;
 
 // Formation lanes. Every wave names its formation, so the same units arrive
 // differently from one level to the next.
@@ -467,7 +498,7 @@ function buildEndlessWaveV4(level,index,random,config){
  return {index,boss:false,bossDef:null,enemies:schedule(picked,config,random)};
 }
 
-function endlessConfigV4(n){
+function endlessConfigV4(n,version=4){
  const tier=tierForLevel(n);
  const cycle=Math.floor((n-ENDLESS_FROM)/4);
  const bossId=bossForLevel(n);
@@ -477,19 +508,19 @@ function endlessConfigV4(n){
   hp:Math.round(definition.hp*scale*1.15),
   armour:Math.round(definition.armour*Math.min(2,scale)),
   score:Math.round(definition.score*Math.min(3,scale))}:null;
- return {level:n,tier:5,tierName:tier.name,endless:true,bossId,boss,rules:4,
+ return {level:n,tier:5,tierName:tier.name,endless:true,bossId,boss,rules:version,
   hearts:MAX_HEARTS,cover:BARRICADE_MAX,
   speed:Math.round((1.3+cycle*.09)*100)/100,hpScale:1+cycle*.06,
   pool:tier.pool,sizes:tier.sizes,waveCount:null,minWaves:ENDLESS_MIN_WAVES,
   starScores:null,starWaves:[ENDLESS_MIN_WAVES,ENDLESS_MIN_WAVES+3,ENDLESS_MIN_WAVES+6],
   hazards:[...tier.hazards],crates:tier.crates,meteors:tier.meteors,
-  objective:{kind:'clear',friends:0},bubbles:11000,
+  objective:{kind:'clear',friends:0},bubbles:version>=5?FRIEND.everyMs:11000,
   spawnGapMs:Math.max(340,520-cycle*24),plans:null};
 }
 
-function levelConfigV4(level){
+function levelConfigV4(level,version=4){
  const n=clamp(Math.floor(Number(level)||1),1,999);
- if(n>=ENDLESS_FROM)return endlessConfigV4(n);
+ if(n>=ENDLESS_FROM)return endlessConfigV4(n,version);
  const tier=tierForLevel(n);
  const row=V4_LEVELS[n-1];
  const bossId=bossForLevel(n);
@@ -503,18 +534,21 @@ function levelConfigV4(level){
  const waveScore=spec=>spec.units.reduce((sum,[type,count])=>sum+(type==='boss'?(boss?.score||0):(ENEMIES[type]?.score||0)*count),0);
  const waveBonuses=plans.reduce((sum,_,index)=>sum+40+20*Math.min(10,index),0);
  const base=Math.round(plans.reduce((sum,spec)=>sum+waveScore(spec),0)+waveBonuses);
- return {level:n,tier:tier.tier,tierName:tier.name,endless:false,bossId,boss,rules:4,
+ return {level:n,tier:tier.tier,tierName:tier.name,endless:false,bossId,boss,rules:version,
   hearts:MAX_HEARTS,cover:BARRICADE_MAX,
   speed:Math.round((.98+.022*n)*100)/100,hpScale:1,pool:tier.pool,sizes:tier.sizes,
   waveCount:plans.length,minWaves:null,
   starScores:[Math.round(base*.55),Math.round(base*.9)],starWaves:null,
   hazards:[...row.hazards],crates:row.crates,meteors:row.meteors,
   objective:{kind:row.objective.kind==='boss'?'boss':row.objective.kind,friends:row.objective.friends||0},
-  bubbles:row.bubbles||0,spawnGapMs:Math.max(360,600-(n-1)*10),plans};
+  bubbles:row.bubbles||(version>=5?FRIEND.everyMs:0),
+  spawnGapMs:Math.max(360,600-(n-1)*10),plans};
 }
 
 export function levelConfig(level,version=RULES_VERSION){
- return Number(version)>=4?levelConfigV4(level):legacyLevelConfig(level);
+ const rules=Number(version)||RULES_VERSION;
+ if(rules>=5)return levelConfigV4(level,5);
+ return rules>=4?levelConfigV4(level,4):legacyLevelConfig(level);
 }
 
 export function hashString(text){

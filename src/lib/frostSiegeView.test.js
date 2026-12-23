@@ -1,8 +1,9 @@
 import {expect,it} from 'vitest';
 import {
  VIEW,pointerPull,screenToField,pouchPoint,stampMark,MAX_MARKS,createFx,applyEvents,advanceFx,drawScene,drawEnemy,drawObject,drawAim,drawFx,shotTrail,
+ CLASSIC_PULL,descendingCrossing,
 } from './frostSiegeView.js';
-import {createRun,tick} from './frostSiegeEngine.js';
+import {aimPath,createRun,tick} from './frostSiegeEngine.js';
 import {ENEMIES,FIELD,LANES,SLING_ORIGIN,STOP_Y} from './frostSiegeDefs.js';
 
 // Records every draw call so tests can assert both "it did not throw" and "it
@@ -31,6 +32,7 @@ function recorder(){
   fillRect(x,y,w,h){calls.push(['fillRect',x,y,w,h]);},
   strokeRect(x,y,w,h){calls.push(['strokeRect',x,y,w,h]);},
   setLineDash(parts){calls.push(['setLineDash',parts]);},
+  clip(){calls.push(['clip']);},
   fillText(text,x,y){calls.push(['fillText',text,x,y]);},
   drawImage(image,x,y,w,h){calls.push(['drawImage',image,x,y,w,h]);},
   createLinearGradient(){return gradient;},
@@ -319,3 +321,49 @@ it('keeps trails, enemy and object drawing safe on their own',()=>{
  drawFx(ctx,null);
  expect(()=>drawObject(ctx,{kind:'mystery',x:1,y:2},0,{})).not.toThrow();
 });
+
+it('rules v5: bounds the classic pouch draw and marks where a lob drops through',()=>{
+ // The pouch is the shot: the drag is clamped to the sling's own draw.
+ expect(pointerPull(999,999,1,CLASSIC_PULL)).toEqual({x:70,y:78});
+ expect(pointerPull(-999,-999,1,CLASSIC_PULL)).toEqual({x:-70,y:0});
+ expect(pointerPull(40,60,1,CLASSIC_PULL)).toEqual({x:40,y:60});
+ expect(pointerPull(40,60,2,CLASSIC_PULL)).toEqual({x:20,y:30});
+ expect(pouchPoint({x:0,y:78},5)).toEqual({x:SLING_ORIGIN.x,y:SLING_ORIGIN.y+78});
+ expect(pouchPoint({x:90,y:120},5)).toEqual({x:SLING_ORIGIN.x+70,y:SLING_ORIGIN.y+78});
+ expect(pouchPoint({x:-30,y:40},5)).toEqual({x:SLING_ORIGIN.x-30,y:SLING_ORIGIN.y+40});
+ // A v5 aim guide shows the drop point of a high arc through the enemy line.
+ const {ctx,calls}=recorder();
+ const state={...fakeState(),version:5,time:0};
+ expect(drawAim(ctx,state,{x:0,y:6})).toBe(false);
+ expect(drawAim(ctx,state,{x:0,y:78},0)).toBe(true);
+ expect(calls.some(call=>call[0]==='ellipse')).toBe(true);
+ const {points}=aimPath(state,{x:4,y:74},0);
+ const drop=descendingCrossing(points,STOP_Y-4);
+ expect(drop).toBeTruthy();
+ expect(drop.y).toBeGreaterThanOrEqual(STOP_Y-4);
+ const rising=points.findIndex(point=>point.y<drop.y-30);
+ expect(rising).toBeGreaterThan(-1);
+ expect(descendingCrossing(points,1e6)).toBe(null);
+ expect(descendingCrossing(null,STOP_Y)).toBe(null);
+});
+
+it('rules v5: draws friend bubbles with their shield, charge ring and knockout',()=>{
+ const {ctx,calls,count}=recorder();
+ const friend={
+  kind:'friend',id:40,name:'Ada',userId:'u-ada',x:150,y:160,radius:18,hp:2,maxHp:2,shield:2,maxShield:2,
+  windupUntil:0,chargeAt:0,shieldHitAt:0,down:false,
+ };
+ drawObject(ctx,friend,1000,{});
+ expect(count('arc')).toBeGreaterThan(3);
+ expect(calls.some(call=>call[0]==='fillText'&&call[1]==='A')).toBe(true);
+ // A charging bubble fills a ring over the whole six-second wind-up.
+ const quiet=count('arc');
+ drawObject(ctx,{...friend,chargeAt:1000,windupUntil:7000},4000,{});
+ expect(count('arc')).toBeGreaterThan(quiet+1);
+ // A knocked-out bubble shows a respawn countdown instead of the avatar.
+ const down=recorder();
+ drawObject(down.ctx,{...friend,down:true,downAt:1000,respawnAt:10000},4000,{});
+ expect(down.count('fillText')).toBe(1);
+ expect(down.ctx.globalAlpha).toBe(1);
+});
+

@@ -2,18 +2,22 @@
 // state, never mutates it, and falls back to vector art when a sprite has not
 // loaded, so the whole layer is testable with a recording 2D context.
 import {BARRICADE_MAX,FIELD,LANES,HORIZON,FRONT,groundPoint,SLING_ORIGIN,STOP_Y} from './frostSiegeDefs.js';
-import {aimPath,projectileRadius,shardPulls,PULL_MAX} from './frostSiegeEngine.js';
+import {aimPath,projectileRadius,shardPulls,PULL_MAX,PULL_X,PULL_Y,PULL_MIN} from './frostSiegeEngine.js';
 
 export const VIEW={width:FIELD.width,height:FIELD.height};
 const TAU=Math.PI*2;
 const clamp=(value,min,max)=>Math.max(min,Math.min(max,value));
 const rand=(min,max)=>min+Math.random()*(max-min);
 const MAX_PARTICLES=260;
+// The classic pouch is smaller than the v4 sling draw: the drag maps straight
+// onto the pull vector the arc reads.
+export const CLASSIC_PULL={x:PULL_X,y:PULL_Y};
 
 // Screen drag in CSS pixels becomes the engine's pull vector in field units.
-export function pointerPull(dx,dy,scale=1){
+export function pointerPull(dx,dy,scale=1,limits=null){
  const step=Math.max(.2,Number(scale)||1);
- return {x:clamp(dx/step,-52,52),y:clamp(dy/step,0,150)};
+ const maxX=Number(limits?.x)||52,maxY=Number(limits?.y)||150;
+ return {x:clamp(dx/step,-maxX,maxX),y:clamp(dy/step,0,maxY)};
 }
 
 // Canvas pixels to field units. The renderer fits the 360x520 field inside the
@@ -155,6 +159,51 @@ export function applyEvents(fx,events){
     float(fx,x,y-18,`${event.name||'Friend'} +${event.score}`,'#ffe27a',15);
     break;
    case 'bonusSpawn':case 'bonusLost':float(fx,x,y-16,event.name||'Friend','#cfe6ff',12);break;
+   case 'friendSpawn':
+    ring(fx,x,y,{to:32,color:'#ffe27a',life:520});
+    float(fx,x,y-18,event.name||'Friend','#ffe27a',13);
+    break;
+   case 'friendUp':
+    ring(fx,x,y,{to:36,color:'#9ff0ff',life:520});
+    float(fx,x,y-18,`${event.name||'Friend'} is back`,'#9ff0ff',13);
+    break;
+   case 'friendWindup':
+    ring(fx,x,y,{to:28,color:'#ffc48a',life:360});
+    break;
+   case 'friendReset':
+    ring(fx,x,y,{to:30,color:'#9ff0ff',life:300});
+    float(fx,x,y-20,'Charge reset','#9ff0ff',12);
+    break;
+   case 'friendThrow':
+    burst(fx,x,y,{count:6,color:'#e8fbff',speed:120,size:2.4});
+    ring(fx,x,y,{to:22,color:'#bfeaff',life:280});
+    break;
+   case 'friendShield':
+    burst(fx,x,y,{count:8,color:'#bfeaff',speed:120,size:2.6});
+    float(fx,x,y-20,event.broken?'Shield shattered!':`Shield ${event.shield}/${event.maxShield}`,event.broken?'#ffe27a':'#9ff0ff',13);
+    stampMark(fx,'ice',x,y,{r:10});
+    fx.shake=Math.max(fx.shake,event.broken?3:1);
+    break;
+   case 'friendHit':
+    burst(fx,x,y,{count:12,color:'#ffe8c8',speed:150,size:3});
+    float(fx,x,y-18,`${event.name||'Friend'} ${event.hp}/${event.maxHp}${event.fromAbove?' · above':''}`,'#ffe27a',13);
+    fx.shake=Math.max(fx.shake,2);
+    break;
+   case 'friendDown':
+    burst(fx,x,y,{count:26,color:'#ffe27a',speed:220,size:3.8});
+    ring(fx,x,y,{to:54,color:'#ffe27a',life:560,width:4});
+    stampMark(fx,'splat',x,y,{r:20});
+    float(fx,x,y-20,`${event.name||'Friend'} out! +${event.points||0}`,'#ffe27a',17);
+    fx.shake=Math.max(fx.shake,4);
+    break;
+   case 'throwFire':
+    float(fx,x,y-20,event.miss?'Wide!':'Throw!','#ffc08a',12);
+    fx.shake=Math.max(fx.shake,event.miss?1:1.5);
+    break;
+   case 'shieldBypass':
+    burst(fx,x,y,{count:8,color:'#ffe27a',speed:140,size:2.6});
+    float(fx,x,y-18,'Over the top!','#ffe27a',14);
+    break;
    case 'frozen':
     ring(fx,x,y,{to:30,color:'#8fe9ff',life:420});
     float(fx,x,y-20,'Frozen!','#9ff0ff',13);
@@ -483,8 +532,88 @@ function groundMarker(ctx,x,y,radius,color,progress){
  ctx.restore();
 }
 
+// A flying friend bubble: avatar, life, and the ice shield that covers its
+// lower half. The top stays open, which is where a descending snowball lands.
+// Knocked-out friends show a respawn countdown instead of the bubble.
+function drawFriendBubble(ctx,object,time,sprites){
+ const {x,y}=object,radius=object.radius||18;
+ const name=object.name||'Friend';
+ const photo=object.userId?sprites[object.userId]:null;
+ if(object.down){
+  const span=Math.max(1,(object.respawnAt||0)-(object.downAt||0));
+  const left=clamp(((object.respawnAt||0)-time)/span,0,1);
+  ctx.save();
+  ctx.globalAlpha=.34;
+  ctx.fillStyle='#cfe2ff';ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();
+  ctx.globalAlpha=1;
+  ctx.strokeStyle='rgba(159,240,255,.85)';ctx.lineWidth=2.4;
+  ctx.beginPath();ctx.arc(x,y,radius+5,-Math.PI/2,-Math.PI/2+TAU*left);ctx.stroke();
+  ctx.fillStyle='rgba(214,240,255,.9)';ctx.font='700 11px system-ui,sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText('z',x,y+1);
+  ctx.restore();
+  return;
+ }
+ const charging=object.windupUntil&&object.windupUntil>time;
+ const pulse=.5+.5*Math.sin(time/220);
+ const hit=object.shieldHitAt&&time-object.shieldHitAt<220;
+ ctx.save();
+ if(charging){
+  // The ring fills over the whole six-second charge, so a friend that is
+  // nearly ready is obvious and worth interrupting.
+  const span=Math.max(1,(object.windupUntil||0)-(object.chargeAt||0));
+  const charge=clamp(((time-(object.chargeAt||0))/span),0,1);
+  ctx.strokeStyle='rgba(255,196,140,.9)';ctx.lineWidth=2.6;
+  ctx.beginPath();ctx.arc(x,y,radius+10,-Math.PI/2,-Math.PI/2+TAU*charge);ctx.stroke();
+  ctx.strokeStyle='rgba(255,196,140,.24)';ctx.lineWidth=1.4;
+  ctx.beginPath();ctx.arc(x,y,radius+10,0,TAU);ctx.stroke();
+ }
+ ctx.strokeStyle=`rgba(255,226,122,${.45+.35*pulse})`;ctx.lineWidth=1.8;
+ ctx.beginPath();ctx.arc(x,y,radius+3+pulse*2,0,TAU);ctx.stroke();
+ const face=ctx.createRadialGradient(x-6,y-7,2,x,y,radius);
+ face.addColorStop(0,'#fff6d6');face.addColorStop(1,'#e0a83f');
+ ctx.fillStyle=face;ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();
+ ctx.save();
+ ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.clip();
+ if(photo?.naturalWidth&&photo?.naturalHeight)sprite(ctx,photo,x,y,radius*2);
+ else{
+  ctx.fillStyle='#3a2a10';ctx.font='700 15px system-ui,sans-serif';
+  ctx.textAlign='center';ctx.textBaseline='middle';
+  ctx.fillText(name.slice(0,1).toUpperCase(),x,y+1);
+ }
+ ctx.restore();
+ // Ice shield: covers the lower arc, open at the top.
+ if(object.shield>0){
+  ctx.save();
+  ctx.strokeStyle=hit?'#ffffff':'rgba(150,232,255,.92)';
+  ctx.lineWidth=5;
+  ctx.lineCap='round';
+  ctx.beginPath();
+  ctx.arc(x,y,radius+5,Math.PI*.12,Math.PI*.88);
+  ctx.stroke();
+  ctx.strokeStyle='rgba(255,255,255,.55)';ctx.lineWidth=1.6;
+  ctx.beginPath();ctx.arc(x,y,radius+5,Math.PI*.12,Math.PI*.88);ctx.stroke();
+  ctx.fillStyle='rgba(120,214,255,.16)';
+  ctx.beginPath();ctx.arc(x,y,radius+3,Math.PI*.12,Math.PI*.88);ctx.closePath();ctx.fill();
+  // Remaining shield hits shown as pips under the bubble.
+  for(let i=0;i<Math.max(0,object.maxShield||0);i+=1){
+   ctx.fillStyle=i<object.shield?'#9ff0ff':'rgba(120,160,200,.45)';
+   ctx.beginPath();ctx.arc(x+(i-(object.maxShield-1)/2)*7,y+radius+11,2.2,0,TAU);ctx.fill();
+  }
+  ctx.restore();
+ }
+ // Remaining life as small hearts-as-dots above the bubble.
+ const maxHp=Math.max(1,object.maxHp||object.hp||1);
+ for(let i=0;i<maxHp;i+=1){
+  ctx.fillStyle=i<(object.hp||0)?'#ffd0d0':'rgba(160,190,220,.4)';
+  ctx.beginPath();ctx.arc(x+(i-(maxHp-1)/2)*6,y-radius-9,1.9,0,TAU);ctx.fill();
+ }
+ ctx.restore();
+}
+
 export function drawObject(ctx,object,time,sprites={}){
  const {x,y}=object;
+ if(object.kind==='friend'){drawFriendBubble(ctx,object,time,sprites);return;}
  if(object.kind==='crate'){
   if(object.foot!=null)contactShadow(ctx,x,object.foot,object.radius);
   const span=Math.max(1,(object.expiresAt||0)-(object.spawnedAt||0));
@@ -518,15 +647,19 @@ export function drawObject(ctx,object,time,sprites={}){
  }
  if(object.kind==='bolt'){
   const charge=clamp((time-object.dropAt)/Math.max(1,object.launchAt-object.dropAt),0,1);
-  groundMarker(ctx,object.targetX,object.targetY,16,'rgba(255,170,120,.7)',charge);
+  // Friend snowballs are cold white; enemy projectiles glow warm.
+  const friendly=object.source==='friend';
+  groundMarker(ctx,object.targetX,object.targetY,16,
+   friendly?'rgba(150,232,255,.7)':'rgba(255,170,120,.7)',charge);
   if(time<object.launchAt){
    const pulse=.5+.5*Math.sin(time/70);
-   ctx.fillStyle=`rgba(255,180,120,${.5+.4*pulse})`;
+   ctx.fillStyle=friendly?`rgba(200,244,255,${.5+.4*pulse})`:`rgba(255,180,120,${.5+.4*pulse})`;
    ctx.beginPath();ctx.arc(x,y,object.radius*.7+pulse*3,0,TAU);ctx.fill();
   } else {
-   ctx.strokeStyle='rgba(255,200,150,.5)';ctx.lineWidth=3;
+   ctx.strokeStyle=friendly?'rgba(160,230,255,.5)':'rgba(255,200,150,.5)';ctx.lineWidth=3;
    ctx.beginPath();ctx.moveTo(object.startX,object.startY);ctx.lineTo(x,y);ctx.stroke();
-   ctx.fillStyle='#ffe1b8';ctx.beginPath();ctx.arc(x,y,object.radius*.6,0,TAU);ctx.fill();
+   ctx.fillStyle=friendly?'#e8fbff':'#ffe1b8';
+   ctx.beginPath();ctx.arc(x,y,object.radius*.6,0,TAU);ctx.fill();
   }
   return;
  }
@@ -604,18 +737,23 @@ function drawLauncher(ctx,state,sprites,pull,kick,still){
  const {x,y}=SLING_ORIGIN;
  const id=state.weapon,tint=state.weaponDef.tint;
  const direct=!!pull?.direct;
- const pouch=pouchPoint(pull);
+ const pouch=pouchPoint(pull,state.version);
  const dx=direct?0:pouch.x-x;
  const dy=direct?0:pouch.y-y;
  // Armed weapons aim at the finger, or straight up the field when idle, so
  // the barrel, the hands and the recoil all point where the shot will go.
  const aim=direct?{x:pull.x-x,y:pull.y-y}:(state.weaponDef?.charge?null:{x:0,y:-220});
  const pilot=sprites.models?.pilot('pilot'+id,state.time,still?0:state.time,dx,dy,kick>0,kick,id,aim);
- if(pilot)ctx.drawImage(pilot,x-155,y-36,240,144);
- else sprite(ctx,sprites.explorer,x-73,y+49,119);
+ // The pilot stands right beside the sling, so the fork is drawn first and the
+ // pilot leans in front of it: the hands on the handle and the pulled pouch
+ // stay visible instead of hiding behind the frame.
+ const onTop=id==='slingshot'&&!!pilot;
+ if(pilot&&!onTop)ctx.drawImage(pilot,x-155,y-36,240,144);
+ if(!pilot&&!onTop)sprite(ctx,sprites.explorer,x-73,y+49,119);
  ctx.save();ctx.translate(x,y);
  if(id==='slingshot'){
   sprite(ctx,sprites.fork,0,30,122);
+  if(onTop)ctx.drawImage(pilot,-155,-36,240,144);
   for(const side of [-1,1]){
    ctx.beginPath();ctx.moveTo(side*47,-17);ctx.lineTo(dx,dy+kick*6);
    ctx.strokeStyle='#261d24';ctx.lineWidth=6;ctx.stroke();
@@ -662,11 +800,13 @@ function drawLauncher(ctx,state,sprites,pull,kick,still){
  ctx.restore();
 }
 
-// Where the pouch (and the ball resting in it) sits for a pull. The draw
-// length is capped at the same radius the arc saturates at, so the band, the
-// pouch and the strength readout all stop at the same point.
-export function pouchPoint(pull){
+// Where the pouch (and the ball resting in it) sits for a pull. Rules v5 uses
+// the original pouch: the ball sits exactly at the pulled vector, the same
+// value the arc and the flight read. Earlier rules cap the draw length at the
+// radius their arc saturates at.
+export function pouchPoint(pull,version=4){
  const x=Number(pull?.x)||0,y=Math.max(0,Number(pull?.y)||0);
+ if(version>=5)return {x:SLING_ORIGIN.x+clamp(x,-PULL_X,PULL_X),y:SLING_ORIGIN.y+Math.min(PULL_Y,y)};
  const length=Math.hypot(x,y);
  const scale=length>PULL_MAX?PULL_MAX/length:1;
  return {x:SLING_ORIGIN.x+x*scale,y:SLING_ORIGIN.y+y*scale};
@@ -676,7 +816,9 @@ export function drawAim(ctx,state,pull,heldMs=0){
  if(!pull)return false;
  const def=state.weaponDef||{};
  const direct=!!pull.direct;
- if(!direct&&(state.version>=4?Math.hypot(Number(pull.x)||0,Number(pull.y)||0):pull.y)<14)return false;
+ const classic=state.version>=5;
+ const drawn=classic?Math.max(0,Math.min(PULL_Y,Number(pull.y)||0)):Math.hypot(Number(pull.x)||0,Number(pull.y)||0);
+ if(!direct&&(classic?drawn:state.version>=4?drawn:(Number(pull.y)||0))<(classic?PULL_MIN:14))return false;
  const aim=aimPath(state,pull,heldMs);
  const points=aim.points;
  if(!points?.length)return false;
@@ -726,11 +868,21 @@ export function drawAim(ctx,state,pull,heldMs=0){
   ctx.beginPath();ctx.arc(point.x,point.y,2.4,0,TAU);ctx.fill();
  }
  const tint=aim.power.charge>=.66?'#ffe27a':aim.power.charge>=.28?'#9ff0ff':'#ffffff';
- const pouch=pouchPoint(pull);
+ const pouch=pouchPoint(pull,state.version);
  ctx.strokeStyle='rgba(255,226,122,.4)';ctx.lineWidth=1.4;
  ctx.setLineDash?.([2,5]);
  ctx.beginPath();ctx.moveTo(pouch.x,pouch.y);ctx.lineTo(points[0].x,points[0].y);ctx.stroke();
  ctx.setLineDash?.([]);
+ // Where a lob drops through the enemy line, so a high arc reads as a target
+ // rather than a miss. Earlier rules never showed this.
+ if(classic){
+  const drop=descendingCrossing(points,STOP_Y-4);
+  if(drop){
+   ctx.strokeStyle='rgba(255,226,122,.8)';ctx.lineWidth=1.8;
+   ctx.beginPath();ctx.ellipse(drop.x,drop.y+4,13,5,0,0,TAU);ctx.stroke();
+   ctx.beginPath();ctx.moveTo(drop.x,drop.y-7);ctx.lineTo(drop.x,drop.y+1);ctx.stroke();
+  }
+ }
  const last=points[points.length-1]||points[0];
  ctx.strokeStyle=tint;ctx.lineWidth=2.4;
  ctx.beginPath();ctx.arc(last.x,last.y,9+aim.power.charge*8,0,TAU);ctx.stroke();
@@ -738,6 +890,16 @@ export function drawAim(ctx,state,pull,heldMs=0){
  ctx.beginPath();ctx.arc(pouch.x,pouch.y,Math.max(4,(def.charge?aim.power.radius:11)*.78),0,TAU);ctx.fill();
  ctx.restore();
  return true;
+}
+
+// The first point of the arc that is on its way down through `y`.
+export function descendingCrossing(points,y){
+ if(!Array.isArray(points))return null;
+ for(let index=1;index<points.length;index+=1){
+  const point=points[index],previous=points[index-1];
+  if(point.y>=y&&previous.y<y&&point.y>=previous.y)return point;
+ }
+ return null;
 }
 
 function drawBackground(ctx,sprites,mx,my){

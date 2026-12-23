@@ -8,8 +8,9 @@ import {
  canRetreat,equipWeapon,createRun,eventsSince,fire,retreat,runSummary,tick,weaponStatus,
 } from '../lib/frostSiegeEngine.js';
 import {buildRunPayload,newRunId,STEP_MS} from '../lib/frostSiegeReplay.js';
-import {advanceFx,applyEvents,createFx,drawScene,pointerPull,screenToField,VIEW} from '../lib/frostSiegeView.js';
+import {advanceFx,applyEvents,createFx,drawScene,pointerPull,screenToField,VIEW,CLASSIC_PULL} from '../lib/frostSiegeView.js';
 import {BARRICADE_MAX,WEAPONS,RUN_LIMIT_MS} from '../lib/frostSiegeDefs.js';
+import {PULL_MIN} from '../lib/frostSiegeEngine.js';
 import {buzz} from '../lib/snowFeedback.js';
 import background from '../assets/snowball/winter-background.webp';
 import crateArt from '../assets/snowball/blast-crate.webp';
@@ -284,7 +285,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
  function readPointer(event,drag){
   const state=runRef.current,view=viewRef.current;
   if(state.weaponDef.charge){
-   const pull=pointerPull(event.clientX-drag.x,event.clientY-drag.y,view.scale);
+   const pull=pointerPull(event.clientX-drag.x,event.clientY-drag.y,view.scale,state.version>=5?CLASSIC_PULL:null);
    return {x:Math.round(pull.x*10)/10,y:Math.round(pull.y*10)/10};
   }
   const rect=canvasRef.current.getBoundingClientRect();
@@ -312,7 +313,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   const state=runRef.current,pull=play.pull;
   if(pull&&state.weaponDef.kind!=='rapid'){
    if(pull.direct)play.pending={...pull,heldMs:0};
-   else if(state.version>=4?Math.hypot(pull.x,pull.y)>=MIN_PULL:pull.y>=MIN_PULL){
+   else if(state.version>=5?pull.y>=PULL_MIN:state.version>=4?Math.hypot(pull.x,pull.y)>=MIN_PULL:pull.y>=MIN_PULL){
     play.pending={...pull,heldMs:Math.min(3600,state.time-drag.at)};
    }
   }
@@ -343,7 +344,7 @@ export default function FrostSiegePlay({level,weapon,seed,people,settings,onFini
   play.pending={retreat:true};
  }
  const waveText=hud.endless?`Wave ${hud.wave} · ${Math.floor(hud.remaining/60)}:${String(hud.remaining%60).padStart(2,'0')}`:`Wave ${Math.min(hud.wave,hud.waveCount||hud.wave)} / ${hud.waveCount}`;
- const hint=hud.weapon.charge?'Pull back and release':hud.weapon.kind==='rapid'?'Hold and slide to aim':hud.weapon.kind==='nuke'?'Use the detonate button':'Tap a target, slide to adjust';
+ const hint=hud.weapon.charge?'Pull down to lob, sideways to steer':hud.weapon.kind==='rapid'?'Hold and slide to aim':hud.weapon.kind==='nuke'?'Use the detonate button':'Tap a target, slide to adjust';
  return <div className="frost-play" ref={wrapRef}>
   <canvas ref={canvasRef} className="frost-canvas" data-testid="frost-canvas"
    aria-label={`Frost Siege level ${level}. ${hud.weapon.name}. ${hint}.`}

@@ -44,29 +44,56 @@ it('keeps both the grip and pouch aligned through the SVG and pilot transforms',
  }
 });
 
-it('keeps both hands on the weapon through every aim angle and recoil',async()=>{
- const {weaponPose,ARSENAL,pilotRoot}=await import('./slingAnchors.js');
- // Pilot-local (atlas) coordinates to field offsets, the inverse of pilotPoint.
- const field=(u,v)=>({x:pilotRoot.x+u*pilotRoot.scale,y:pilotRoot.y-v*pilotRoot.scale});
- const shoulder=field(217,-146);
- const reach=2*145*pilotRoot.scale;
- expect(Math.hypot(shoulder.x,shoulder.y-62)).toBeLessThan(reach+3);
+it('reaches every hand anchor with fixed bones instead of stretching an arm',async()=>{
+ const {weaponPose,ARSENAL,SHOULDERS,BONES,solveArm,pilotPoint,REACH}=await import('./slingAnchors.js');
+ // The pilot is authored in atlas space (u right, v down); three.js uses y = -v.
+ const socket=which=>{
+  const point=which==='near'?SHOULDERS.near:SHOULDERS.far;
+  return {x:point.x,y:-point.y,z:point.z};
+ };
+ const length=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y,a.z-b.z);
+ // A normal arm: both bones together stay well under the character's height.
+ expect(REACH).toBeGreaterThan(140);
+ expect(REACH).toBeLessThan(190);
  for(const id of Object.keys(ARSENAL)){
   for(const aim of [{x:0,y:-220},{x:150,y:60},{x:-150,y:60},{x:0,y:40}]){
-   const pose=weaponPose(id,aim,0);
-   const span=Math.hypot(pose.fore.x-pose.grip.x,pose.fore.y-pose.grip.y);
-   // The support hand stays a fixed distance from the grip, in front of it.
-   expect(span).toBeCloseTo(Math.hypot(ARSENAL[id].fore.x,ARSENAL[id].fore.y),5);
-   expect(span).toBeGreaterThan(18);
-   // Both gloves stay within the pilot's arm reach.
-   for(const hand of [pose.grip,pose.fore]){
-    expect(Math.hypot(hand.x-shoulder.x,hand.y-shoulder.y)).toBeLessThan(reach+14);
+   for(const kick of [0,1]){
+    const pose=weaponPose(id,aim,kick);
+    const span=Math.hypot(pose.fore.x-pose.grip.x,pose.fore.y-pose.grip.y);
+    // The support hand stays a fixed distance from the grip, in front of it.
+    expect(span).toBeCloseTo(Math.hypot(ARSENAL[id].fore.x,ARSENAL[id].fore.y),5);
+    expect(span).toBeGreaterThan(18);
+    // Both gloves sit on the weapon and both arms reach them, bent at the elbow.
+    for(const [which,hand,z,side] of [['near',pose.grip,40,1],['far',pose.fore,26,-1]]){
+     const [u,v]=pilotPoint(hand.x,hand.y);
+     const anchor={x:u,y:v,z};
+     const shoulder=socket(which);
+     expect(length(shoulder,anchor)).toBeLessThan(REACH-1);
+     const solved=solveArm(shoulder,anchor,side);
+     expect(solved.clamped).toBe(false);
+     expect(length(shoulder,solved.elbow)).toBeCloseTo(BONES.upper,5);
+     expect(length(solved.elbow,solved.hand)).toBeCloseTo(BONES.fore,5);
+     expect(length(solved.hand,anchor)).toBeCloseTo(0,6);
+     // The elbow sits off the straight line, so the arm reads as bent.
+     const chord={x:anchor.x-shoulder.x,y:anchor.y-shoulder.y,z:anchor.z-shoulder.z};
+     const t=((solved.elbow.x-shoulder.x)*chord.x+(solved.elbow.y-shoulder.y)*chord.y
+      +(solved.elbow.z-shoulder.z)*chord.z)/(chord.x**2+chord.y**2+chord.z**2);
+     const nearest={x:shoulder.x+chord.x*t,y:shoulder.y+chord.y*t,z:shoulder.z+chord.z*t};
+     expect(t).toBeGreaterThan(.05);
+     expect(length(solved.elbow,nearest)).toBeGreaterThan(5);
+    }
    }
-   // The barrel swings toward the aim point and stays ahead of the grip.
+   const pose=weaponPose(id,aim,0);
+   // The barrel stays ahead of the grip and swings toward the side being aimed.
    expect(pose.muzzle.y).toBeLessThan(pose.grip.y-30);
-   if(aim.x>80)expect(pose.muzzle.x).toBeGreaterThan(pose.grip.x+8);
-   if(aim.x<-80)expect(pose.muzzle.x).toBeLessThan(pose.grip.x-8);
-   if(aim.x===0)expect(pose.muzzle.x).toBeCloseTo(pose.grip.x,5);
+   const barrel={x:pose.muzzle.x-pose.grip.x,y:pose.muzzle.y-pose.grip.y};
+   const barrelLength=Math.hypot(barrel.x,barrel.y);
+   expect(barrelLength).toBeCloseTo(Math.hypot(ARSENAL[id].muzzle.x,ARSENAL[id].muzzle.y),5);
+   expect(barrel.x/barrelLength).toBeCloseTo(Math.sin(pose.angle),6);
+   expect(barrel.y/barrelLength).toBeCloseTo(-Math.cos(pose.angle),6);
+   if(aim.x>80)expect(pose.angle).toBeGreaterThan(.2);
+   if(aim.x<-80)expect(pose.angle).toBeLessThan(-.2);
+   if(!aim.x)expect(Math.abs(pose.angle)).toBeLessThan(.3);
    expect(Math.abs(pose.angle)).toBeLessThanOrEqual(ARSENAL[id].swing+.001);
   }
   // Recoil pushes the weapon back toward the shoulder and pitches the muzzle up.
