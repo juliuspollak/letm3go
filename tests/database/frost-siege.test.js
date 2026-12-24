@@ -243,6 +243,217 @@ it('resets one player back to level one without touching anyone else',async()=>{
   delete from auth.users where id in('${owner}','${other}')`);
 },30000);
 
+// Rivalry and knockout alerts (20261225090000). A verified commit records the
+// friend bubbles it knocked out, tells only friends and household members once
+// per half hour, and resets clear the player's own knockouts.
+const pair={ann:'ab000001-0000-4000-8000-000000000001',bob:'ab000002-0000-4000-8000-000000000002',
+ carol:'ab000003-0000-4000-8000-000000000003',eve:'ab000004-0000-4000-8000-000000000004'};
+async function register(entries){
+ const ids=entries.map(([id])=>`'${id}'`).join(',');
+ await db.exec(`reset role;delete from auth.users where id in(${ids});insert into auth.users(id) values ${entries.map(([id])=>`('${id}')`).join(',')} on conflict(id) do nothing;`);
+ for(const [id,display] of entries)
+  await db.exec(`reset role;insert into public.profiles(id,display_name) values('${id}','${display}')
+   on conflict(id) do update set display_name=excluded.display_name;`);
+}
+async function befriend(first,second){
+ const code=(await as('authenticated',first,'select public.create_friend_invite() as code')).rows[0].code;
+ await as('authenticated',second,`select public.accept_friend_invite('${code}')`);
+}
+async function reserve(owner){
+ const state=(await as('authenticated',owner,`select public.frost_sync('${a}') as state`)).rows[0].state;
+ const ticket=state.tickets[0];
+ await db.exec(`reset role;update public.frost_tickets set issued=now()-interval '14 days' where id='${ticket.id}'`);
+ return ticket;
+}
+const revisionOf=async owner=>(await as('authenticated',owner,'select public.frost_profile_state() as s')).rows[0].s.profile.revision;
+let finished=0;
+// Each verified run finishes ten seconds after the previous one, so the
+// no-overlapping-runs check never rejects a test sequence.
+const finishedAt=()=>`now()-interval '${1200-(finished+=1)*10} seconds'`;
+const combatProfile=()=>({...progress(),achievements:{},arsenal:{},combo:0});
+async function verified(owner,runRow,revision){
+ const rev=revision===undefined?await revisionOf(owner):revision;
+ return (await as('service_role','',
+  `select public.frost_verified_commit('${owner}',${q(runRow)},${rev},${q(combatProfile())},${q(periods)},${finishedAt()}) as result`)).rows[0].result;
+}
+async function knock(owner,knockouts){
+ const ticket=await reserve(owner);
+ return verified(owner,run(ticket.id,{seed:ticket.seed,earned:120,knockouts}));
+}
+const inboxOf=async user=>(await as('authenticated',user,
+ "select id,kind,title,body,route,actor_id,read_at from public.notifications where recipient_id='"+user+"' order by id")).rows;
+const knockoutsOf=async()=>{await db.exec('reset role');return (await db.query('select attacker,victim,count,notify_base from public.frost_knockouts order by attacker,victim')).rows;};
+// Active accounts can read their own inbox; deleting accounts are hidden by RLS,
+// so a count from the service side proves nothing was delivered.
+const alertCount=async user=>{await db.exec('reset role');return (await db.query(
+ "select count(*)::int as n from public.notifications where recipient_id='"+user+"' and kind='snowball'")).rows[0].n;};
+const rivalsOf=async user=>(await as('authenticated',user,`select public.frost_sync('${a}') as state`)).rows[0].state.rivals;
+const setFrost=async(user,on)=>as('authenticated',user,
+ `insert into public.notification_settings(user_id,frost_combat) values('${user}',${on})
+  on conflict(user_id) do update set frost_combat=excluded.frost_combat,updated_at=now()`);
+
+it('records friend knockouts once, groups repeats into one alert and never notifies twice',async()=>{
+ await register([[pair.ann,'Ann'],[pair.bob,'Bob'],[pair.carol,'Carol']]);
+ await befriend(pair.ann,pair.bob);
+ // Strangers, the attacker and junk entries are ignored; the friend is counted.
+ const first=await knock(pair.ann,[{userId:pair.bob,count:2},{userId:pair.carol,count:1},{userId:pair.ann,count:1},
+  {userId:'not-a-uuid',count:5},null,'nope']);
+ expect(first).toMatchObject({duplicate:false,conflict:false});
+ expect(await knockoutsOf()).toEqual([{attacker:pair.ann,victim:pair.bob,count:2,notify_base:0}]);
+ const alerts=await inboxOf(pair.bob);
+ expect(alerts).toHaveLength(1);
+ expect(alerts[0]).toMatchObject({kind:'snowball',title:'Frost Siege knockout! ❄️',actor_id:pair.ann,route:{screen:'frost'},read_at:null});
+ expect(alerts[0].body).toBe('Ann knocked out your bubble ×2 in Frost Siege. Tap ❄ Play and hit back!');
+ expect(await inboxOf(pair.carol)).toEqual([]);
+ expect(await inboxOf(pair.ann)).toEqual([]);
+ // A second run inside the half hour updates that one alert, and posting the
+ // very same run again changes nothing at all.
+ const ticket=await reserve(pair.ann);
+ const runRow=()=>run(ticket.id,{seed:ticket.seed,earned:120,knockouts:[{userId:pair.bob,count:2}]});
+ const rev=await revisionOf(pair.ann);
+ expect(await verified(pair.ann,runRow(),rev)).toMatchObject({duplicate:false,conflict:false});
+ const grouped=await inboxOf(pair.bob);
+ expect(grouped).toHaveLength(1);
+ expect(grouped[0].id).toBe(alerts[0].id);
+ expect(grouped[0].body).toBe('Ann knocked out your bubble ×4 in Frost Siege. Tap ❄ Play and hit back!');
+ const repeat=await verified(pair.ann,runRow(),rev);
+ expect(repeat).toMatchObject({duplicate:true});
+ expect((await inboxOf(pair.bob))[0]).toEqual(grouped[0]);
+ expect((await knockoutsOf())[0]).toEqual({attacker:pair.ann,victim:pair.bob,count:4,notify_base:0});
+ // More knockouts still inside the window grow the same alert.
+ await knock(pair.ann,[{userId:pair.bob,count:3}]);
+ const grown=await inboxOf(pair.bob);
+ expect(grown).toHaveLength(1);
+ expect(grown[0].body).toBe('Ann knocked out your bubble ×7 in Frost Siege. Tap ❄ Play and hit back!');
+ expect((await knockoutsOf())[0].count).toBe(7);
+ // Once the recipient has read it, further knockouts inside the cooldown send
+ // nothing new (rate limit) but are still counted.
+ await as('authenticated',pair.bob,'select public.mark_notifications_read()');
+ await knock(pair.ann,[{userId:pair.bob,count:1}]);
+ expect((await inboxOf(pair.bob)).filter(row=>!row.read_at)).toEqual([]);
+ expect((await knockoutsOf())[0].count).toBe(8);
+ // After the cooldown a fresh alert covers what the last one never reported.
+ await db.exec(`reset role;update public.frost_knockouts set notified_at=now()-interval '45 minutes' where attacker='${pair.ann}' and victim='${pair.bob}'`);
+ await knock(pair.ann,[{userId:pair.bob,count:2}]);
+ const later=(await inboxOf(pair.bob)).filter(row=>!row.read_at);
+ expect(later).toHaveLength(1);
+ expect(later[0].id).not.toBe(alerts[0].id);
+ expect(later[0].body).toBe('Ann knocked out your bubble ×3 in Frost Siege. Tap ❄ Play and hit back!');
+ expect((await knockoutsOf())[0]).toEqual({attacker:pair.ann,victim:pair.bob,count:10,notify_base:7});
+ await db.exec(`reset role;delete from auth.users where id in('${pair.ann}','${pair.bob}','${pair.carol}')`);
+},30000);
+
+it('only tells current friends and household members who want Frost alerts',async()=>{
+ await register([[pair.ann,'Ann'],[pair.bob,'Bob'],[pair.carol,'Carol'],[pair.eve,'Eve']]);
+ // Ann and Bob share a household; Ann and Eve are mutual friends; Carol is a stranger.
+ await as('authenticated',pair.ann,"select * from public.create_household('Rivals')");
+ const home=(await as('authenticated',pair.ann,'select public.invite_to_household() as code')).rows[0].code;
+ await as('authenticated',pair.bob,`select * from public.accept_household_invitation('${home}')`);
+ await befriend(pair.ann,pair.eve);
+ // Eve switches Frost alerts off.
+ await setFrost(pair.eve,false);
+ expect(await knock(pair.ann,[{userId:pair.bob,count:1},{userId:pair.carol,count:2},{userId:pair.eve,count:3}]))
+  .toMatchObject({duplicate:false,conflict:false});
+ expect(await knockoutsOf()).toEqual([
+  {attacker:pair.ann,victim:pair.bob,count:1,notify_base:0},
+  {attacker:pair.ann,victim:pair.eve,count:3,notify_base:0}]);
+ expect((await inboxOf(pair.bob)).map(row=>row.body))
+  .toEqual(['Ann knocked out your bubble in Frost Siege. Tap ❄ Play and hit back!']);
+ expect(await inboxOf(pair.carol)).toEqual([]);
+ expect(await inboxOf(pair.eve)).toEqual([]);
+ // Turning alerts back on delivers the next knockout, covering the earlier one.
+ await setFrost(pair.eve,true);
+ await knock(pair.ann,[{userId:pair.eve,count:1}]);
+ const eveAlerts=await inboxOf(pair.eve);
+ expect(eveAlerts).toHaveLength(1);
+ expect(eveAlerts[0]).toMatchObject({kind:'snowball',actor_id:pair.ann,route:{screen:'frost'}});
+ expect(eveAlerts[0].body).toBe('Ann knocked out your bubble ×4 in Frost Siege. Tap ❄ Play and hit back!');
+ // An account on its way out is neither counted nor told.
+ await db.exec(`reset role;insert into public.account_deletion_requests(owner_id) values('${pair.eve}')`);
+ await knock(pair.ann,[{userId:pair.eve,count:5}]);
+ expect((await knockoutsOf()).find(row=>row.victim===pair.eve).count).toBe(4);
+ expect(await alertCount(pair.eve)).toBe(1);
+ await db.exec(`reset role;delete from public.account_deletion_requests where owner_id='${pair.eve}'`);
+ // A friend who mutes alerts still has knockouts counted but gets no update.
+ await setFrost(pair.bob,false);
+ await knock(pair.ann,[{userId:pair.bob,count:2}]);
+ expect((await knockoutsOf()).find(row=>row.victim===pair.bob).count).toBe(3);
+ expect((await inboxOf(pair.bob))[0].body)
+  .toBe('Ann knocked out your bubble in Frost Siege. Tap ❄ Play and hit back!');
+ // Recording knockouts is service-side only.
+ await expect(as('authenticated',pair.ann,
+  `select public.frost_knockouts_record('${pair.ann}','[{"userId":"${pair.bob}","count":50}]'::jsonb)`)).rejects.toThrow(/permission denied/);
+ await db.exec(`reset role;delete from auth.users where id in('${pair.ann}','${pair.bob}','${pair.carol}','${pair.eve}')`);
+},30000);
+
+it('caps knockout alerts per recipient each hour but keeps counting',async()=>{
+ await register([[pair.ann,'Ann'],[pair.bob,'Bob']]);
+ await befriend(pair.ann,pair.bob);
+ await knock(pair.ann,[{userId:pair.bob,count:1}]);
+ await db.exec(`reset role;update public.frost_knockouts set notified_at=now()-interval '45 minutes' where attacker='${pair.ann}' and victim='${pair.bob}'`);
+ await db.exec(`reset role;insert into public.notifications(event_key,recipient_id,actor_id,kind,title,body,route)
+  select 'frost-cap-'||n,'${pair.bob}','${pair.ann}','snowball','Cap','Cap','{}'::jsonb from generate_series(1,9) n`);
+ await knock(pair.ann,[{userId:pair.bob,count:1}]);
+ expect((await inboxOf(pair.bob)).filter(row=>row.title==='Frost Siege knockout! ❄️')).toHaveLength(1);
+ expect((await knockoutsOf())[0]).toMatchObject({count:2,notify_base:0});
+ // Once the hour's quota frees up the next knockout is reported again.
+ await db.exec(`reset role;delete from public.notifications where event_key like 'frost-cap-%'`);
+ await knock(pair.ann,[{userId:pair.bob,count:1}]);
+ const alerts=(await inboxOf(pair.bob)).filter(row=>row.title==='Frost Siege knockout! ❄️');
+ expect(alerts).toHaveLength(2);
+ expect(alerts[1].body).toBe('Ann knocked out your bubble ×2 in Frost Siege. Tap ❄ Play and hit back!');
+ expect((await knockoutsOf())[0]).toMatchObject({count:3,notify_base:1});
+ await db.exec(`reset role;delete from auth.users where id in('${pair.ann}','${pair.bob}')`);
+},30000);
+
+it('reports compact rivalry stats, hides former friends and resets only the player',async()=>{
+ await register([[pair.ann,'Ann'],[pair.bob,'Bob'],[pair.carol,'Carol'],[pair.eve,'Eve']]);
+ // Ann-Bob and Ann-Eve are friends; Ann and Carol share a household.
+ await befriend(pair.ann,pair.bob);
+ await befriend(pair.ann,pair.eve);
+ await as('authenticated',pair.ann,"select * from public.create_household('Rivals')");
+ const home=(await as('authenticated',pair.ann,'select public.invite_to_household() as code')).rows[0].code;
+ await as('authenticated',pair.carol,`select * from public.accept_household_invitation('${home}')`);
+ // Trade knockouts in both directions.
+ await knock(pair.ann,[{userId:pair.bob,count:3},{userId:pair.eve,count:4}]);
+ await knock(pair.bob,[{userId:pair.ann,count:1}]);
+ await knock(pair.carol,[{userId:pair.ann,count:2}]);
+ await knock(pair.eve,[{userId:pair.ann,count:5}]);
+ // Ann sees every current rival, most contested first.
+ expect(await rivalsOf(pair.ann)).toEqual([
+  {userId:pair.eve,name:'Eve',wins:4,losses:5},
+  {userId:pair.bob,name:'Bob',wins:3,losses:1},
+  {userId:pair.carol,name:'Carol',wins:0,losses:2}]);
+ // The other side sees the same contests mirrored; strangers stay out.
+ expect(await rivalsOf(pair.bob)).toEqual([{userId:pair.ann,name:'Ann',wins:1,losses:3}]);
+ expect(await rivalsOf(pair.carol)).toEqual([{userId:pair.ann,name:'Ann',wins:2,losses:0}]);
+ // Unfriending hides the history on both sides without deleting it.
+ await as('authenticated',pair.ann,`select public.remove_friend('${pair.eve}')`);
+ expect((await rivalsOf(pair.ann)).map(row=>row.userId)).toEqual([pair.bob,pair.carol]);
+ expect((await rivalsOf(pair.eve)).map(row=>row.userId)).not.toContain(pair.ann);
+ expect((await knockoutsOf()).some(row=>row.attacker===pair.eve||row.victim===pair.eve)).toBe(true);
+ // Ann starts over: her own knockouts are cleared, everyone else's records
+ // and progression stay exactly as they were.
+ const bobBefore=(await as('authenticated',pair.bob,'select public.frost_profile_state() as s')).rows[0].s.profile;
+ const reset=(await as('authenticated',pair.ann,'select public.frost_reset() as out')).rows[0].out;
+ expect(reset.profile).toMatchObject({xp:0,highestLevel:0});
+ expect(reset.rivals).toEqual([
+  {userId:pair.carol,name:'Carol',wins:0,losses:2},
+  {userId:pair.bob,name:'Bob',wins:0,losses:1}]);
+ await db.exec('reset role');
+ expect((await db.query(`select attacker,victim,count from public.frost_knockouts where attacker='${pair.ann}'`)).rows)
+  .toEqual([]);
+ expect((await db.query(`select attacker,victim,count from public.frost_knockouts where victim='${pair.ann}' order by attacker`)).rows)
+  .toEqual([
+   {attacker:pair.bob,victim:pair.ann,count:1},
+   {attacker:pair.carol,victim:pair.ann,count:2},
+   {attacker:pair.eve,victim:pair.ann,count:5}]);
+ const bobAfter=(await as('authenticated',pair.bob,'select public.frost_profile_state() as s')).rows[0].s.profile;
+ expect(bobAfter).toEqual(bobBefore);
+ expect(bobAfter.xp).toBeGreaterThan(0);
+ expect(await rivalsOf(pair.bob)).toEqual([{userId:pair.ann,name:'Ann',wins:1,losses:0}]);
+ await db.exec(`reset role;delete from auth.users where id in('${pair.ann}','${pair.bob}','${pair.carol}','${pair.eve}')`);
+},30000);
 it('keeps personal saves private, revision checked and independent of family scores',async()=>{
  const owner='77777777-7777-4777-8777-777777777777';
  await db.exec(`reset role;insert into auth.users(id) values('${owner}')`);

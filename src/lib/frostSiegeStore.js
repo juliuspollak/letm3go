@@ -5,6 +5,7 @@ import {ALL_WEAPON_IDS,COUNTER_KEYS,COUNTER_MODES,WEAPON_IDS} from './frostSiege
 import {
  MAX_LEVEL,SYNC_BATCH_SIZE,MAX_RECENT,PROFILE_VERSION,applyRun,emptyProfile,zeroCounters,selectedWeapon,weaponSelectable,
 } from './frostSiegeProfile.js';
+import {sanitizeRivals} from './frostSiegeRivals.js';
 
 export const STORAGE_PREFIX='letm3go:frost-siege:v1:';
 
@@ -106,7 +107,8 @@ export function normalizeProfile(raw){
   levels:sanitizeLevels(raw.levels),
   counters:sanitizeCounters(raw.counters),
   periods:sanitizePeriods(raw.periods),
-  achievements,arsenal:raw.arsenal||{},combo:int(raw.combo,0,2e9),targets:raw.targets||[],tickets:Array.isArray(raw.tickets)?raw.tickets:[],
+  achievements,arsenal:raw.arsenal||{},combo:int(raw.combo,0,2e9),targets:raw.targets||[],
+  rivals:sanitizeRivals(raw.rivals),tickets:Array.isArray(raw.tickets)?raw.tickets:[],
   weapon:WEAPON_IDS.includes(raw.weapon)?raw.weapon:'slingshot',
   recent:(Array.isArray(raw.recent)?raw.recent:[]).filter(row=>row&&typeof row==='object').slice(0,MAX_RECENT),
   outbox,
@@ -174,6 +176,9 @@ export function adoptCloud(cloud,local){
   weapon:weaponSelectable(row,local?.weapon)?local.weapon:base.weapon,
   achievements:{...(row.achievements??local?.achievements??{})},arsenal:row.arsenal||{},combo:row.combo||0,
   tickets:cloud?.tickets??local.tickets??[],targets:cloud?.targets??local.targets??[],
+  // The rivalry list travels with the server snapshot. When a response does not
+  // carry it (a personal save, an older cached profile) the local copy stays.
+  rivals:cloud?.rivals!==undefined?sanitizeRivals(cloud.rivals):sanitizeRivals(local?.rivals),
   recent:[...(local?.recent||[])],
   settings:{...base.settings,...(local?.settings||{})},
   resetAt:iso(cloud?.resetAt)??iso(local?.resetAt),
@@ -198,7 +203,10 @@ function clearedProfile(local,{resetAt,base}={}){
   settings:{...emptyProfile().settings,...(local?.settings||{}),...(base?.settings||{})}};
  const next={...merged,pending:[],heldIds:[],retired:[],reservation:null,recent:[],outbox:[],
   device:local?.device||base?.device||null,resetAt:iso(resetAt)??iso(local?.resetAt),
-  tickets:[...(base?.tickets||[])],targets:[...(base?.targets?.length?base.targets:local?.targets||[])]};
+  tickets:[...(base?.tickets||[])],targets:[...(base?.targets?.length?base.targets:local?.targets||[])],
+  // A reset drops the cached rivalry list; the server's own answer (which keeps
+  // other players' records) arrives with the reset response or the next sync.
+  rivals:[...(base?.rivals||[])]};
  next.weapon=selectedWeapon(next);
  next.confirmed=snapshot(next);
  return next;
@@ -368,7 +376,7 @@ export async function syncFamily(local,api){
   // reservations and confirmed baseline only, so family verification never
   // overwrites personal progress.
   if(resetSince(current,cloud))return synced;
-  const {tickets,targets,retired,reservation,outbox,confirmed,revision}=synced;
-  return {...current,tickets,targets,retired,reservation,outbox,confirmed,revision};
+  const {tickets,targets,retired,reservation,outbox,confirmed,revision,rivals}=synced;
+  return {...current,tickets,targets,retired,reservation,outbox,confirmed,revision,rivals};
  };
 }

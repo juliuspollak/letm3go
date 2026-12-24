@@ -6,21 +6,19 @@ import {MAX_LEVEL,levelUnlocked,weaponUnlocked} from './profile.js';
 import {RUN_LIMIT_MS,WEAPON_IDS,ALL_WEAPON_IDS} from './defs.js';
 
 export const STEP_MS=40;
-// Rules version 7: supplies open only to the player's own shot (a blast or an
-// avalanche wrecks one), the supply picker reads the weapon in hand, emergency
-// drops reach a camp on its last heart or block, the Frost Nuke catches friend
-// bubbles, Overcharge carries into splash damage and friend bubbles, and its
-// window lasts fifteen seconds. Version 6 (three-weapon loadout, pressure-aware
-// supply drops, the shoot-to-detonate Frost Nuke) keeps its original rules, so
-// ticketed runs recorded by the v6 build still verify to the same result, and
-// versions 1-5 keep theirs.
-export const REPLAY_VERSION=7;
+// Rules version 8: every real friend keeps one bubble (by user id) and the rest
+// of the flight is filled with snow creatures, and the verified summary lists
+// the friend knockouts the submit function records for notifications and
+// rivalry. That changes what spawns where, so it is a new version; v7 and
+// earlier keep their original spawning, scoring and summary shape so ticketed
+// runs recorded by installed builds still verify to the same result.
+export const REPLAY_VERSION=8;
 // Rules that still carried the six-weapon arsenal.
 const LEGACY_ARSENAL_VERSION=5;
 // Rules that trimmed the loadout to the three weapons the app still ships.
 const THREE_WEAPON_VERSION=6;
 // Every rules version the submit function accepts, oldest first.
-export const SUPPORTED_VERSIONS=[1,2,3,4,LEGACY_ARSENAL_VERSION,THREE_WEAPON_VERSION,REPLAY_VERSION];
+export const SUPPORTED_VERSIONS=[1,2,3,4,LEGACY_ARSENAL_VERSION,THREE_WEAPON_VERSION,7,REPLAY_VERSION];
 export function supportedVersion(v){
  return SUPPORTED_VERSIONS.includes(v);
 }

@@ -8,6 +8,7 @@ What notifies whom (migration `20261123000000_notifications_and_pokes.sql`):
 | Staff reply, resolved or closed | the person who sent the feedback | same | yes |
 | Trail or segment submitted for review | every moderator (`moderators`) and admin | "Trails & segments to review" in the profile sheet; opens Map → Trails → Review | yes |
 | Poke (the **👋 Poke** button under a person on Home) | that friend or household member | 👋 banner | yes |
+| Frost Siege knockout (a verified run hitting a friend's bubble) | that friend or household member, while `notification_settings.frost_combat` is on | "… knocked out your bubble" in the inbox; opens ❄ Play | yes |
 
 Admins are moderators too: `is_moderator()` accepts either list.
 
@@ -17,7 +18,10 @@ One pipeline: an outbox in the database, drained by one Edge Function, which the
 database calls. The app never calls it.
 
 1. A trigger writes a row to `notifications` in the same transaction as the
-   feedback, message, status change, submission or poke.
+   feedback, message, status change, submission or poke. Frost Siege writes its
+   knockout alert from `frost_verified_commit` after the run has committed
+   (`20261225090000_frost_rivals.sql`), so a duplicate or rejected submission
+   returns before any row exists.
 2. **Immediately**: a statement trigger on `notifications`
    (`20261124000000_push_dispatch.sql`) makes one asynchronous `pg_net` request
    to `send-push-notifications`, authenticated with the worker secret. There's
@@ -44,6 +48,16 @@ Opening Feedback & Support marks feedback notifications read; opening Trails →
 Review marks review notifications read; a poke banner is read when dismissed.
 
 Pokes: friends or same household only, one per person per minute, 60 per hour.
+
+Frost Siege knockouts (`kind='snowball'`, route `{screen:'frost'}`): friends or
+same household only, recorded only by `frost_verified_commit` after a run
+commits, and skipped while the recipient's Frost Siege switch is off in Account &
+settings. While an unread alert from the same pair is younger than half an hour
+it absorbs new knockouts and its body updates to the cumulative count; a later
+alert starts at what the previous one never reported. Hourly caps: 20 per sender,
+10 per recipient, and knockouts still count while alerts are quiet. A deleting
+account is neither counted nor told. Apply `20261225090000_frost_rivals.sql` with
+the frost migrations; `snowball` stays in `notifications_kind_check`.
 
 ## One-time setup
 

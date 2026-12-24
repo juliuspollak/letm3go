@@ -1,0 +1,423 @@
+[
+ {
+  "payload": {
+   "v": 8,
+   "id": "fs-v8-fixture-01",
+   "level": 3,
+   "weapon": "slingshot",
+   "seed": 7331,
+   "steps": 499,
+   "people": [
+    {
+     "userId": "u-ada",
+     "name": "Ada"
+    },
+    {
+     "userId": "u-bo",
+     "name": "Bo"
+    }
+   ],
+   "inputs": [
+    [
+     1,
+     14,
+     72,
+     0,
+     0
+    ],
+    [
+     14,
+     10,
+     75,
+     0,
+     0
+    ],
+    {
+     "step": 15,
+     "equip": "rifle"
+    },
+    [
+     27,
+     90,
+     73,
+     0,
+     1
+    ],
+    [
+     36,
+     90,
+     77,
+     0,
+     1
+    ],
+    [
+     45,
+     92,
+     81,
+     0,
+     1
+    ],
+    [
+     54,
+     95,
+     84,
+     0,
+     1
+    ],
+    {
+     "step": 55,
+     "equip": "avalanche"
+    },
+    [
+     63,
+     200,
+     98,
+     0,
+     1
+    ],
+    [
+     72,
+     208,
+     105,
+     0,
+     1
+    ],
+    [
+     81,
+     219,
+     113,
+     0,
+     1
+    ],
+    [
+     90,
+     230,
+     120,
+     0,
+     1
+    ],
+    {
+     "step": 95,
+     "equip": "slingshot"
+    },
+    [
+     103,
+     -12,
+     64.5,
+     0,
+     0
+    ],
+    [
+     116,
+     -20,
+     69,
+     0,
+     0
+    ],
+    [
+     129,
+     -38,
+     70.5,
+     0,
+     0
+    ],
+    [
+     142,
+     -16,
+     49.5,
+     0,
+     0
+    ],
+    [
+     155,
+     40,
+     70.5,
+     0,
+     0
+    ],
+    [
+     168,
+     16,
+     49.5,
+     0,
+     0
+    ],
+    [
+     181,
+     0,
+     63,
+     0,
+     0
+    ],
+    [
+     194,
+     2,
+     70.5,
+     0,
+     0
+    ],
+    [
+     207,
+     6,
+     64.5,
+     0,
+     0
+    ],
+    [
+     220,
+     10,
+     67.5,
+     0,
+     0
+    ],
+    [
+     233,
+     8,
+     60,
+     0,
+     0
+    ],
+    [
+     246,
+     60,
+     73.5,
+     0,
+     0
+    ],
+    [
+     259,
+     30,
+     63,
+     0,
+     0
+    ],
+    [
+     272,
+     -24,
+     57,
+     0,
+     0
+    ],
+    [
+     285,
+     -28,
+     60,
+     0,
+     0
+    ],
+    [
+     298,
+     20,
+     78,
+     0,
+     0
+    ],
+    [
+     311,
+     18,
+     58.5,
+     0,
+     0
+    ],
+    [
+     324,
+     18,
+     49.5,
+     0,
+     0
+    ],
+    [
+     337,
+     18,
+     45,
+     0,
+     0
+    ],
+    [
+     350,
+     18,
+     45,
+     0,
+     0
+    ],
+    [
+     363,
+     8,
+     78,
+     0,
+     0
+    ],
+    [
+     376,
+     26,
+     76.5,
+     0,
+     0
+    ],
+    [
+     389,
+     26,
+     76.5,
+     0,
+     0
+    ],
+    [
+     402,
+     0,
+     61.5,
+     0,
+     0
+    ],
+    [
+     415,
+     0,
+     61.5,
+     0,
+     0
+    ],
+    [
+     428,
+     0,
+     61.5,
+     0,
+     0
+    ],
+    [
+     441,
+     -6,
+     52.5,
+     0,
+     0
+    ],
+    [
+     454,
+     -26,
+     76.5,
+     0,
+     0
+    ],
+    [
+     467,
+     -26,
+     76.5,
+     0,
+     0
+    ],
+    [
+     480,
+     -20,
+     60,
+     0,
+     0
+    ],
+    [
+     493,
+     -52,
+     66,
+     0,
+     0
+    ]
+   ],
+   "playedAt": "2026-12-25T12:00:00.000Z",
+   "completedAt": "2026-12-25T12:05:00.000Z"
+  },
+  "expect": {
+   "id": "fs-v8-fixture-01",
+   "level": 3,
+   "tier": 1,
+   "tierName": "Frozen Woods",
+   "endless": false,
+   "rules": 8,
+   "objective": {
+    "kind": "friends",
+    "friends": 2,
+    "hit": 2,
+    "done": true
+   },
+   "weaponStats": {
+    "slingshot": {
+     "shots": 33,
+     "hits": 30,
+     "kills": 11,
+     "score": 1520
+    },
+    "rifle": {
+     "shots": 4,
+     "hits": 4,
+     "kills": 2,
+     "score": 310
+    },
+    "avalanche": {
+     "shots": 4,
+     "hits": 4,
+     "kills": 2,
+     "score": 295
+    }
+   },
+   "maxCombo": 18,
+   "weapon": "slingshot",
+   "victory": true,
+   "outcome": "victory",
+   "retreated": false,
+   "stars": 3,
+   "score": 2225,
+   "waves": 2,
+   "waveCount": 2,
+   "durationMs": 19960,
+   "heartsLeft": 3,
+   "coverLeft": 6,
+   "shots": 41,
+   "hits": 38,
+   "enemiesDefeated": 15,
+   "accuracy": 0.926829268292683,
+   "longestStreak": 6,
+   "counters": {
+    "enemies": 15,
+    "spiders": 11,
+    "stalkers": 4,
+    "armoured": 0,
+    "bombers": 0,
+    "brutes": 0,
+    "snipers": 0,
+    "ufos": 0,
+    "drones": 0,
+    "meteors": 0,
+    "bosses": 0,
+    "bombsIntercepted": 0,
+    "crates": 3,
+    "waves": 2,
+    "frozen": 5,
+    "shattered": 2,
+    "flawless": 1,
+    "slingshotBoss": 0,
+    "won": 1,
+    "score": 2225,
+    "nukes": 0,
+    "bonus": 2,
+    "traps": 0,
+    "damageTaken": 0,
+    "runs": 0,
+    "shots": 0,
+    "hits": 0,
+    "playMs": 0,
+    "endlessWins": 0,
+    "bestScore": 2225,
+    "streak": 6,
+    "endlessWaves": 0,
+    "survivalMs": 0
+   },
+   "playedAt": "2026-12-25T12:00:00.000Z",
+   "knockouts": [
+    {
+     "userId": "u-ada",
+     "count": 1
+    },
+    {
+     "userId": "u-bo",
+     "count": 1
+    }
+   ],
+   "xp": 378
+  }
+ }
+]

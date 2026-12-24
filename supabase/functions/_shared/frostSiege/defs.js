@@ -223,6 +223,23 @@ export const FRIEND={
  score:{shield:20,break:45,body:40,down:150},
 };
 
+// Rules v8: every real player owns exactly one bubble, so the flight is
+// completed with small fictional snow creatures instead of copies of the same
+// friend. They are smaller, fly faster, carry a single ice shield and pay a
+// bonus; they never stand in for a family member, show a photo or notify
+// anybody. Species cycle in spawn order so an offline flight still looks varied.
+export const CREATURE={
+ radius:13,shield:1,life:1,
+ periodMs:[3200,5600],drift:[46,86],bob:[16,30],
+ score:{shield:15,break:30,body:45,down:220},
+};
+export const CREATURES=[
+ {id:'hare',name:'Snow Hare'},
+ {id:'owl',name:'Snow Owl'},
+ {id:'fox',name:'Snow Fox'},
+ {id:'puff',name:'Snow Puff'},
+];
+
 // Rules v5: crawlers throw snowballs at the barricade from their own staked
 // depth instead of waiting at the wall. `from` is the depth (0 far, 1 at the
 // barricade) where a type may first throw, `interval` its own tempo in ms.
@@ -334,9 +351,14 @@ const legacyLevelConfig=level=>{
 // emergency drop reach a camp that is down to its last heart or block, puts
 // flying friend bubbles inside the Frost Nuke, carries Overcharge into splash
 // damage and friend bubbles, and widens the Overcharge window to fifteen
-// seconds. Earlier versions keep their original rules so ticketed replays
-// recorded by installed builds still verify to the same result.
-export const RULES_VERSION=7;
+// seconds. Version 8 gives every real friend a single bubble identity (by user
+// id) and fills the rest of the flight with the smaller, faster, higher-scoring
+// snow creatures, and it records each friend knockout for the sender's
+// notification and the family rivalry statistics. That changes what spawns
+// where, so it is its own rules version. Earlier versions keep their original
+// rules so ticketed replays recorded by installed builds still verify to the
+// same result.
+export const RULES_VERSION=8;
 
 // Formation lanes. Every wave names its formation, so the same units arrive
 // differently from one level to the next.

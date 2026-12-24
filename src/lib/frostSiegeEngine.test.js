@@ -8,7 +8,7 @@ import {
 import {
  WEAPONS,ENEMIES,HORIZON,FRONT,groundPoint,HAZARDS,CRATE_REWARDS,BONUS,FIELD,LANES,MAX_HEARTS,BARRICADE_MAX,
  SLING_ORIGIN,levelConfig,levelPlan,buildWave,seededRandom,bossForLevel,missionsFor,rankForXp,runXp,
- unlockedWeaponIds,WEAPON_IDS,ACHIEVEMENTS,COUNTER_KEYS,FRIEND,THROWERS,THROW_GAP,SUPPLIES,SUPPLY,OVERCHARGE,
+ unlockedWeaponIds,WEAPON_IDS,ACHIEVEMENTS,COUNTER_KEYS,FRIEND,CREATURE,CREATURES,THROWERS,THROW_GAP,SUPPLIES,SUPPLY,OVERCHARGE,
 } from './frostSiegeDefs.js';
 import {snowArc} from '../../supabase/functions/_shared/frostSiege/trajectory.js';
 
@@ -819,8 +819,17 @@ it('asks for moving friend bubbles on selected levels and holds them open until 
  expect(squad.length).toBeGreaterThanOrEqual(FRIEND.minCount);
  expect(squad[0].radius).toBe(FRIEND.radius);
  expect(squad[0].y).toBeLessThan(HORIZON);
- expect(squad.map(friend=>friend.name)).toContain('Ada');
- for(const friend of squad)expect(friend.shield).toBe(FRIEND.shield);
+ // Rules v8: Ada owns the one real bubble; the rest of the flight is creatures.
+ const friends=squad.filter(friend=>!friend.creature),creatures=squad.filter(friend=>friend.creature);
+ expect(friends).toHaveLength(1);
+ expect(friends[0]).toMatchObject({userId:'u-ada',name:'Ada',shield:FRIEND.shield,hp:FRIEND.life,creature:false});
+ expect(creatures.length).toBe(squad.length-1);
+ for(const creature of creatures){
+  expect(creature.userId).toBeNull();
+  expect(creature.radius).toBe(CREATURE.radius);
+  expect(creature.shield).toBe(CREATURE.shield);
+  expect(creature.periodMs).toBeLessThan(Math.min(...friends.map(friend=>friend.periodMs)));
+ }
  expect(new Set(squad.map(friend=>friend.periodMs)).size).toBeGreaterThan(1);
  const before=squad.map(friend=>({x:friend.x,y:friend.y}));
  advance(run,900);
@@ -839,7 +848,10 @@ it('asks for moving friend bubbles on selected levels and holds them open until 
  const solo=createRun({level:3,weapon:'slingshot',seed:12,people:[]});
  solo.nextWaveAt=Infinity;
  advance(solo,FRIEND.firstMs+FRIEND.gapMs*5);
- expect(solo.objects.some(object=>object.kind==='friend'&&object.name==='Snow pal')).toBe(true);
+ // Rules v8 fills an empty flight with snow creatures, never a stand-in friend.
+ expect(solo.objects.some(object=>object.kind==='friend'&&object.creature)).toBe(true);
+ expect(solo.objects.some(object=>object.kind==='friend'&&!object.creature)).toBe(false);
+ expect(solo.objects.some(object=>object.kind==='friend'&&object.name==='Snow pal')).toBe(false);
  expect(solo.bonusTargets).toEqual([]);
 });
 
@@ -956,10 +968,13 @@ it('rules v5: the same crawler can be hit by a low line drive or a high lob',()=
  }
 });
 
-// Pins one bubble at a known spot and parks the rest of the flight out of the
-// way, so a single shot can be traced against it.
+// Pins one real friend bubble at a known spot and parks the rest of the flight
+// out of the way, so a single shot can be traced against it. Rules v8 spawns a
+// creature when no friend is waiting, so the pinned player is offered first.
 function pinFriend(state,x,y){
+ state.bonusTargets=[...(state.bonusTargets||[]),{userId:'u-pin',name:'Pin'}];
  const keep=spawnFriend(state);
+ state.bonusTargets=state.bonusTargets.filter(person=>person.userId!=='u-pin');
  state.objects=state.objects.filter(object=>object.kind!=='friend'||object===keep);
  Object.assign(keep,{cx:x,baseY:y,drift:0,bob:0,x,y});
  let parked=1;
@@ -1016,7 +1031,7 @@ it('rules v5: a ball dropping from above slips behind a friend shield and over a
 });
 
 it('rules v5: friends charge a throw, can be interrupted and respawn after a knockout',()=>{
- const run=createRun({level:1,weapon:'slingshot',seed:8});
+ const run=createRun({level:1,weapon:'slingshot',seed:8,people:[{userId:'u-ada',name:'Ada'}]});
  run.nextWaveAt=Infinity;
  const friend=spawnFriend(run);
  Object.assign(friend,{drift:0,bob:0,nextThrowAt:run.time+80});
@@ -1694,4 +1709,118 @@ it('rules v7: the overcharge window is long enough to be worth a slingshot draw'
  };
  expect(window(6)).toBe(OVERCHARGE.legacyMs);
  expect(window(7)).toBe(OVERCHARGE.durationMs);
+});
+
+// ---------------------------------------------------------------------------
+// Rules v8: one bubble per real player, snow creatures for the rest.
+const v8People=[
+ {userId:'u-ada',name:'Ada'},
+ {userId:'u-bo',name:'Bo'},
+ {userId:'u-cy',name:'Cy'},
+];
+const wingOf=state=>state.objects.filter(object=>object.kind==='friend');
+const realOf=state=>wingOf(state).filter(object=>!object.creature);
+const creatureOf=state=>wingOf(state).filter(object=>object.creature);
+
+it('rules v8: each real player owns one bubble and the flight is filled with snow creatures',()=>{
+ const run=createRun({version:8,level:3,weapon:'slingshot',seed:12,people:v8People});
+ run.nextWaveAt=Infinity;
+ advance(run,FRIEND.firstMs+FRIEND.gapMs*8);
+ const wing=wingOf(run),real=realOf(run),creatures=creatureOf(run);
+ expect(wing).toHaveLength(FRIEND.minCount);
+ // All three friends are represented, each exactly once, by user id.
+ expect(real.map(friend=>friend.userId).sort()).toEqual(['u-ada','u-bo','u-cy']);
+ expect(real.map(friend=>friend.name).sort()).toEqual(['Ada','Bo','Cy']);
+ expect(new Set(real.map(friend=>friend.id)).size).toBe(real.length);
+ // The missing fourth slot is a snow creature, not a copy of anybody.
+ expect(creatures).toHaveLength(FRIEND.minCount-v8People.length);
+ for(const creature of creatures){
+  expect(creature).toMatchObject({userId:null,creature:true,radius:CREATURE.radius,shield:CREATURE.shield,hp:CREATURE.life});
+  expect(CREATURES.map(species=>species.name)).toContain(creature.name);
+  expect(v8People.map(person=>person.name)).not.toContain(creature.name);
+  // Faster loops: every creature's period is shorter than every friend's.
+  expect(creature.periodMs).toBeLessThan(Math.min(...real.map(friend=>friend.periodMs)));
+ }
+ // Creature species vary so an offline flight never looks like clones.
+ const solo=createRun({version:8,level:3,weapon:'slingshot',seed:12,people:[]});
+ solo.nextWaveAt=Infinity;
+ advance(solo,FRIEND.firstMs+FRIEND.gapMs*8);
+ expect(realOf(solo)).toEqual([]);
+ expect(new Set(creatureOf(solo).map(creature=>creature.species)).size).toBe(creatureOf(solo).length);
+ // Identity is the user id: two people with the same display name get a bubble each.
+ const twins=createRun({version:8,level:3,weapon:'slingshot',seed:12,
+  people:[{userId:'u-one',name:'Sam'},{userId:'u-two',name:'Sam'}]});
+ twins.nextWaveAt=Infinity;
+ advance(twins,FRIEND.firstMs+FRIEND.gapMs*8);
+ expect(realOf(twins).map(friend=>friend.userId).sort()).toEqual(['u-one','u-two']);
+ // A full circle of eight is all friends, with no creatures in the flight.
+ const full=Array.from({length:8},(_,index)=>({userId:`u-${index}`,name:`Friend ${index}`}));
+ const crowded=createRun({version:8,level:3,weapon:'slingshot',seed:12,people:full});
+ crowded.nextWaveAt=Infinity;
+ advance(crowded,FRIEND.firstMs+FRIEND.gapMs*10);
+ expect(realOf(crowded)).toHaveLength(FRIEND.maxCount);
+ expect(creatureOf(crowded)).toEqual([]);
+ expect(new Set(realOf(crowded).map(friend=>friend.userId)).size).toBe(FRIEND.maxCount);
+ // Sensible spacing: no two bubbles spawn on the same spot.
+ expect(new Set(wing.map(friend=>`${Math.round(friend.cx)}:${Math.round(friend.baseY)}`)).size).toBe(wing.length);
+});
+
+it('rules v8: a knocked-out friend respawns in their own bubble and never doubles',()=>{
+ const run=createRun({version:8,level:3,weapon:'slingshot',seed:12,people:v8People});
+ run.nextWaveAt=Infinity;
+ advance(run,FRIEND.firstMs+FRIEND.gapMs*8);
+ const ada=realOf(run).find(friend=>friend.userId==='u-ada');
+ const before=wingOf(run).length;
+ for(let round=0;round<3;round+=1){
+  hitFriend(run,ada,{damage:ada.hp,fromAbove:true});
+  expect(ada.down).toBe(true);
+  tick(run,FRIEND.respawnMs+80);
+  expect(ada.down).toBe(false);
+  expect(ada.hp).toBe(FRIEND.life);
+  expect(ada.shield).toBe(FRIEND.shield);
+  // Still one Ada, still the same bubble, and nobody new joined to fill a slot.
+  expect(realOf(run).filter(friend=>friend.userId==='u-ada')).toHaveLength(1);
+  expect(realOf(run).find(friend=>friend.userId==='u-ada').id).toBe(ada.id);
+  expect(wingOf(run).length).toBe(before);
+ }
+ expect(run.counters.bonus).toBe(3);
+ // The knockouts are counted per real player; creatures never appear.
+ expect(runSummary(run).knockouts).toEqual([{userId:'u-ada',count:3}]);
+});
+
+it('rules v8: snow creatures pay bonus points and count for the friends objective',()=>{
+ const run=createRun({version:8,level:3,weapon:'slingshot',seed:12,people:v8People});
+ run.nextWaveAt=Infinity;
+ advance(run,FRIEND.firstMs+FRIEND.gapMs*8);
+ const friend=realOf(run)[0],creature=creatureOf(run)[0];
+ expect(friend.shield).toBe(FRIEND.shield);
+ // A lob knocks a creature out in one shot: its single shield sits below the
+ // bubble, so the body takes the whole hit, and it pays a bonus over a friend.
+ const before=run.score;
+ expect(hitFriend(run,creature,{damage:creature.hp*2,fromAbove:true})).toMatchObject({blocked:false,killed:true});
+ expect(run.score-before).toBe(CREATURE.score.body+CREATURE.score.down);
+ expect(CREATURE.score.down).toBeGreaterThan(FRIEND.score.down);
+ expect(run.counters.bonus).toBe(1);
+ // A creature's knockout counts for the objective but never reaches the
+ // notification list, because it has no user id.
+ expect(runSummary(run).knockouts).toEqual([]);
+ // A friend pays the friend scale and is listed.
+ const friendBefore=run.score;
+ hitFriend(run,friend,{damage:friend.hp*2,fromAbove:true});
+ expect(run.score-friendBefore).toBe(FRIEND.score.body+FRIEND.score.down);
+ expect(runSummary(run).knockouts).toEqual([{userId:friend.userId,count:1}]);
+});
+
+it('rules v7 and earlier keep the old duplicate bubbles and the old summary shape',()=>{
+ const legacy=createRun({version:7,level:3,weapon:'slingshot',seed:12,people:[{userId:'u-ada',name:'Ada'}]});
+ legacy.nextWaveAt=Infinity;
+ advance(legacy,FRIEND.firstMs+FRIEND.gapMs*8);
+ // v7 fills the flight with copies of Ada; v8 is the version that stops it.
+ expect(legacy.objects.filter(object=>object.kind==='friend'&&object.name==='Ada').length).toBeGreaterThan(1);
+ for(const object of legacy.objects.filter(object=>object.kind==='friend'))expect(object.creature).toBeUndefined();
+ const bubble=legacy.objects.find(object=>object.kind==='friend');
+ hitFriend(legacy,bubble,{damage:bubble.hp*2,fromAbove:true});
+ const summary=runSummary(legacy);
+ expect(summary.rules).toBe(7);
+ expect(summary).not.toHaveProperty('knockouts');
 });

@@ -9,6 +9,7 @@ import {
 } from '../lib/frostSiegeProfile.js';
 import {frostStorage} from '../lib/frostSiegeStorage.js';
 import {loadProfile,recordRun,nextTicket,queuePending,reconcileSync,syncFamily,saveCampaign} from '../lib/frostSiegeStore.js';
+import {rivalrySummary} from '../lib/frostSiegeRivals.js';
 import {createFrostApi} from '../lib/frostSiegeApi.js';
 import {newSeed} from '../lib/frostSiegeReplay.js';
 import FrostSiegePlay from './FrostSiegePlay.jsx';
@@ -124,6 +125,27 @@ function MissionPanel({profile}){
  </>
 }
 
+// Compact family rivalry: who I have knocked out in Frost Siege and who has
+// knocked out my bubble. The tallies come from verified runs on the server.
+function RivalryPanel({profile}){
+ const {defeated,rival,rows}=rivalrySummary(profile?.rivals);
+ if(!rows.length)return <p className="frost-note">No snowball fights yet. Knock out a family member&rsquo;s bubble in Frost Siege to start a rivalry.</p>;
+ const traded=rows.reduce((sum,row)=>sum+row.total,0);
+ return <>
+  <div className="frost-result-stats">
+   <div><b>{fmt(defeated)}</b><small>Players defeated</small></div>
+   <div><b>{rival.name}</b><small>Biggest rival</small></div>
+   <div><b>{fmt(traded)}</b><small>Knockouts traded</small></div>
+  </div>
+  <div className="frost-list">{rows.map(row=><div key={row.userId} className="frost-card frost-rival-row">
+   <div className="frost-rival-head"><b>{row.name}</b><small>You {row.wins} · Them {row.losses}</small></div>
+   <div className="frost-rival-bar" role="img" aria-label={`${row.name}: you ${row.wins}, them ${row.losses}`}>
+    <i style={{width:`${Math.round(100*row.wins/Math.max(1,row.total))}%`}}/>
+   </div>
+  </div>)}</div>
+ </>;
+}
+
 function GoalPanel({profile}){
  const c=profile.counters;
  const duration=ms=>Math.floor(ms/60000)+'m '+Math.floor(ms/1000%60)+'s';
@@ -134,6 +156,8 @@ function GoalPanel({profile}){
   <div className="frost-result-stats">{Object.entries(metrics).map(([label,value])=><div key={label}><b>{typeof value==='number'?fmt(value):value}</b><small>{label}</small></div>)}</div>
   <h3 className="frost-tier">Eliminations</h3>
   <div className="frost-result-stats">{['spiders','stalkers','armoured','bombers','brutes','snipers','ufos','drones','meteors','bosses'].map(k=><div key={k}><b>{fmt(c[k])}</b><small>{k==='ufos'?'UFOs':k}</small></div>)}</div>
+  <h3 className="frost-tier">Rivalry</h3>
+  <RivalryPanel profile={profile}/>
   <h3 className="frost-tier">Arsenal · {profileProgress(profile).weapons.length} / {WEAPON_IDS.length}</h3>
   <div className="frost-list">{WEAPON_IDS.map(id=>{
    const u=profile.arsenal?.[id];

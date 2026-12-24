@@ -617,6 +617,53 @@ function groundMarker(ctx,x,y,radius,color,progress){
  ctx.restore();
 }
 
+// Rules v8 snow creatures: small fictional flyers that fill the flight with
+// their own silhouette and colours, never a friend's photo or initial. Each has
+// a body gradient plus a species mark: long ears, hooked wings, a pointed snout
+// or a fluffy rim.
+const CREATURE_TINTS={hare:['#eaf7ff','#7fc4ee'],owl:['#f1ebff','#9c86ea'],fox:['#ffe9d6','#ef9f5c'],puff:['#e6fff5','#63cfae']};
+function drawCreatureFace(ctx,x,y,radius,species){
+ const [light,dark]=CREATURE_TINTS[species]||CREATURE_TINTS.puff;
+ ctx.save();
+ ctx.strokeStyle=dark;ctx.fillStyle=light;ctx.lineWidth=1.6;ctx.lineJoin='round';
+ if(species==='hare'){
+  for(const side of [-1,1]){
+   ctx.beginPath();ctx.ellipse(x+side*radius*.42,y-radius*.98,radius*.24,radius*.62,side*.28,0,TAU);
+   ctx.fill();ctx.stroke();
+  }
+ } else if(species==='fox'){
+  for(const side of [-1,1]){
+   ctx.beginPath();ctx.moveTo(x+side*radius*.76,y-radius*.52);ctx.lineTo(x+side*radius*.38,y-radius*1.16);
+   ctx.lineTo(x+side*radius*.06,y-radius*.6);ctx.closePath();ctx.fill();ctx.stroke();
+  }
+ } else if(species==='owl'){
+  for(const side of [-1,1]){
+   ctx.beginPath();ctx.moveTo(x+side*radius*.96,y-radius*.12);ctx.lineTo(x+side*radius*1.32,y-radius*.5);
+   ctx.lineTo(x+side*radius*.94,y+radius*.4);ctx.closePath();ctx.fill();ctx.stroke();
+  }
+ } else {
+  for(let i=0;i<6;i+=1){const angle=i/6*TAU;ctx.beginPath();ctx.arc(x+Math.cos(angle)*radius*.9,y+Math.sin(angle)*radius*.9,radius*.36,0,TAU);ctx.fill();}
+ }
+ const face=ctx.createRadialGradient(x-4,y-5,1,x,y,radius);
+ face.addColorStop(0,light);face.addColorStop(1,dark);
+ ctx.fillStyle=face;ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();ctx.stroke();
+ if(species==='owl'){
+  for(const side of [-1,1]){
+   ctx.fillStyle='#ffffff';ctx.beginPath();ctx.arc(x+side*radius*.4,y-radius*.08,radius*.34,0,TAU);ctx.fill();ctx.stroke();
+   ctx.fillStyle='#241a3a';ctx.beginPath();ctx.arc(x+side*radius*.4,y-radius*.08,radius*.14,0,TAU);ctx.fill();
+  }
+  ctx.fillStyle='#f2b24a';ctx.beginPath();ctx.moveTo(x-radius*.16,y+radius*.2);ctx.lineTo(x+radius*.16,y+radius*.2);ctx.lineTo(x,y+radius*.56);ctx.closePath();ctx.fill();
+ } else {
+  ctx.fillStyle='#1f2a3a';
+  for(const side of [-1,1]){ctx.beginPath();ctx.arc(x+side*radius*.34,y-radius*.06,radius*.13,0,TAU);ctx.fill();}
+  ctx.fillStyle='rgba(255,255,255,.8)';
+  for(const side of [-1,1]){ctx.beginPath();ctx.arc(x+side*radius*.34-radius*.05,y-radius*.12,radius*.05,0,TAU);ctx.fill();}
+  ctx.fillStyle=species==='fox'?dark:'#f08a8a';
+  ctx.beginPath();ctx.arc(x,y+radius*.32,radius*.13,0,TAU);ctx.fill();
+ }
+ ctx.restore();
+}
+
 // A flying friend bubble: avatar, life, and the ice shield that covers its
 // lower half. The top stays open, which is where a descending snowball lands.
 // Knocked-out friends show a respawn countdown instead of the bubble.
@@ -653,20 +700,26 @@ function drawFriendBubble(ctx,object,time,sprites){
   ctx.strokeStyle='rgba(255,196,140,.24)';ctx.lineWidth=1.4;
   ctx.beginPath();ctx.arc(x,y,radius+10,0,TAU);ctx.stroke();
  }
- ctx.strokeStyle=`rgba(255,226,122,${.45+.35*pulse})`;ctx.lineWidth=1.8;
+ ctx.strokeStyle=object.creature
+  ?`rgba(140,232,255,${.45+.35*pulse})`
+  :`rgba(255,226,122,${.45+.35*pulse})`;
+ ctx.lineWidth=1.8;
  ctx.beginPath();ctx.arc(x,y,radius+3+pulse*2,0,TAU);ctx.stroke();
- const face=ctx.createRadialGradient(x-6,y-7,2,x,y,radius);
- face.addColorStop(0,'#fff6d6');face.addColorStop(1,'#e0a83f');
- ctx.fillStyle=face;ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();
- ctx.save();
- ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.clip();
- if(photo?.naturalWidth&&photo?.naturalHeight)sprite(ctx,photo,x,y,radius*2);
+ if(object.creature)drawCreatureFace(ctx,x,y,radius,object.species);
  else{
-  ctx.fillStyle='#3a2a10';ctx.font='700 15px system-ui,sans-serif';
-  ctx.textAlign='center';ctx.textBaseline='middle';
-  ctx.fillText(name.slice(0,1).toUpperCase(),x,y+1);
+  const face=ctx.createRadialGradient(x-6,y-7,2,x,y,radius);
+  face.addColorStop(0,'#fff6d6');face.addColorStop(1,'#e0a83f');
+  ctx.fillStyle=face;ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.fill();
+  ctx.save();
+  ctx.beginPath();ctx.arc(x,y,radius,0,TAU);ctx.clip();
+  if(photo?.naturalWidth&&photo?.naturalHeight)sprite(ctx,photo,x,y,radius*2);
+  else{
+   ctx.fillStyle='#3a2a10';ctx.font='700 15px system-ui,sans-serif';
+   ctx.textAlign='center';ctx.textBaseline='middle';
+   ctx.fillText(name.slice(0,1).toUpperCase(),x,y+1);
+  }
+  ctx.restore();
  }
- ctx.restore();
  // Ice shield: covers the lower arc, open at the top.
  if(object.shield>0){
   ctx.save();

@@ -89,6 +89,21 @@ it('keeps the campaign and reports the failure when the reset cannot reach the a
  expect(screen.getByRole('alertdialog',{name:'Reset Frost Siege progress'})).toBeInTheDocument();
 });
 
+it('shows compact family rivalry stats from verified knockouts',async()=>{
+ cloud={...savedCloud(),rivals:[{userId:'ann',name:'Ann',wins:0,losses:2},{userId:'bob',name:'Bob',wins:3,losses:1},
+  {userId:'ghost',name:'Ghost',wins:0,losses:0}]};
+ await openSettings();
+ fireEvent.click(screen.getByRole('tab',{name:'Stats'}));
+ expect(screen.getByText('Players defeated').closest('div')).toHaveTextContent('1');
+ expect(screen.getByText('Biggest rival').closest('div')).toHaveTextContent('Bob');
+ expect(screen.getByText('Knockouts traded').closest('div')).toHaveTextContent('6');
+ const rows=[...document.querySelectorAll('.frost-rival-row')];
+ expect(rows.map(row=>row.querySelector('b').textContent)).toEqual(['Bob','Ann']);
+ expect(rows[0]).toHaveTextContent('You 3 · Them 1');
+ expect(rows[1]).toHaveTextContent('You 0 · Them 2');
+ expect(screen.queryByText('Ghost')).toBeNull();
+});
+
 it('does not clear anything when the account reset is refused',async()=>{
  await openSettings();
  mocks.resetProgress.mockRejectedValue(new Error('Sign in to sync Frost Siege progress.'));

@@ -88,6 +88,24 @@ it('a segment tapped on the Map opens the same details',async()=>{
  expect(within(screen.getByRole('dialog',{name:'Segment'})).getByRole('heading',{name:'Grove climb'})).toBeInTheDocument();
 });
 
+it('a Frost Siege knockout notification opens the game from Home',async()=>{
+ const showModal=HTMLDialogElement.prototype.showModal;
+ HTMLDialogElement.prototype.showModal=function(){this.open=true;};
+ try{
+  inbox.items=[{id:7,kind:'snowball',title:'Frost Siege knockout! ❄️',body:'Ann knocked out your bubble ×2 in Frost Siege. Tap ❄ Play and hit back!',
+   route:{screen:'frost'},created_at:'2026-12-25T01:00:00Z'}];
+  render(<App/>);
+  fireEvent.click(screen.getByRole('button',{name:'Open profile, 1 new notification'}));
+  const list=within(screen.getByRole('dialog',{name:'Your profile'})).getByRole('region',{name:'Notifications'});
+  fireEvent.click(within(list).getByRole('button',{name:/Frost Siege knockout/}));
+  expect(inbox.markOneRead).toHaveBeenCalledWith(7);
+  await flush();
+  expect(await screen.findByRole('dialog',{name:'Frost Siege'})).toBeInTheDocument();
+ }finally{
+  HTMLDialogElement.prototype.showModal=showModal;
+ }
+});
+
 it('Profile no longer has a separate My Segments or review entry',()=>{
  render(<App/>);
  fireEvent.click(screen.getByRole('button',{name:'Open profile'}));

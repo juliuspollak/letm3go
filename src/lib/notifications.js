@@ -44,6 +44,7 @@ export function notificationTarget(data){
  if(screen==='review')return {screen:'review'};
  if(screen==='home')return {screen:'home'};
  if(screen==='household')return {screen:'household'};
+ if(screen==='frost')return {screen:'frost'};
  return null;
 }
 

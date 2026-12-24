@@ -7,7 +7,7 @@ export {PULL_MAX,PULL_X,PULL_Y,classicPull,PULL_MIN};
 import {
  FIELD,LANES,laneX,groundPoint,HORIZON,FRONT,STOP_Y,WEAPONS,weaponById,ENEMIES,HAZARDS,CRATE,CRATE_REWARDS,BONUS,SLING_ORIGIN,
  RUN_LIMIT_MS,levelPlan,buildWave,seededRandom,clamp,COUNTER_KEYS,BARRICADE_MAX,runXp,RULES_VERSION,ROLES,STOP_DEPTH,
- FRIEND,THROWERS,THROW_GAP,WEAPON_IDS,SUPPLIES,SUPPLY,OVERCHARGE,MAX_HEARTS,
+ FRIEND,CREATURE,CREATURES,THROWERS,THROW_GAP,WEAPON_IDS,SUPPLIES,SUPPLY,OVERCHARGE,MAX_HEARTS,
 } from './defs.js';
 
 // How each damage type meets armour. impact splats and only spills once the
@@ -62,7 +62,9 @@ export function createRun({version=RULES_VERSION,level=1,weapon='slingshot',seed
   pressureAt:0, nukeAt:SUPPLY.nukeGapMs, overchargeUntil:0,
   nextBonusAt:bonusAt, bonusTargets:targets, bonusIndex:0,
   // Rules v5: friend bubbles, a stagger counter and the shared enemy throw gate.
-  friendCount:0, nextFriendAt:0, nextThrowAt:0, friendCharge:null, friendChargeAt:0,
+  // Rules v8: how often each real friend's bubble was knocked out in this run,
+  // keyed by user id. Snow creatures never appear here (they have no user id).
+  friendCount:0, nextFriendAt:0, nextThrowAt:0, friendCharge:null, friendChargeAt:0, friendKnockouts:{},
   objective:{kind:goal.kind||'clear',friends:goal.kind==='friends'?goal.friends||0:0},
   lastShot:null, lastPull:null,
  };
@@ -400,13 +402,15 @@ export function hitFriend(state,friend,options={}){
   :Math.max(1,Math.round(options.damage??1));
  const fromAbove=!!options.fromAbove;
  const now=state.time;
+ // Snow creatures (rules v8) pay their own bonus scale instead of a friend's.
+ const scoring=friend.creature?CREATURE.score:FRIEND.score;
  const interrupted=cancelFriendCharge(state,friend);
  if(interrupted)pushEvent(state,{type:'friendReset',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId});
  if(!fromAbove&&friend.shield>0){
   friend.shield=Math.max(0,friend.shield-damage);
   friend.shieldHitAt=now;
   const broken=friend.shield===0;
-  const points=broken?FRIEND.score.break:FRIEND.score.shield;
+  const points=broken?scoring.break:scoring.shield;
   state.score+=points;
   pushEvent(state,{type:'friendShield',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId,
    shield:friend.shield,maxShield:friend.maxShield,broken,points});
@@ -414,12 +418,19 @@ export function hitFriend(state,friend,options={}){
  }
  friend.hp=Math.max(0,friend.hp-damage);
  const down=friend.hp<=0;
- let points=FRIEND.score.body;
+ let points=scoring.body;
  if(down){
   friend.down=true;friend.shootable=false;friend.windupUntil=0;
   friend.respawnAt=now+FRIEND.respawnMs;friend.downAt=now;
   state.counters.bonus+=1;
-  points+=FRIEND.score.down;
+  // Rules v8: a real player's knockout is counted per user id so the verified
+  // summary can tell that player (and tally the rivalry). Creatures have no
+  // user id and never appear here.
+  if(state.version>=8&&friend.userId){
+   const tally=state.friendKnockouts??={};
+   tally[friend.userId]=(tally[friend.userId]||0)+1;
+  }
+  points+=scoring.down;
  }
  state.score+=points;
  pushEvent(state,{type:down?'friendDown':'friendHit',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId,
@@ -1152,6 +1163,7 @@ export function spawnFriend(state){
  const targets=state.bonusTargets||[];
  const index=state.friendCount||0;
  state.friendCount=index+1;
+ if(state.version>=8)return spawnWing(state,index);
  const person=targets.length?targets[index%targets.length]:null;
  const band=index%3;
  const wait=FRIEND.throwEvery[0]+state.random()*(FRIEND.throwEvery[1]-FRIEND.throwEvery[0]);
@@ -1171,6 +1183,51 @@ export function spawnFriend(state){
  Object.assign(friend,friendPosition(friend,state.time));
  state.objects.push(friend);
  pushEvent(state,{type:'friendSpawn',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId});
+ return friend;
+}
+
+// Rules v8: the next real friend who does not already own a bubble. Identity is
+// the user id, never the display name, and a knocked-out player keeps their
+// bubble (it is still in the flight), so a missing player is never replaced by
+// a copy of somebody else.
+function nextFriendTarget(state){
+ const taken=new Set();
+ for(const object of state.objects)if(object.kind==='friend'&&object.userId)taken.add(object.userId);
+ for(const person of state.bonusTargets||[]){
+  const id=person&&(person.userId||person.id);
+  if(id&&!taken.has(id))return person;
+ }
+ return null;
+}
+
+// One v8 spawn: a friend's single bubble while friends are still waiting for
+// their turn, then a snow creature to fill the flight. The loop owns the same
+// slot pattern and random draws as v5-v7, so the flight keeps its spacing and
+// the seeded stream stays in the same shape.
+function spawnWing(state,index){
+ const person=nextFriendTarget(state);
+ const band=index%3;
+ const species=person?null:CREATURES[index%CREATURES.length];
+ const stats=species?CREATURE:FRIEND;
+ const wait=FRIEND.throwEvery[0]+state.random()*(FRIEND.throwEvery[1]-FRIEND.throwEvery[0]);
+ const friend={
+  id:state.nextId++,kind:'friend',shootable:true,
+  name:person?(person.name||'Friend'):species.name,userId:person?(person.userId||person.id||null):null,
+  creature:!!species,species:species?species.id:null,
+  radius:stats.radius,hp:stats.life,maxHp:stats.life,shield:stats.shield,maxShield:stats.shield,
+  cx:clamp(180+(index%2?1:-1)*(50+22*Math.floor(index/2)),74,286),
+  baseY:[64,104,144][band]+(state.random()-.5)*14,
+  drift:stats.drift[0]+state.random()*(stats.drift[1]-stats.drift[0]),
+  bob:stats.bob[0]+state.random()*(stats.bob[1]-stats.bob[0]),
+  periodMs:stats.periodMs[0]+state.random()*(stats.periodMs[1]-stats.periodMs[0]),
+  phase:state.random()*Math.PI*2,
+  down:false,respawnAt:0,downAt:0,shieldHitAt:0,windupUntil:0,
+  nextThrowAt:state.time+wait,bornAt:state.time,
+ };
+ Object.assign(friend,friendPosition(friend,state.time));
+ state.objects.push(friend);
+ pushEvent(state,{type:'friendSpawn',x:friend.x,y:friend.y,name:friend.name,userId:friend.userId,
+  creature:friend.creature,species:friend.species});
  return friend;
 }
 
@@ -2140,6 +2197,12 @@ export function runSummary(state){
   shots:state.shots, hits:state.hits, enemiesDefeated:state.kills,
   accuracy:state.shots?clamp(state.hits/state.shots,0,1):0,
   longestStreak:state.bestStreak, counters, playedAt:state.playedAt,
+  // Rules v8: who this verified run knocked out, counted per real player.
+  // Version-gated so a v5-v7 replay keeps the exact summary it was recorded
+  // with; the submit function reads this to tell the friend and tally rivalry.
+  ...(state.version>=8?{knockouts:Object.entries(state.friendKnockouts||{})
+   .sort(([left],[right])=>left<right?-1:left>right?1:0)
+   .map(([userId,count])=>({userId,count}))}:{}),
   xp:runXp({score:state.score,waves:state.wavesCleared,stars,victory}),
  };
 }

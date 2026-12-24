@@ -17,7 +17,7 @@ export function zeroCounters(){
 
 export function emptyProfile(){
  return {v:PROFILE_VERSION,revision:0,xp:0,highestLevel:0,levels:{},counters:zeroCounters(),
-  weapon:'slingshot',periods:{},arsenal:{},combo:0,achievements:{},outbox:[],recent:[],
+  weapon:'slingshot',periods:{},arsenal:{},combo:0,achievements:{},outbox:[],recent:[],rivals:[],
   settings:{sound:true,haptics:true}};
 }
 

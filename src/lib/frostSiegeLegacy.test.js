@@ -17,9 +17,14 @@ const recorded=JSON.parse(readFileSync(resolve(process.cwd(),'tests/fixtures/fro
 // proof that runs submitted by the installed v6 build still verify to exactly
 // the summary they were played with.
 const v6=JSON.parse(readFileSync(resolve(process.cwd(),'tests/fixtures/frost-v6-replays.json'),'utf8'));
-// Rules v7 runs, recorded with the same driver the app and the submit function
+// The rules v7 run as it was recorded by the build that shipped v7. Rules v8
+// changed what spawns into the flight, so this row is the proof that runs
+// submitted by the installed v7 build still verify to exactly the summary they
+// were played with.
+const v7=JSON.parse(readFileSync(resolve(process.cwd(),'tests/fixtures/frost-v7-replays.json'),'utf8'));
+// Rules v8 runs, recorded with the same driver the app and the submit function
 // use, so the current rules stay reproducible tick for tick.
-const current=JSON.parse(readFileSync(resolve(process.cwd(),'tests/fixtures/frost-v7-replays.json'),'utf8'));
+const current=JSON.parse(readFileSync(resolve(process.cwd(),'tests/fixtures/frost-v8-replays.json'),'utf8'));
 
 it('replays the recorded rules v5 run to exactly the summary it was saved with',()=>{
  expect(recorded.length).toBeGreaterThan(0);
@@ -56,6 +61,25 @@ it('replays the recorded rules v6 run to exactly the summary it was saved with',
 });
 
 it('replays the recorded rules v7 run to exactly the summary it was saved with',()=>{
+ expect(v7.length).toBeGreaterThan(0);
+ for(const row of v7){
+  // The v7 fixture keeps its own version: it is not re-recorded when the rules
+  // move on, so a v7 replay from an installed build still verifies unchanged.
+  expect(row.payload.v).toBe(7);
+  const replay=verifyFinishedRun(row.payload);
+  expect(replay.summary).toEqual(row.expect);
+  expect(replay.summary.rules).toBe(7);
+  expect(replay.summary.victory).toBe(true);
+  // v7 summary has no knockout list; that arrived with the v8 spawning rules.
+  expect(replay.summary).not.toHaveProperty('knockouts');
+  // Rules v8 changed the bubbles, so the same inputs under v8 must NOT produce
+  // the v7 summary; otherwise this fixture would no longer guard the version gate.
+  const moved=replayRun({...row.payload,v:RULES_VERSION});
+  expect(moved.summary).not.toEqual(row.expect);
+ }
+});
+
+it('replays the recorded rules v8 run to exactly the summary it was saved with',()=>{
  expect(current.length).toBeGreaterThan(0);
  for(const row of current){
   expect(row.payload.v).toBe(RULES_VERSION);
@@ -66,15 +90,21 @@ it('replays the recorded rules v7 run to exactly the summary it was saved with',
   // The run opened supplies and swapped between the loadout weapons.
   expect(replay.summary.counters.crates).toBeGreaterThan(0);
   expect(Object.keys(replay.summary.weaponStats).length).toBeGreaterThan(1);
-  // v7 runs may only use the three-weapon loadout.
+  // v8 runs may only use the three-weapon loadout, and the run knocked out a
+  // real friend's bubble so the notification list is part of the summary.
   expect(new Set(Object.keys(replay.summary.weaponStats)).size).toBeGreaterThan(1);
+  expect(replay.summary.knockouts.length).toBeGreaterThan(0);
+  for(const entry of replay.summary.knockouts){
+   expect(entry.count).toBeGreaterThan(0);
+   expect(replay.run.people.map(person=>person.userId)).toContain(entry.userId);
+  }
  }
 });
 
-it('keeps the submit function accepting every rules version including v6 and v7',()=>{
- for(const version of [1,2,3,4,5,6,7])expect(supportedVersion(version),`v${version}`).toBe(true);
+it('keeps the submit function accepting every rules version including v6, v7 and v8',()=>{
+ for(const version of [1,2,3,4,5,6,7,8])expect(supportedVersion(version),`v${version}`).toBe(true);
  expect(supportedVersion(0)).toBe(false);
- expect(supportedVersion(8)).toBe(false);
+ expect(supportedVersion(9)).toBe(false);
  expect(supportedVersion(RULES_VERSION+1)).toBe(false);
  expect(supportedVersion('6')).toBe(false);
  expect(supportedVersion(undefined)).toBe(false);

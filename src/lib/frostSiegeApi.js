@@ -26,6 +26,22 @@ export async function translateFunctionError(error){
  return offlineError();
 }
 
+// Frost Siege knockouts can be switched off in Account & settings. The switch
+// lives in the shared notification_settings row so the server can respect it
+// before it writes anything to the inbox or the push outbox.
+export async function loadFrostNotificationSetting(client=supabase,owner){
+ if(!client||!owner)return true;
+ const {data,error}=await client.from('notification_settings').select('frost_combat').eq('user_id',owner).maybeSingle();
+ if(error)throw error;
+ return data?.frost_combat!==false;
+}
+
+export async function saveFrostNotificationSetting(enabled,client=supabase,owner){
+ if(!client||!owner)throw new Error('Sign in to change notification settings.');
+ const {error}=await client.from('notification_settings').upsert({user_id:owner,frost_combat:enabled===true,updated_at:new Date().toISOString()});
+ if(error)throw error;
+}
+
 export function createFrostApi(client=supabase,owner){
  const deviceKey='letm3go:frost-device:'+owner;
  let device;

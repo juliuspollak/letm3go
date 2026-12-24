@@ -58,11 +58,15 @@ Deno.serve(async request=>{
     levels:stored.levels||{},counters:{...emptyProfile().counters,...(stored.counters||{})},periods:state?.periods||{}};
    if(!eligibleRun(base,run))return reply({error:'Level or weapon is locked.'},422);
    const applied=applyRun(base,summary,{now:completed});
+   // Knockouts come from the replayed summary, never from the phone, and the
+   // commit records them only once per run id, so a duplicate or rejected
+   // submission can never send a second notification.
+   const knockouts=Array.isArray((summary as {knockouts?:unknown}).knockouts)?(summary as {knockouts:{userId:string,count:number}[]}).knockouts:[];
    const {data:result,error:commitError}=await admin.rpc('frost_verified_commit',{p_completed:completed.toISOString(),
     p_owner:owner,
     p_run:{earned:applied.events.xp+applied.events.missionXp,id:run.id,level:summary.level,weapon:summary.weapon,seed:run.seed,steps:run.steps,
      score:summary.score,waves:summary.waves,stars:summary.stars,victory:summary.victory,
-     durationMs:Math.round(summary.durationMs)},
+     durationMs:Math.round(summary.durationMs),knockouts},
     p_base_revision:base.revision,
     p_profile:{...cloudProfile(applied.profile),weapon:applied.profile.weapon},
     p_periods:{daily:applied.profile.periods.daily,weekly:applied.profile.periods.weekly},

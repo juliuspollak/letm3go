@@ -277,6 +277,8 @@ function PrivateApp(){
  const [themePulse,setThemePulse]=useState(0);
  const openLocations=()=>{setSheet('householdPlaces');void refreshHouseholdPlaces();void refreshLiveLocations();void friendsLocation.refresh();};
  const [game,setGame]=useState(null);
+ // A Frost Siege knock-in from the inbox waits for the roster before the game opens.
+ const [pendingFrost,setPendingFrost]=useState(false);
  const [tour,setTour]=useState(()=>needsTour(session.user.id)?'auto':null);
  const [tab,setTab]=useState(familySetup?'Social':'Home'),[selected,setSelected]=useState(null),[sheet,setSheet]=useState(null),[query,setQuery]=useState(''),[filter,setFilter]=useState('All activities'),[dayFilter,setDayFilter]=useState(DEFAULT_TRIP_DATE),[sortPreference,setSortPreference]=useState(()=>{const saved=localStorage.getItem('letm3go-trip-sort');return ['newest','distance','duration'].includes(saved)?saved:'newest';}),[favouritesOnly,setFavouritesOnly]=useState(false),[error,setError]=useState(''),[lightbox,setLightbox]=useState(null),[theme,setTheme]=useState(()=>localStorage.getItem('letm3go-theme')||'light');
  // The Segments layer loads only the settled visible area, only while the Map shows it.
@@ -293,6 +295,8 @@ function PrivateApp(){
   if(target.screen==='feedback')setSheet('feedback');
   else if(target.screen==='household'){setSheet(null);setTab('Social');setSocialSection('household');}
   else if(target.screen==='segment'){setTab('Trips');setActivitiesView('segments');setOpenSegment(target.id);setSheet('segment');}
+  // A Frost Siege knockout opens the game directly from Home once the roster is ready.
+  else if(target.screen==='frost'){setSheet(null);setOpenSocialJourney(null);setTab('Home');setPendingFrost(true);}
   else{setSheet(null);setTab('Home');}
  },[]);
  const inbox=useNotifications(session.user.id,{onOpen:openNotification});
@@ -657,9 +661,11 @@ function PrivateApp(){
  // Location refreshes can reorder Home while Frost Siege is open.
  const openGame=()=>setGame(everyone.map(({userId,name})=>({userId,name})));
  if(game&&!playAvailable)setGame(null);
- const showTour=homeOpen&&!game&&(tour==='replay'||(tour==='auto'&&playAvailable&&recording.state.storageReady&&recording.state.build));
+ const frostOpen=(game||pendingFrost)&&playAvailable;
+ const frostPeople=game||everyone.map(({userId,name})=>({userId,name}));
+ const showTour=homeOpen&&!game&&!pendingFrost&&(tour==='replay'||(tour==='auto'&&playAvailable&&recording.state.storageReady&&recording.state.build));
  return <>{showTour&&<FeatureTour canPlay={playAvailable} owner={session.user.id} onClose={()=>setTour(null)}/>}
- {game&&playAvailable&&<FrostSiege key={session.user.id} owner={session.user.id} people={game} photos={peopleAvatars.photos} onClose={()=>setGame(null)}/>}
+ {frostOpen&&<FrostSiege key={session.user.id} owner={session.user.id} people={frostPeople} photos={peopleAvatars.photos} onClose={()=>{setGame(null);setPendingFrost(false);}}/>}
  <TopProgress active={recorderAvailable()&&!recording.state.storageReady&&!recording.error}/><AutoCloudSync state={recording.state} journeySync={journeySync}/><WatchSegmentSync state={recording.state}/><PokeOverlay poke={incomingPoke} quiet={pokeShownOnAvatar} onDismiss={dismissPoke}/><div className="app-shell"><aside className="desktop-rail"><a className="brand" href="#" onClick={e=>{e.preventDefault();setSelected(null);setTab('Home');}} aria-label="Letm3go Home"><AnimatedWordmark/></a><p className="rail-caption">MAKE ROOM FOR ADVENTURE</p><nav>{NAV_ITEMS.map(({name})=><NavButton key={name} name={name} active={tab===name&&!selected} onSelect={()=>{setTab(name);setSelected(null);}}/>)}</nav><div className="rail-bottom"><div className="private-note"><ShieldCheck size={22}/><strong>Your story. Your choice.</strong><p>Your journeys are private until you choose to share.</p></div><button className="profile-link" onClick={()=>setSheet('profile')}><span className="avatar"><User size={20}/></span><div><strong>{session?'Your account':'Your adventure starts here'}</strong><small>{session?'Manage profile':'Private local activities'}</small></div><ChevronRight size={16}/></button></div></aside>
   <HomeLocationRefresh enabled={tab==='Home'&&!selected&&!openSocialJourney&&!sheet} onRefresh={async()=>{
    const targets=homeRoutePeople.filter(person=>person.state!=='off');

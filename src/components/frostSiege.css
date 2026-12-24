@@ -64,6 +64,13 @@
 .frost-board-row span{display:flex;flex-direction:column;min-width:0}
 .frost-board-row small{font-size:11px;color:#a8cdf0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .frost-board-row b{font-variant-numeric:tabular-nums}
+/* Family rivalry in Stats: one compact bar per opponent, my knockouts in cyan. */
+.frost-rival-row{display:flex;flex-direction:column;gap:6px}
+.frost-rival-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:13px}
+.frost-rival-head b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.frost-rival-head small{font-size:11px;color:#a8cdf0;font-variant-numeric:tabular-nums;white-space:nowrap}
+.frost-rival-bar{height:7px;border-radius:6px;background:#ffb3b348;overflow:hidden}
+.frost-rival-bar i{display:block;height:100%;min-width:2px;background:linear-gradient(90deg,#7cf5ff,#9ff0ff);border-radius:6px}
 .frost-settings{display:flex;gap:8px;margin-top:12px}
 .frost-toggle{flex:1;padding:10px 8px;border-radius:14px;border:1px solid #ffffff2e;background:#12214d99;font-size:13px;font-weight:700}
 .frost-toggle[aria-pressed=true]{background:#7cf5ff26;border-color:#7cf5ff88}
