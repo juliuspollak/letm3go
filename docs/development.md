@@ -60,7 +60,9 @@ Supabase Docker stack. Edge Function code is intentionally outside browser ESLin
 
 The generated Capacitor 8 project uses Swift Package Manager and scene lifecycle
 URL forwarding. `Info.plist` registers `au.jpollak.journey`; the callback is
-`au.jpollak.journey://auth/callback`. `npm run ios:sync` must run after web changes.
+`au.jpollak.journey://auth/callback` and recovery adds `?flow=recovery`. Both
+exact URLs must stay in the hosted Supabase redirect allow-list; see
+`docs/auth-production-redirects.md`. `npm run ios:sync` must run after web changes.
 `npm run ios:build` disables signing and writes derived data inside `.build/`.
 The template icons/splash are placeholders requiring replacement before release.
 

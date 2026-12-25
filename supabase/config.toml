@@ -37,8 +37,11 @@ file_size_limit = "10MiB"
 
 [auth]
 enabled = true
+# Local CLI settings only. Hosted production Auth is configured separately:
+# Site URL https://letm3go.au plus the production web, local Vite and both
+# au.jpollak.journey://auth/callback redirects (recovery includes ?flow=recovery).
 site_url = "http://127.0.0.1:5173"
-additional_redirect_urls = ["http://localhost:5173", "au.jpollak.journey://auth/callback"]
+additional_redirect_urls = ["http://127.0.0.1:5173", "http://127.0.0.1:5173/**", "http://localhost:5173", "http://localhost:5173/**", "au.jpollak.journey://auth/callback", "au.jpollak.journey://auth/callback?flow=recovery"]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true
 enable_signup = true

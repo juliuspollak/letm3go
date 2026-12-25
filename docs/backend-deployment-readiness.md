@@ -85,7 +85,7 @@ Missing from the listed operator secrets:
 Read-only Auth configuration findings:
 
 - Email/password and signup enabled; email confirmation required; anonymous users disabled.
-- Site URL is `http://localhost:3000`; redirect allow-list is empty. Add the approved production/web origin and `au.jpollak.journey://auth/callback` plus the recovery variant used by the app before real email confirmation/recovery acceptance tests.
+- Auth redirects were corrected on 25 December 2026: Site URL is now `https://letm3go.au`, and the allow-list includes the production web origin, local Vite origins, `au.jpollak.journey://auth/callback` and `au.jpollak.journey://auth/callback?flow=recovery`. Production PKCE signup confirmation was verified end to end; recovery redirect was verified with a generated link. See `docs/auth-production-redirects.md`.
 - Password minimum is 6; local app/stack target is 12. Explicitly align the hosted policy before release.
 - No custom SMTP host/admin sender configured. Production sender, rate limits and email delivery remain setup/testing work.
 - Apple provider is enabled and has an audience configured. The API returned no provider secret; presence in this response is not proof of missing credentials or native login failure. Native Apple and server revocation flows remain untested, and native capabilities need checking/configuration.
