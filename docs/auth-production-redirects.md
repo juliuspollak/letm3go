@@ -48,6 +48,6 @@ Email confirmation remains enabled (`mailer_autoconfirm: false`); no alternate a
 
 ## Operational notes
 
-- Existing build 161 users can request “Resend confirmation” and open the new email without installing a new build.
+- Existing build 161 users: old email links still contain the previous localhost fallback. Submit “Create account” again with the same email/password (Supabase resends confirmation for an unconfirmed account) or use “Resend confirmation” where shown, then open the new email. No app rebuild is required.
 - Keep the exact recovery URL entry in addition to the signup callback: Supabase validates the redirect string including its query parameters.
 - The project still uses Supabase’s default email sender and `rate_limit_email_sent = 2`. Configure custom SMTP/sender and a reviewed production rate limit before broader external testing.
