@@ -95,6 +95,9 @@ struct WatchActivityTransfer: Codable, Equatable {
     var kiteJumpHeights: [Double]? = nil
     var ropeMotionTrace: String?
     var ropeSkipping: RopeSkippingSummary?
+    // Workout end protection evidence and reminder episode state. Optional so
+    // older Watch builds and transfers remain byte-compatible.
+    var endProtection: WorkoutProtectionRecord?
 
     // 4 is the energy-only enrichment schema. Old phones see `schema > currentSchema`
     // and defer it instead of importing a phantom ride; normal rides stay schema 3.
@@ -109,8 +112,10 @@ struct WatchActivityTransfer: Codable, Equatable {
          elevationLossMeters: Double? = nil, appVersion: String? = nil, equipment: WatchEquipment? = nil,
          heartRate: [WatchHeartRateSample]? = nil, energy: ActivityEnergy? = nil, pausePeriods: [WatchPausePeriod]? = nil, indoor: Bool? = nil,
          energyTargetID: String? = nil, energyRevision: Int? = nil,
-         energyWorkoutExternalUUID: String? = nil, energySessionIDs: [String]? = nil, ropeSkipping: RopeSkippingSummary? = nil, ropeMotionTrace: String? = nil) {
+         energyWorkoutExternalUUID: String? = nil, energySessionIDs: [String]? = nil, ropeSkipping: RopeSkippingSummary? = nil, ropeMotionTrace: String? = nil,
+         endProtection: WorkoutProtectionRecord? = nil) {
         self.schema = schema
+        self.endProtection = endProtection
         self.heartRate = heartRate
         self.energy = energy?.validated
         self.pausePeriods = pausePeriods
@@ -182,6 +187,7 @@ extension WatchActivityTransfer {
         ropeMotionTrace = try? c.decodeIfPresent(String.self, forKey: .ropeMotionTrace)
         kiteJumpHeights = try? c.decodeIfPresent([Double].self, forKey: .kiteJumpHeights)
         ropeSkipping = (try? c.decodeIfPresent(RopeSkippingSummary.self, forKey: .ropeSkipping)) ?? nil
+        endProtection = (try? c.decodeIfPresent(WorkoutProtectionRecord.self, forKey: .endProtection)) ?? nil
     }
     // The bike as an equipment reference, when its fields are usable. Invalid
     // equipment is ignored, never a reason to reject the ride.
@@ -465,6 +471,7 @@ enum WatchActivityImport {
             details.ropeSkipping = summary
             if let trace = transfer.ropeMotionTrace, trace.utf8.count <= 256_000 { details.ropeMotionTrace = trace }
         }
+        if let protection = transfer.endProtection { details.endProtection = protection }
         trip.details = details
         trip.updatedAt = now
         return trip
@@ -624,6 +631,7 @@ struct WatchRideMeta: Codable, Equatable {
     var kiteJumpHeights: [Double]? = nil
     var ropeMotionTrace: String?
     var ropeSkipping: RopeSkippingSummary? = nil
+    var endProtection: WorkoutProtectionRecord? = nil
 }
 
 struct WatchRideDraft {
@@ -652,6 +660,8 @@ struct WatchRideDraft {
     var kiteJumpHeights: [Double]? = nil
     var ropeMotionTrace: String?
     var ropeSkipping: RopeSkippingSummary?
+    var endProtection: WorkoutProtectionRecord? = nil
+
 
     var points: [WatchPoint] { analyzer.points }
     var metrics: WatchRideMetrics { analyzer.metrics }
@@ -719,6 +729,7 @@ struct WatchRideDraft {
         kiteJumpHeights = meta.kiteJumpHeights
         ropeSkipping = meta.ropeSkipping
         ropeMotionTrace = meta.ropeMotionTrace
+        endProtection = meta.endProtection
     }
 
     var meta: WatchRideMeta {
@@ -730,7 +741,8 @@ struct WatchRideDraft {
                       pausedAt: pausedAt, pausePeriods: pausePeriods.isEmpty ? nil : pausePeriods,
                       heartRateCount: heartRate.count,
                       energySessions: energySessions.isEmpty ? nil : energySessions,
-                      activeEnergySessionID: activeEnergySessionID, kiteJumpHeights: kiteJumpHeights, ropeMotionTrace: ropeMotionTrace, ropeSkipping: ropeSkipping)
+                      activeEnergySessionID: activeEnergySessionID, kiteJumpHeights: kiteJumpHeights, ropeMotionTrace: ropeMotionTrace, ropeSkipping: ropeSkipping,
+                      endProtection: endProtection)
     }
 
     // Anything that ran. Too little to keep is reported on screen, never dropped quietly.
@@ -959,7 +971,8 @@ struct WatchRideDraft {
             energyWorkoutExternalUUID: id,
             energySessionIDs: energySessions.isEmpty ? nil : energySessions.map { $0.id },
             ropeSkipping: WatchCatalog.isRopeSkipping(activity) ? ropeSkipping : nil,
-            ropeMotionTrace: WatchCatalog.isRopeSkipping(activity) ? ropeMotionTrace : nil)
+            ropeMotionTrace: WatchCatalog.isRopeSkipping(activity) ? ropeMotionTrace : nil,
+            endProtection: endProtection)
         if activity == "Kitesurfing" { transfer.kiteJumpHeights = kiteJumpHeights }
         return transfer
     }

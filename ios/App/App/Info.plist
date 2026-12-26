@@ -91,7 +91,7 @@
 		<string>remote-notification</string>
 	</array>
 	<key>NSMotionUsageDescription</key>
-	<string>Letm3go uses motion activity to distinguish walking, cycling and driving when you enable automatic tracking.</string>
+	<string>Letm3go uses motion activity to distinguish walking, cycling and driving when automatic tracking is enabled, and to notice when a manual workout may have finished.</string>
 	<key>NSPhotoLibraryUsageDescription</key>
 	<string>Choose a photo for an activity or attach a screenshot to feedback. Only items you explicitly pick are read, and nothing uploads automatically.</string>
 	<key>NSCameraUsageDescription</key>

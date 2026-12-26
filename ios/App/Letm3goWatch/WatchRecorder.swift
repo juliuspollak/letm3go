@@ -1,5 +1,7 @@
 import Foundation
 import CoreLocation
+import CoreMotion
+
 import HealthKit
 import Combine
 import WatchKit
@@ -51,6 +53,7 @@ final class WatchRecorder: NSObject, ObservableObject {
     @Published private(set) var storageWarning: String?
     @Published private(set) var startBlocked: RecordingPresence?
     @Published private(set) var otherRecording: RecordingPresence?
+    @Published private(set) var openRecordingRequest = 0
     @Published private(set) var recordingLock = WatchRecordingLock()
     var screenLockMode: WatchScreenLockMode { .forActivity(draft?.activity ?? config.activity) }
     var softLocked: Bool { recordingLock.state == .onScreen || recordingLock.state == .awaitingWaterLock }
@@ -62,6 +65,9 @@ final class WatchRecorder: NSObject, ObservableObject {
     private static let persistInterval = 5.0
 
     private let manager = CLLocationManager()
+    private let protectionMotion = CMMotionActivityManager()
+    private var protectionMotionRunning = false
+    private var protection: WorkoutProtectionEngine?
     private let health = HKHealthStore()
     private let store = WatchRideDraftStore(directory: WatchPaths.draftDirectory)
     private var workout: HKWorkoutSession?
@@ -128,6 +134,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         }
         permission = Self.permissionLabel(manager.authorizationStatus)
         pendingCount = WatchTransferQueue.shared.pendingCount()
+        WatchWorkoutNotificationCenter.shared.install()
     }
 
     var isRecording: Bool { draft?.isRecording == true }
@@ -344,6 +351,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         // depends on hearing it.
         startTicker()
         announcePresence(force: true)
+        configureProtection(for: ride, now: Date().timeIntervalSince1970)
     }
 
     private func rideConfig(_ ride: WatchRideDraft) -> WatchStartConfig {
@@ -454,6 +462,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         startTicker()
         WatchDiagnostics.log("watch", "Watch recording started", ["activity": ride.activity, "indoor": String(ride.indoor)])
         announcePresence(force: true)
+        configureProtection(for: ride, now: now)
     }
 
     // MARK: - Ride control
@@ -465,11 +474,25 @@ final class WatchRecorder: NSObject, ObservableObject {
         pause(at: now)
     }
 
-    private func pause(at pausedNow: Double, pauseSession: Bool = true) {
+    private func pause(at pausedNow: Double, pauseSession: Bool = true, protectionRecord: WorkoutProtectionRecord? = nil) {
         guard var ride = draft, ride.isRecording || (ride.state == "paused" && pausedNow < (ride.pausedAt ?? pausedNow)) else { return }
         segmentEngine.interrupt()
         segmentFeedback=segmentEngine.feedback
-        ride.pause(at: pausedNow)
+        if var engine = protection, engine.configuration.sessionID == ride.id {
+            engine.setRecording(false, at: pausedNow)
+            protection = engine
+            if protectionRecord == nil { ride.endProtection = engine.record }
+        }
+        if let protectionRecord {
+            let excluded = ride.pauseForWorkoutProtection(at: pausedNow, record: protectionRecord)
+            if var engine = protection, engine.configuration.sessionID == ride.id {
+                engine.noteAutoPauseExcludedFixes(excluded)
+                protection = engine
+                ride.endProtection = engine.record
+            }
+        } else {
+            ride.pause(at: pausedNow)
+        }
         pauseRopeCounting(&ride, at: pausedNow)
         kiteDiagnostic.pause(rideID: ride.id)
         apply(ride, now: pausedNow)
@@ -477,6 +500,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         state = "paused"
         status = "Paused"
         heartRate = .paused
+        stopProtectionMotionUpdates()
         persist(force: true)
         manager.stopUpdatingLocation()
         if pauseSession, workout?.state == .running { workout?.pause() }
@@ -496,6 +520,14 @@ final class WatchRecorder: NSObject, ObservableObject {
     func resume() {
         guard var ride = draft, ride.state == "paused" else { return }
         let resumedNow = Date().timeIntervalSince1970
+        if protection?.configuration.sessionID != ride.id {
+            configureProtection(for: ride, now: resumedNow)
+        }
+        if var engine = protection, engine.configuration.sessionID == ride.id {
+            engine.setRecording(true, at: resumedNow)
+            protection = engine
+            ride.endProtection = engine.record
+        }
         ride.resume(at: resumedNow)
         draft = ride
         if ride.activity == "Kitesurfing" { kiteDiagnostic.begin(rideID: ride.id, ownerID: ride.ownerID) }
@@ -520,6 +552,8 @@ final class WatchRecorder: NSObject, ObservableObject {
         lockScreen()
         startTicker()
         announcePresence(force: true)
+        startProtectionMotionUpdates()
+        WatchWorkoutNotificationCenter.shared.requestAuthorizationIfNeeded()
     }
 
     func lockScreen() {
@@ -536,7 +570,12 @@ final class WatchRecorder: NSObject, ObservableObject {
     }
 
     func discard() {
-        if let draft { kiteDiagnostic.finish(rideID: draft.id, discard: true) }
+        if let draft {
+            kiteDiagnostic.finish(rideID: draft.id, discard: true)
+            WatchWorkoutNotificationCenter.shared.cancel(sessionID: draft.id)
+        }
+        stopProtectionMotionUpdates()
+        protection = nil
         ticker?.invalidate(); ticker = nil
         manager.stopUpdatingLocation()
         // A discarded ride leaves nothing behind in Apple Health.
@@ -631,12 +670,16 @@ final class WatchRecorder: NSObject, ObservableObject {
             lastFixAt = now
             currentSpeed = samples.last.map(\.speed).flatMap { $0 >= 0 ? $0 : nil }
         }
-        guard accepted || ride.points.count != pointCount else { return }
+        guard accepted || ride.points.count != pointCount else {
+            noteProtectionLocation(samples, now: now)
+            return
+        }
         // Folding the elapsed time in now means a crash costs milliseconds of
         // duration, never the whole stretch since the last save.
         ride.checkpoint(at: now)
         apply(ride, now: now)
         persist(force: false)
+        noteProtectionLocation(samples, now: now)
     }
 
     private func apply(_ ride: WatchRideDraft, now: Double) {
@@ -702,8 +745,9 @@ final class WatchRecorder: NSObject, ObservableObject {
         refreshRecordingLock()
         // A paused ride is still an open recording, so the iPhone keeps hearing of it.
         announcePresence(force: false)
-        guard var ride = draft, ride.isRecording else { return }
         let now = Date().timeIntervalSince1970
+        tickProtection(now: now)
+        guard var ride = draft, ride.isRecording else { return }
         ride.checkpoint(at: now)
         if WatchCatalog.isRopeSkipping(ride.activity) {
             ropeMotion.advance(to: now)
@@ -721,6 +765,165 @@ final class WatchRecorder: NSObject, ObservableObject {
         refreshCrossDevice(now: now)
     }
 
+    // MARK: - Workout end protection
+
+    private func configureProtection(for ride: WatchRideDraft, now: Double) {
+        let available = CMMotionActivityManager.isActivityAvailable()
+        let status = CMMotionActivityManager.authorizationStatus()
+        let monitoring = available && status != .denied && status != .restricted && ride.isRecording
+        let configuration = WorkoutProtectionConfiguration(
+            sessionID: ride.id, activity: ride.activity,
+            indoor: !ActivityCapabilities.of(ride.activity, indoor: ride.indoor).gps,
+            startedAt: ride.startedAt, savedPlaces: [], motionMonitoring: monitoring,
+            restored: ride.endProtection)
+        var engine = WorkoutProtectionEngine(configuration: configuration)
+        engine.setRecording(ride.isRecording, at: now)
+        protection = engine
+        if ride.isRecording {
+            startProtectionMotionUpdates()
+            WatchWorkoutNotificationCenter.shared.requestAuthorizationIfNeeded()
+        } else {
+            stopProtectionMotionUpdates()
+        }
+    }
+
+    private func startProtectionMotionUpdates() {
+        guard !protectionMotionRunning, let ride = draft, ride.isRecording,
+              CMMotionActivityManager.isActivityAvailable() else { return }
+        let status = CMMotionActivityManager.authorizationStatus()
+        guard status != .denied, status != .restricted else { return }
+        protectionMotionRunning = true
+        protectionMotion.startActivityUpdates(to: .main) { [weak self] activity in
+            guard let self, let activity else { return }
+            Task { @MainActor in self.ingestProtectionMotion(activity) }
+        }
+    }
+
+    private func stopProtectionMotionUpdates() {
+        guard protectionMotionRunning else { return }
+        protectionMotion.stopActivityUpdates()
+        protectionMotionRunning = false
+    }
+
+    private func ingestProtectionMotion(_ activity: CMMotionActivity) {
+        guard let ride = draft, ride.isRecording, var engine = protection,
+              engine.configuration.sessionID == ride.id else { return }
+        let now = Date().timeIntervalSince1970
+        var types: [String] = []
+        if activity.walking { types.append("Walking") }
+        if activity.running { types.append("Running") }
+        if activity.cycling { types.append("Cycling") }
+        if activity.automotive { types.append("Driving") }
+        if activity.stationary { types.append("Stationary") }
+        let confidence = activity.confidence == .high ? "high" : activity.confidence == .medium ? "medium" : "low"
+        let evidence = MotionEvidence(types: types, confidence: confidence, timestamp: now, continuous: true,
+                                      startedAt: activity.startDate.timeIntervalSince1970)
+        let before = engine.record
+        let action = engine.observe(motion: evidence, now: now)
+        protection = engine
+        if let action {
+            applyProtection(action, rideID: ride.id)
+        } else if engine.record != before {
+            draft?.endProtection = engine.record
+            persist(force: true)
+        }
+    }
+
+    private func noteProtectionLocation(_ samples: [CLLocation], now: Double) {
+        guard let ride = draft, ride.isRecording, var engine = protection,
+              engine.configuration.sessionID == ride.id else { return }
+        let before = engine.record
+        var action: WorkoutProtectionAction?
+        for location in samples {
+            let point = GPSPoint(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude,
+                                 timestamp: location.timestamp.timeIntervalSince1970,
+                                 accuracy: location.horizontalAccuracy, altitude: location.altitude,
+                                 speed: max(0, location.speed))
+            action = engine.observe(location: point, now: now)
+            if action != nil { break }
+        }
+        protection = engine
+        if let action {
+            applyProtection(action, rideID: ride.id)
+        } else if engine.record != before {
+            draft?.endProtection = engine.record
+            persist(force: true)
+        }
+    }
+
+    private func tickProtection(now: Double) {
+        guard let ride = draft, ride.isRecording, var engine = protection,
+              engine.configuration.sessionID == ride.id else { return }
+        let before = engine.record
+        let action = engine.tick(now: now)
+        protection = engine
+        if let action {
+            applyProtection(action, rideID: ride.id)
+        } else if engine.record != before {
+            draft?.endProtection = engine.record
+            persist(force: true)
+        }
+    }
+
+
+    private func applyProtection(_ action: WorkoutProtectionAction, rideID: String) {
+        guard let ride = draft, ride.id == rideID else { return }
+        switch action {
+        case .autoPause(let event):
+            guard ride.isRecording, let suspected = event.suspectedEndAt ?? Optional(event.detectedAt) else { return }
+            let record = protection?.record ?? WorkoutProtectionRecord(autoPause: event)
+            pause(at: suspected, protectionRecord: record)
+            if WorkoutProtectionPolicy.shouldDeliverNotification(sessionID: ride.id,
+                remoteSessionID: WatchConnectivitySession.shared.remoteRecording?.sessionID) {
+                WatchWorkoutNotificationCenter.shared.notify(event: event, activity: ride.activity, sessionID: ride.id)
+            }
+            WatchDiagnostics.log("protection", "Watch workout automatically paused",
+                                 ["suspectedEndAt": String(Int(suspected)), "episode": event.episodeKey])
+            WKInterfaceDevice.current().play(.notification)
+        case .reminder(let event):
+            guard ride.isRecording else { return }
+            if let record = protection?.record {
+                draft?.endProtection = record
+                persist(force: true)
+            }
+            if WorkoutProtectionPolicy.shouldDeliverNotification(sessionID: ride.id,
+                remoteSessionID: WatchConnectivitySession.shared.remoteRecording?.sessionID) {
+                WatchWorkoutNotificationCenter.shared.notify(event: event, activity: ride.activity, sessionID: ride.id)
+            }
+            WatchDiagnostics.log("protection", "Watch workout end reminder",
+                                 ["reason": event.reason.rawValue, "episode": event.episodeKey])
+            WKInterfaceDevice.current().play(.notification)
+        }
+    }
+
+    func handleProtectionNotification(action: String, sessionID: String, reason: String, episodeKey: String) {
+        guard let ride = draft, ride.id.lowercased() == sessionID.lowercased() else { return }
+        switch action {
+        case WorkoutProtectionPolicy.endAction:
+            finish()
+        case WorkoutProtectionPolicy.resumeAction:
+            guard ride.state == "paused" else { return }
+            resume()
+        case WorkoutProtectionPolicy.keepAction:
+            guard ride.isRecording, var engine = protection, engine.configuration.sessionID == ride.id,
+                  let reason = WorkoutProtectionReason(rawValue: reason), !episodeKey.isEmpty else { return }
+            engine.acknowledge(reason: reason, episodeKey: episodeKey)
+            protection = engine
+            draft?.endProtection = engine.record
+            persist(force: true)
+            WatchDiagnostics.log("protection", "Watch workout reminder kept recording",
+                                 ["reason": reason.rawValue, "episode": episodeKey])
+        default:
+            break
+        }
+    }
+
+    func openActiveWorkoutFromNotification() {
+        guard hasRide else { return }
+        openRecordingRequest += 1
+    }
+
+
     // MARK: - Finish
 
     // Ordering matters: the finished ride is written, then handed to the durable
@@ -730,6 +933,8 @@ final class WatchRecorder: NSObject, ObservableObject {
     func finish() {
         guard let current = draft, !finishing else { return }
         finishing = true
+        stopProtectionMotionUpdates()
+        WatchWorkoutNotificationCenter.shared.cancel(sessionID: current.id)
         ticker?.invalidate(); ticker = nil
         manager.stopUpdatingLocation()
 
@@ -843,6 +1048,7 @@ final class WatchRecorder: NSObject, ObservableObject {
         try? store.markQueued(ride)
         try? store.clear()
         draft = nil
+        protection = nil
         handedOff = ride
         kiteDiagnostic.finish(rideID: ride.id)
         state = "finished"
@@ -1455,6 +1661,10 @@ extension WatchRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate 
         lastHeartRate = sample
         heartRate = .live(sample.bpm)
         heartRateSummary = ride.heartRateSummary
+        if var engine = protection, engine.configuration.sessionID == ride.id {
+            engine.observeHeartRate(bpm: sample.bpm, at: sample.timestamp)
+            protection = engine
+        }
         persist(force: false)
     }
 
@@ -1554,4 +1764,101 @@ extension WatchRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate 
         otherRecording = other
     }
     func clearStartBlock() { startBlocked = nil }
+}
+// Actionable watch notifications for intelligent workout end protection. The
+// iPhone remains responsible for the 2 h / 6 h forgotten-recording reminders;
+// these immediate notifications are only produced by the Watch's own recording.
+final class WatchWorkoutNotificationCenter: NSObject, UNUserNotificationCenterDelegate {
+    static let shared = WatchWorkoutNotificationCenter()
+    private let center = UNUserNotificationCenter.current()
+
+    private override init() { super.init() }
+
+    func install() {
+        let end = UNNotificationAction(identifier: WorkoutProtectionPolicy.endAction,
+                                       title: "End Workout", options: [.destructive])
+        let resume = UNNotificationAction(identifier: WorkoutProtectionPolicy.resumeAction,
+                                          title: "Resume Workout", options: [])
+        let keep = UNNotificationAction(identifier: WorkoutProtectionPolicy.keepAction,
+                                        title: "Keep Recording", options: [])
+        let autoPause = UNNotificationCategory(identifier: WorkoutProtectionPolicy.categoryAutoPause,
+                                               actions: [end, resume], intentIdentifiers: [], options: [])
+        let reminder = UNNotificationCategory(identifier: WorkoutProtectionPolicy.categoryReminder,
+                                              actions: [end, keep], intentIdentifiers: [], options: [])
+        center.setNotificationCategories([autoPause, reminder])
+        center.delegate = self
+    }
+
+    func requestAuthorizationIfNeeded() {
+        #if DEBUG
+        if ProcessInfo.processInfo.arguments.contains("-watchSelfCheck") { return }
+        #endif
+        center.getNotificationSettings { [weak self] settings in
+            guard settings.authorizationStatus == .notDetermined else { return }
+            self?.center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+    }
+
+    func notify(event: WorkoutProtectionEvent, activity: String, sessionID: String) {
+        let text = WorkoutProtectionMessage.text(for: event, activity: activity)
+        let content = UNMutableNotificationContent()
+        content.title = text.title
+        content.body = text.body
+        content.sound = .default
+        content.categoryIdentifier = WorkoutProtectionPolicy.notificationCategory(for: event.reason)
+        content.threadIdentifier = sessionID
+        content.userInfo = [
+            "route": ["screen": "record"],
+            WorkoutProtectionPolicy.sessionKey: sessionID,
+            WorkoutProtectionPolicy.reasonKey: event.reason.rawValue,
+            WorkoutProtectionPolicy.episodeKey: event.episodeKey,
+            WorkoutProtectionPolicy.deviceKey: RecordingPresence.watch
+        ]
+        let id = WorkoutProtectionPolicy.notificationIdentifier(sessionID: sessionID, event: event)
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+
+    func cancel(sessionID: String) {
+        let prefix = WorkoutProtectionPolicy.notificationPrefix + sessionID.lowercased() + "."
+        center.getPendingNotificationRequests { [weak self] requests in
+            guard let self else { return }
+            let ids = requests.map(\.identifier).filter { $0.hasPrefix(prefix) }
+            if !ids.isEmpty { self.center.removePendingNotificationRequests(withIdentifiers: ids) }
+        }
+        center.getDeliveredNotifications { [weak self] notifications in
+            guard let self else { return }
+            let ids = notifications.map(\.request.identifier).filter { $0.hasPrefix(prefix) }
+            if !ids.isEmpty { self.center.removeDeliveredNotifications(withIdentifiers: ids) }
+        }
+    }
+
+    private func isProtection(_ notification: UNNotification) -> Bool {
+        notification.request.identifier.hasPrefix(WorkoutProtectionPolicy.notificationPrefix)
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+                                withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        completionHandler(isProtection(notification) ? [.banner, .sound] : [])
+    }
+
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler completionHandler: @escaping () -> Void) {
+        guard isProtection(response.notification) else { completionHandler(); return }
+        let action = response.actionIdentifier
+        if action == UNNotificationDismissActionIdentifier { completionHandler(); return }
+        if action == UNNotificationDefaultActionIdentifier {
+            Task { @MainActor in WatchRecorder.shared.openActiveWorkoutFromNotification() }
+            completionHandler()
+            return
+        }
+        let info = response.notification.request.content.userInfo
+        let sessionID = info[WorkoutProtectionPolicy.sessionKey] as? String ?? ""
+        let reason = info[WorkoutProtectionPolicy.reasonKey] as? String ?? ""
+        let episode = info[WorkoutProtectionPolicy.episodeKey] as? String ?? ""
+        Task { @MainActor in
+            WatchRecorder.shared.handleProtectionNotification(action: action, sessionID: sessionID,
+                                                              reason: reason, episodeKey: episode)
+        }
+        completionHandler()
+    }
 }

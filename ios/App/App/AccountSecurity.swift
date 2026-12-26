@@ -214,6 +214,9 @@ extension LocationRecorder {
         // Restore a stop that is still inside its continuation window, and close
         // any provisional journey that can no longer be continued.
         if !storage!.evidenceRecoveryBlocked { restoreSettledAutomaticJourney() }
+        // Configure protection after init/account binding has finished, so it can
+        // safely read the Watch manager and notification coordinator.
+        DispatchQueue.main.async { [weak self] in self?.configureWorkoutProtectionFromActive() }
     }
     static func boundSinceKey(_ id: String) -> String { "letm3go-bound-since-\(id)" }
     func stopAccount() throws {
@@ -238,6 +241,8 @@ extension LocationRecorder {
         stopContinuousLocation(); stopSignificantMonitoring(); stopVisitMonitoring(); stopMotionUpdates()
         for region in manager.monitoredRegions { stopRegionMonitoring(region) }
         motion = MotionEvidence()
+        workoutProtection = nil; protectionLastMotionAt = nil; protectionHistoryInFlight = false
+        WorkoutNotificationCenter.shared.cancelAllProtectionNotifications()
         if var trip = active { trip.pause(at:Date().timeIntervalSince1970); try storage?.save(trip); active = trip }
         if automaticTrip != nil || settledTripID != nil {
             try finishAutomatic(reason:"Recording stopped: the recorder was locked or signed out",trigger:"stopAccount",event:"the recorder was locked or signed out")

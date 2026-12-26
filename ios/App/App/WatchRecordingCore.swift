@@ -717,10 +717,11 @@ enum ForgottenRecording {
         if let index = latestPassed { result.insert(Reminder(id: identifier(sessionID: p.sessionID, index: index), at: now + soon), at: 0) }
         return result
     }
-    static func message(activity: String, state: String, startedAt: Double, formatter: (Double) -> String) -> (title: String, body: String) {
+    static func message(activity: String, state: String, startedAt: Double, deviceName: String = "Apple Watch",
+                        formatter: (Double) -> String) -> (title: String, body: String) {
         let name = WatchCatalog.title(activity)
         let since = formatter(startedAt)
         return (state == "paused" ? "Paused recording still open" : "Still recording?",
-                "Your Apple Watch \(state == "paused" ? "has a paused" : "has been recording") \(name) since \(since). Open letm3go to finish it.")
+                "Your \(deviceName) \(state == "paused" ? "has a paused" : "has been recording") \(name) since \(since). Open letm3go to finish it.")
     }
 }

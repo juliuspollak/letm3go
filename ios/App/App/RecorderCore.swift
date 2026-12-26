@@ -1429,6 +1429,9 @@ struct ActivityDetails: Codable {
     var recordingPrecision: String?
     // Other records on this iPhone covering the same time. Both are kept.
     var overlaps: [WatchOverlap]?
+    // Intelligent workout end protection: automatic pause evidence and reminder
+    // episodes. Optional so records written by earlier builds decode unchanged.
+    var endProtection: WorkoutProtectionRecord?
 }
 struct ActivityWeather: Codable, Equatable {
     var condition: String

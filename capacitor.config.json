@@ -5,7 +5,8 @@
   "ios": {
     "contentInset": "never",
     "backgroundColor": "#f6f7fb",
-    "appendUserAgent": "Letm3go/1.0 (au.jpollak.journey)"
+    "appendUserAgent": "Letm3go/1.0 (au.jpollak.journey)",
+    "handleApplicationNotifications": false
   },
   "plugins": {
     "PushNotifications": {

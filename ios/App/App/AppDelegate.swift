@@ -7,6 +7,8 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     var window: UIWindow?
 
     func application(_ application: UIApplication, didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        // Own local workout notifications and forward everything else to Capacitor.
+        WorkoutNotificationCenter.shared.install()
         // Restore monitoring on location-triggered launches, before any web view is created.
         LocationRecorder.shared.recordDiagnostic("lifecycle",launchOptions?[.location] != nil ? "iOS launched the app for a location event" : "Application process launched")
         // WatchConnectivity must be activated before iOS can deliver a ride the

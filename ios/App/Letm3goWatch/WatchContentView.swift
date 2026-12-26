@@ -45,7 +45,13 @@ struct WatchContentView: View {
                     }
                 }
         }
-        .onAppear { recorder.refresh() }
+        .onAppear {
+            recorder.refresh()
+            if recorder.hasRide, recorder.openRecordingRequest > 0 { path = [.recording] }
+        }
+        .onChange(of: recorder.openRecordingRequest) { _ in
+            if recorder.hasRide { path = [.recording] }
+        }
         .onChange(of: scenePhase) { phase in
             if phase == .active { recorder.retryUnresolvedWorkoutRecovery(); recorder.refreshRecordingLock() }
             KiteDiagnosticRecorder.shared.scene(phase)

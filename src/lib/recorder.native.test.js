@@ -1,10 +1,10 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const m = vi.hoisted(() => ({ platform: 'ios', getState: vi.fn(), currentPosition: vi.fn() }));
+const m = vi.hoisted(() => ({ platform: 'ios', getState: vi.fn(), currentPosition: vi.fn(), addListener: vi.fn() }));
 vi.mock('@capacitor/core', () => ({
   Capacitor: { getPlatform: () => m.platform, isNativePlatform: () => m.platform === 'ios' },
   registerPlugin: () => m,
 }));
-import { emptyRecorder, recorder, recorderAvailable } from './recorder.js';
+import { emptyRecorder, onOpenRecording, recorder, recorderAvailable } from './recorder.js';
 
 beforeEach(() => { m.platform = 'ios'; });
 
@@ -39,6 +39,14 @@ it('reports an unavailable, unready recorder on the web build', async () => {
   expect(state).toBe(emptyRecorder);
   expect(state).toMatchObject({ trips: [], active: null, permission: 'unavailable', storageReady: false, build: 'web' });
   expect(m.getState).not.toHaveBeenCalled();
+});
+
+it('subscribes native notification taps to opening the active workout', async () => {
+  const handle = { remove: vi.fn() };
+  m.addListener.mockResolvedValue(handle);
+  const listener = vi.fn();
+  expect(await onOpenRecording(listener)).toBe(handle);
+  expect(m.addListener).toHaveBeenCalledWith('openRecording', listener);
 });
 
 it('forwards publisher intent and its freshness bound to native fix selection', async () => {

@@ -102,7 +102,7 @@ import Onboarding from './components/Onboarding.jsx';
 import AccountSettings from './components/AccountSettings.jsx';
 import Household from './components/Household.jsx';
 import { useRecorder } from './lib/useRecorder.js';
-import { recorder, recorderAvailable, recordedJourney, visibleRecorderJourneys } from './lib/recorder.js';
+import { recorder, recorderAvailable, recordedJourney, visibleRecorderJourneys, onOpenRecording } from './lib/recorder.js';
 import HouseholdPlaces from './components/HouseholdPlaces.jsx';
 import {useHouseholdPlaces} from './lib/useHouseholdPlaces.js';
 import {useSocialRestPlaces} from './lib/useSocialRestPlaces.js';
@@ -281,6 +281,14 @@ function PrivateApp(){
  const [pendingFrost,setPendingFrost]=useState(false);
  const [tour,setTour]=useState(()=>needsTour(session.user.id)?'auto':null);
  const [tab,setTab]=useState(familySetup?'Social':'Home'),[selected,setSelected]=useState(null),[sheet,setSheet]=useState(null),[query,setQuery]=useState(''),[filter,setFilter]=useState('All activities'),[dayFilter,setDayFilter]=useState(DEFAULT_TRIP_DATE),[sortPreference,setSortPreference]=useState(()=>{const saved=localStorage.getItem('letm3go-trip-sort');return ['newest','distance','duration'].includes(saved)?saved:'newest';}),[favouritesOnly,setFavouritesOnly]=useState(false),[error,setError]=useState(''),[lightbox,setLightbox]=useState(null),[theme,setTheme]=useState(()=>localStorage.getItem('letm3go-theme')||'light');
+ useEffect(()=>{
+  let alive=true,handle;
+  void onOpenRecording(()=>{
+   if(!alive)return;
+   setSelected(null);setSheet(null);setOpenSocialJourney(null);setTab('Record');
+  }).then(listener=>{if(alive)handle=listener;else void listener?.remove();}).catch(()=>{});
+  return()=>{alive=false;void handle?.remove();};
+ },[]);
  // The Segments layer loads only the settled visible area, only while the Map shows it.
  const [mapArea,setMapArea]=useState(null);
  // Notifications: the badge on your profile bubble, push taps and pokes.

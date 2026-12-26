@@ -6028,3 +6028,6 @@ do {
     check(WatchWorkoutLifecycle.orphanRecovery(hasSession: false, failed: false) == .absent, "successful retry without a workout releases abandoned diagnostics")
     check(WatchWorkoutLifecycle.orphanRecovery(hasSession: true, failed: false) == .recovered, "a recovered workout follows the existing orphan cleanup")
 }
+
+
+workoutProtectionTests { ok, message in check(ok, message) }

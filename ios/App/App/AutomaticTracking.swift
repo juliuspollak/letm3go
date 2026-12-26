@@ -28,6 +28,9 @@ extension LocationRecorder {
                 self.diagnosticLastMotionAt=now
                 self.recordDiagnostic("motion","Motion classification delivered",details:["motionStartedAt":String(activity.startDate.timeIntervalSince1970)])
             }
+            // Smart end protection uses the same Core Motion classification for
+            // every manual workout, including indoor workouts with no GPS route.
+            self.noteWorkoutProtectionMotion(self.motion, now: now)
             if self.automaticAvailable {
                 self.detector.noteMotion(self.motion,now:now)
                 if let trip = self.automaticTrip, JourneyFamily.detected(trip) == .driving,

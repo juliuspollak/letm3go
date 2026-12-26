@@ -48,6 +48,10 @@
 		50B271D11FEDC1A000F3C39B /* public in Resources */ = {isa = PBXBuildFile; fileRef = 50B271D01FEDC1A000F3C39B /* public */; };
 		9582B6832FE993A70072D4E8 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9582B6822FE993A50072D4E8 /* SceneDelegate.swift */; };
 		B20000000000000000000001 /* RecorderCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000001; };
+		BF2000000000000000000001 /* WorkoutProtectionCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF1000000000000000000001; };
+		BF2000000000000000000002 /* WorkoutProtectionCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF1000000000000000000001; };
+		BF2000000000000000000003 /* WorkoutNotificationCenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF1000000000000000000002; };
+		BF2000000000000000000004 /* WorkoutProtection.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF1000000000000000000003; };
 		B20000000000000000000002 /* LocationRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000002; };
 		B20000000000000000000003 /* WatchActivityCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000003; };
 		B20000000000000000000033 /* WatchRecordingCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000033; };
@@ -152,6 +156,9 @@
 		9582B6822FE993A50072D4E8 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		958DCC722DB07C7200EA8C5F /* debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = debug.xcconfig; path = ../debug.xcconfig; sourceTree = SOURCE_ROOT; };
 		B10000000000000000000001 /* RecorderCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecorderCore.swift; sourceTree = "<group>"; };
+		BF1000000000000000000001 /* WorkoutProtectionCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutProtectionCore.swift; sourceTree = "<group>"; };
+		BF1000000000000000000002 /* WorkoutNotificationCenter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutNotificationCenter.swift; sourceTree = "<group>"; };
+		BF1000000000000000000003 /* WorkoutProtection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutProtection.swift; sourceTree = "<group>"; };
 		B10000000000000000000002 /* LocationRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocationRecorder.swift; sourceTree = "<group>"; };
 		B10000000000000000000003 /* WatchActivityCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchActivityCore.swift; sourceTree = "<group>"; };
 		B10000000000000000000033 /* WatchRecordingCore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchRecordingCore.swift; sourceTree = "<group>"; };
@@ -224,6 +231,9 @@
 			isa = PBXGroup;
 			children = (
 				B10000000000000000000001 /* RecorderCore.swift */,
+				BF1000000000000000000001 /* WorkoutProtectionCore.swift */,
+				BF1000000000000000000002 /* WorkoutNotificationCenter.swift */,
+				BF1000000000000000000003 /* WorkoutProtection.swift */,
 				B10000000000000000000002 /* LocationRecorder.swift */,
 				AD1000000000000000000001 /* ActivityDetailsCore.swift */,
 				AD1000000000000000000002 /* ActivityPhotoServices.swift */,
@@ -442,6 +452,9 @@
 			files = (
 				504EC3081FED79650016851F /* AppDelegate.swift in Sources */,
 				B20000000000000000000001 /* RecorderCore.swift in Sources */,
+				BF2000000000000000000001 /* WorkoutProtectionCore.swift in Sources */,
+				BF2000000000000000000003 /* WorkoutNotificationCenter.swift in Sources */,
+				BF2000000000000000000004 /* WorkoutProtection.swift in Sources */,
 				B20000000000000000000002 /* LocationRecorder.swift in Sources */,
 				AD2000000000000000000001 /* ActivityDetailsCore.swift in Sources */,
 				AD2000000000000000000002 /* ActivityPhotoServices.swift in Sources */,
@@ -498,6 +511,7 @@
 				D10000000000000000000014 /* KiteDiagnosticView.swift in Sources */,
 				C20000000000000000000005 /* WatchConnectivitySession.swift in Sources */,
 				C20000000000000000000007 /* RecorderCore.swift in Sources */,
+				BF2000000000000000000002 /* WorkoutProtectionCore.swift in Sources */,
 				C20000000000000000000009 /* WatchActivityCore.swift in Sources */,
 				C20000000000000000000033 /* WatchRecordingCore.swift in Sources */,
 				C20000000000000000000044 /* RopeSkippingCore.swift in Sources */,

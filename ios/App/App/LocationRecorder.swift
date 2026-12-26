@@ -66,6 +66,13 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
     var motion = MotionEvidence()
     var recentAutomaticWalkingMotion: MotionEvidence?
     var detector = AutomaticDetector()
+    // Smart workout end protection for manual recordings (shared pure engine).
+    var workoutProtection: WorkoutProtectionEngine?
+    var protectionLastMotionAt: Double?
+    var protectionHistoryInFlight = false
+    // Notification tap asks the web UI to open the Record screen once it is listening.
+    var openRecordingRequestHandler: (() -> Void)?
+    var pendingOpenRecordingRequest = false
     var automaticTrip: RecordedActivity?
     // A stopped journey is published to history immediately and stays open for a
     // context-based window. `settledTripID` points at that published record so a
@@ -714,7 +721,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         defer { announceDeferredJourneyChange() }
         manager.delegate = self
         refreshLocationServicesAvailable()
-        foregroundLocationObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.noteExecution("foreground");self?.recordDiagnostic("lifecycle","App became active");self?.refreshLocationServicesAvailable();self?.refreshAutomaticMonitoring();self?.recoverStalledAutomaticGPS();self?.finishExpiredContinuation(now:Date().timeIntervalSince1970);self?.noteForegroundReturn(now:Date().timeIntervalSince1970) }
+        foregroundLocationObserver = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in self?.noteExecution("foreground");self?.recordDiagnostic("lifecycle","App became active");self?.refreshLocationServicesAvailable();self?.refreshAutomaticMonitoring();self?.recoverStalledAutomaticGPS();self?.tickWorkoutProtection(now:Date().timeIntervalSince1970);self?.finishExpiredContinuation(now:Date().timeIntervalSince1970);self?.noteForegroundReturn(now:Date().timeIntervalSince1970) }
         manager.desiredAccuracy = kCLLocationAccuracyBest
         manager.distanceFilter = 5
         manager.pausesLocationUpdatesAutomatically = false
@@ -758,6 +765,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
             self.confirmHouseholdLocation()
             WatchSessionManager.shared.noteRecorderChanged()
             let now = Date().timeIntervalSince1970
+            self.tickWorkoutProtection(now: now)
             guard !manualOwnsRecording else { return }
             self.checkDwellInference(now:now)
             if self.settledAt != nil { self.finishExpiredContinuation(now:now); return }
@@ -1335,7 +1343,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         let usesGPS = ActivityCapabilities.of(activity).gps
         // A workout without GPS never needs location access, so it starts with it off or denied.
         guard !usesGPS || (authorized && locationServicesAvailable) else { throw failure("Enable location access before starting.") }
-        let allowed = ["Walking", "Cycling", "MTB", "Driving", "Kitesurfing", "Hiking", "Running", "Road cycling", "Gym", "Other"]
+        let allowed = ["Walking", "Cycling", "MTB", "Driving", "Kitesurfing", "Hiking", "Running", "Road cycling", "Gym", "Strength training", "Pilates", "Rope skipping", "Other"]
         guard allowed.contains(activity) else { throw failure("Choose a supported activity.") }
         let now = Date().timeIntervalSince1970
         // Only a recording that takes over location ends an automatic journey; a Gym workout runs beside it.
@@ -1366,8 +1374,10 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         recordDiagnostic("journey","Manual journey started")
         reconcileManualExclusion()
         WatchSessionManager.shared.noteRecorderChanged()
-        if usesGPS, CMMotionActivityManager.authorizationStatus() == .authorized { startMotionUpdates() }
         beginUpdates()
+        // Every manual workout starts protection monitoring, including indoor
+        // workouts that do not run GPS. It reuses existing motion/location services.
+        configureWorkoutProtectionFromActive()
     }
     func beginUpdates() {
         // Nothing to start: this workout has no GPS, and the location services running now belong to
@@ -1380,7 +1390,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         startContinuousLocation()
         reconcileBackgroundSession("manual recording")
     }
-    func transition(_ action: String) throws {
+    func transition(_ action: String, at occurredAt: Double? = nil, protectionEvent: WorkoutProtectionEvent? = nil) throws {
         // An automatic journey can be finished while a manual one is paused.
         if action == "finishAutomatic" {
             guard automaticTrip != nil || settledTripID != nil else { throw failure("There is no automatic journey to finish.") }
@@ -1397,7 +1407,29 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         guard var trip = active, let storage = storage else { throw failure("There is no active activity.") }
         let now = Date().timeIntervalSince1970
         switch action {
-        case "pause": trip.pause(at: now)
+        case "pause":
+            if let event = protectionEvent {
+                let cutoff = occurredAt ?? event.suspectedEndAt ?? now
+                let record = workoutProtection?.record ?? WorkoutProtectionRecord(autoPause: event)
+                let excluded = trip.pauseForWorkoutProtection(at: cutoff, now: now, record: record)
+                if var engine = workoutProtection, engine.configuration.sessionID == trip.id {
+                    engine.noteAutoPauseExcludedFixes(excluded)
+                    engine.setRecording(false, at: now)
+                    workoutProtection = engine
+                    var details = trip.details ?? ActivityDetails()
+                    details.endProtection = engine.record
+                    trip.details = details
+                }
+            } else {
+                trip.pause(at: now)
+                if var engine = workoutProtection, engine.configuration.sessionID == trip.id {
+                    engine.setRecording(false, at: now)
+                    workoutProtection = engine
+                    var details = trip.details ?? ActivityDetails()
+                    details.endProtection = engine.record
+                    trip.details = details
+                }
+            }
         case "resume":
             guard trip.points.count < 50_000 else { throw failure("This activity reached the point limit. Finish it and start a new activity.") }
             guard !trip.requiresGPS || (authorized && CLLocationManager.locationServicesEnabled()) else { throw failure("Location permission is unavailable.") }
@@ -1414,12 +1446,34 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
             detector.reset()
             }
             trip.resume(at: now)
-        case "finish": trip.finish(at: now)
+            if var engine = workoutProtection, engine.configuration.sessionID == trip.id {
+                engine.setRecording(true, at: now)
+                workoutProtection = engine
+                var details = trip.details ?? ActivityDetails()
+                details.endProtection = engine.record
+                trip.details = details
+            }
+        case "finish":
+            let protection = trip.details?.endProtection
+            if let auto = protection?.autoPause, auto.resolvedAt == nil, let suspected = auto.suspectedEndAt {
+                trip.finish(at: max(trip.startedAt, min(now, suspected)))
+            } else {
+                trip.finish(at: now)
+            }
+            if var engine = workoutProtection, engine.configuration.sessionID == trip.id {
+                engine.setRecording(false, at: now)
+                workoutProtection = engine
+                var details = trip.details ?? ActivityDetails()
+                details.endProtection = engine.record
+                trip.details = details
+            }
         default: throw failure("Unknown recording action.")
         }
         try storage.save(trip)
-        if action == "finish" { trips.insert(trip, at: 0); active = nil }
-        else { active = trip }
+        if action == "finish" {
+            trips.insert(trip, at: 0); active = nil; workoutProtection = nil
+            WorkoutNotificationCenter.shared.cancel(sessionID: trip.id)
+        } else { active = trip }
         // Resuming takes ownership at once, suspending the automatic engine before
         // manual GPS starts. Pausing and finishing release it through the refresh below.
         if action == "resume" { reconcileManualExclusion() }
@@ -1429,6 +1483,8 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         // Pausing or finishing a workout without GPS has no location services of its own to release.
         if trip.requiresGPS == false { refreshAutomaticMonitoring() }
         else if active?.state == "recording" { beginUpdates() } else { stopContinuousLocation(); refreshAutomaticMonitoring(); releaseBackgroundSessionIfUnneeded("manual recording \(action == "finish" ? "finished" : "paused")") }
+        if action == "resume" { startWorkoutProtectionMonitoring() }
+        refreshWorkoutProtectionNotifications(now: now)
     }
     func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         handleObservations(locations, source: .standard)
@@ -1475,6 +1531,7 @@ final class LocationRecorder: NSObject, CLLocationManagerDelegate {
         // Apply the precision change on the fix that proves movement, not only on
         // the next 30-second reconcile.
         if liveSharingArmed, !manualRecordingLive { reconcileLiveSharingLocation() }
+        if active != nil { noteWorkoutProtectionLocation(locations) }
         if !manualRecordingLive { processAutomatic(locations,source:source);diagnosticSummary(); return }
         guard var trip = active, trip.state == "recording", trip.requiresGPS, let storage = storage else { return }
         let now = Date().timeIntervalSince1970
@@ -1674,6 +1731,10 @@ public class ManualRecorderPlugin: CAPPlugin, CAPBridgedPlugin {
         LocationRecorder.shared.journeyChangeHandler = { [weak self] in
             self?.notifyListeners("journeysChanged", data: [:])
         }
+        LocationRecorder.shared.openRecordingRequestHandler = { [weak self] in
+            self?.notifyListeners("openRecording", data: [:], retainUntilConsumed: true)
+        }
+        LocationRecorder.shared.flushPendingOpenRecordingRequest()
     }
     // Expose the authoritative recorder snapshot to JavaScript, including the
     // locked-state diagnostics. Do not require an unlocked account here: the
@@ -2141,6 +2202,7 @@ class JourneyViewController: CAPBridgeViewController {
         bridge?.registerPluginInstance(AppleMapsPlugin())
         bridge?.registerPluginInstance(ActivityDetailsPlugin())
         bridge?.registerPluginInstance(BattleFeedbackPlugin())
+        WorkoutNotificationCenter.shared.forward(to: bridge?.notificationRouter)
         _ = LocationRecorder.shared
     }
     #if DEBUG

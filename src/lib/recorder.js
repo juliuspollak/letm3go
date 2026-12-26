@@ -122,6 +122,10 @@ export const provisionalJourney = state => (state?.trips||[]).find(trip=>trip.de
 export const onJourneysChanged = handler => recorderAvailable()&&typeof native.addListener==='function'
  ? native.addListener('journeysChanged',handler)
  : Promise.resolve(null);
+// A local workout notification tap asks native to bring the active recording on screen.
+export const onOpenRecording = handler => recorderAvailable()&&typeof native.addListener==='function'
+ ? native.addListener('openRecording',handler)
+ : Promise.resolve(null);
 export function localRecorderJourneys(state,owner,cache=new WeakMap()){
  if(state.ownerID&&state.ownerID.toLowerCase()!==owner.toLowerCase())return [];
  return (state.trips||[]).filter(t=>['device','watch','simulator'].includes(t.source)&&(!(t.ownerID||t.owner_id)||(t.ownerID||t.owner_id).toLowerCase()===owner.toLowerCase())).map(t=>{
