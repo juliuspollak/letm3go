@@ -414,6 +414,15 @@ do {
     reloaded.setRecording(true, at: 1200)
     check(reloaded.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .leftIndoorLocation, episodeKey: active.episodeKey),
           "the active reminder remains actionable after relaunch")
+
+    let longRunningKey = "letm3go.forgotten-recording.session-gym.0"
+    reminderEngine.acknowledgeReminder(episodeKey: longRunningKey)
+    check(reminderEngine.record.suppressedEpisodes.contains(longRunningKey),
+          "Keep Recording suppresses an acknowledged long-running reminder")
+    let longRunningRecord = try! JSONDecoder().decode(
+        WorkoutProtectionRecord.self, from: try! JSONEncoder().encode(reminderEngine.record))
+    check(longRunningRecord.suppressedEpisodes.contains(longRunningKey),
+          "acknowledged long-running reminder suppression survives persistence")
 }
 
 

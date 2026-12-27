@@ -354,6 +354,15 @@ struct WorkoutProtectionEngine {
         syncRecord()
     }
 
+    // The legacy 2 h / 6 h forgotten-recording reminders share the same actionable
+    // notification category. Keeping one records its episode in the existing
+    // persisted suppression list so its delayed End action is rejected too.
+    mutating func acknowledgeReminder(episodeKey: String) {
+        guard !episodeKey.isEmpty else { return }
+        suppressed.insert(episodeKey)
+        syncRecord()
+    }
+
     // Notification actions are accepted only for the state they were created for:
     // an unresolved automatic pause, or the currently presented reminder. Repeating
     // an action after acknowledgement, pause/resume or completion is ignored.

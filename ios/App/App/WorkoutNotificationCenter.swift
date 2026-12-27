@@ -216,9 +216,11 @@ final class WorkoutNotificationCenter: NSObject, UNUserNotificationCenterDelegat
         let sessionID = info[WorkoutProtectionPolicy.sessionKey] as? String ?? ""
         let reason = info[WorkoutProtectionPolicy.reasonKey] as? String ?? ""
         let episode = info[WorkoutProtectionPolicy.episodeKey] as? String ?? ""
+        let deliveredAt = response.notification.date.timeIntervalSince1970
         DispatchQueue.main.async {
             LocationRecorder.shared.handleWorkoutProtectionNotification(action: action, sessionID: sessionID,
-                                                                        reason: reason, episodeKey: episode)
+                                                                        reason: reason, episodeKey: episode,
+                                                                        deliveredAt: deliveredAt)
         }
     }
 
