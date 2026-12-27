@@ -1,5 +1,5 @@
 import {useId,useRef,useState} from 'react';
-import {Activity as ActivityGlyph,ChevronDown,ChevronLeft,ChevronRight,Route,Timer} from 'lucide-react';
+import {ChevronDown,ChevronLeft,ChevronRight} from 'lucide-react';
 import ActivityIcon from './ActivityIcon.jsx';
 import {canShiftForward,dateLabel,shiftDate} from '../lib/activityFilters.js';
 import {distanceValue,distanceUnitLabel} from '../lib/distanceUnits.js';
@@ -82,17 +82,14 @@ export default function HomeDailySummary({date,today,journeys,unit,onDateChange,
   <div className="home-day-card">
    <button type="button" className="home-daily-open" aria-label={`View activities for ${label}`} onClick={guarded(()=>onOpen(date))}>
     <span className="home-daily-stat">
-     <Route className="home-daily-icon" size={16} aria-hidden="true"/>
      <span className="home-daily-value"><strong>{totals.estimated?'~':''}{distanceValue(distance,unit)}</strong><small>{distanceUnitLabel(unit)}</small></span>
      <span className="home-daily-label">Distance</span>
     </span>
     <span className="home-daily-stat">
-     <ActivityGlyph className="home-daily-icon" size={16} aria-hidden="true"/>
      <span className="home-daily-value"><strong>{totals.count}</strong></span>
      <span className="home-daily-label">{totals.count===1?'Activity':'Activities'}</span>
     </span>
     <span className="home-daily-stat">
-     <Timer className="home-daily-icon" size={16} aria-hidden="true"/>
      <span className="home-daily-value"><strong>{minutes}</strong><small>min</small></span>
      <span className="home-daily-label">Active time</span>
     </span>
