@@ -8,6 +8,7 @@ import {activitySymbol} from '../lib/mapToolbar.js';
 import {formatDuration} from '../lib/peopleMap.js';
 import {distanceText} from '../lib/distanceUnits.js';
 import {filterPersonDay,personRoutes,personFlags,boundedPersonLines,recordedDistance} from '../lib/personMapPresentation.js';
+import LoadingMark from './LoadingMark.jsx';
 
 // The Map tab's person view: the selected person's latest shared location, the day's
 // movement and selectable saved routes with an on-map activity bubble. There is no second
@@ -65,7 +66,7 @@ export default function PersonMap({person,personPin=null,photos,selfAvatar,viewe
  const selected=day.activities.find(a=>a.id===mine.selected);
  const isToday=date===today;
  const name=person?.name;
- const status=!person?'':error?error:notice?notice:loading?'Loading…':mine.activity&&day.isEmpty?'No activities match this filter.':day.isEmpty?emptyNote({isSelf,isToday,name}):'';
+ const status=!person?'':error?error:notice?notice:mine.activity&&day.isEmpty?'No activities match this filter.':day.isEmpty?emptyNote({isSelf,isToday,name}):'';
  const activityPreview=useMemo(()=>selected?{
   activityID:selected.id,title:selected.title,symbol:activitySymbol(selected.activity||''),
   detail:notice||`${activityLabel(selected.activity)||'Activity'} · ${clock(selected.startedAt,timeZone)} · ${formatDuration(selected.durationSeconds)}${selected.routes.length?' · ~'+distanceText(recordedDistance(selected)/1000,unit)+' recorded':''}`,
@@ -102,8 +103,8 @@ export default function PersonMap({person,personPin=null,photos,selfAvatar,viewe
   const hasDrawn=savedRoutes.length>0||live.length>0||day.liveRoads.length>0;
   const focusPoint=locate?.point||(shownPin&&!hasDrawn&&Array.isArray(shownPin.point)?shownPin.point:null);
   // scope changes pause following without reframing; only an explicit Locate focus moves the camera.
-  return {routes:[],styled,personDay:true,selectedActivity:selected?.id||null,activityPreview,status,scope:`${owner}|${date}`,playbackScope:timeline?.scope,playbackID,playbackMember,gaps:[],estimated:[],live:live.length?thinLine(live.at(-1)):[],pins,...(focusPoint?{focus:focusPoint}:{}),fitKey:`${owner}|${date}${locate?`|locate${locate.n}`:''}`};
- },[day,isToday,isSelf,personPin,selfPin,owner,date,locate,selected,savedRoutes,activityPreview,status,flags,timeline,name,photos,selfAvatar,viewer]);
+  return {routes:[],styled,personDay:true,selectedActivity:selected?.id||null,activityPreview,status,loading:Boolean(loading),scope:`${owner}|${date}`,playbackScope:timeline?.scope,playbackID,playbackMember,gaps:[],estimated:[],live:live.length?thinLine(live.at(-1)):[],pins,...(focusPoint?{focus:focusPoint}:{}),fitKey:`${owner}|${date}${locate?`|locate${locate.n}`:''}`};
+ },[day,isToday,isSelf,personPin,selfPin,owner,date,locate,selected,savedRoutes,activityPreview,status,loading,flags,timeline,name,photos,selfAvatar,viewer]);
  const openActivity=useCallback((id,options={})=>{
   if(isSelf){
    // My own activity: opened from this phone's copy. One that is only in the cloud (another
@@ -166,6 +167,7 @@ export default function PersonMap({person,personPin=null,photos,selfAvatar,viewe
   {/* The render slot forwards event callbacks, never invokes them during render. */}
   {/* eslint-disable-next-line react-hooks/refs */}
   {renderMap(personDay)}
+  {person&&loading&&<LoadingMark label="Loading this day"/>}
   {status?<p className="person-map-note" role={error?'alert':'status'}>{status}{notice&&!error?<button type="button" className="text-button" onClick={()=>update({notice:''})}>OK</button>:null}</p>:null}
  </div>;
 }

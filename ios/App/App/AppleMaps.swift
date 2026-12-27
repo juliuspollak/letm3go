@@ -766,6 +766,54 @@ private func activityAnnotationView(_ map:MKMapView,_ annotation:MKAnnotation)->
     view.accessibilityLabel=clustered ? "\(pins.count) activities. Zoom in to reveal activities" : pins[0].title
     return view
 }
+// The same spinning ring and route glyph as the web LoadingMark, so an embedded
+// map shows the app's standard loading image instead of a row of loading text.
+private final class MapLoadingMarkView:UIView {
+    private let track=CAShapeLayer()
+    private let ring=CAShapeLayer()
+    private let glyph=CAShapeLayer()
+    override init(frame:CGRect) {
+        super.init(frame:frame)
+        backgroundColor = .secondarySystemBackground
+        layer.cornerRadius=36;layer.shadowColor=UIColor.black.cgColor
+        layer.shadowOpacity=0.16;layer.shadowRadius=8;layer.shadowOffset=CGSize(width:0,height:4)
+        track.fillColor=nil;track.lineWidth=3;track.opacity=0.45
+        ring.fillColor=nil;ring.lineWidth=3;ring.lineCap = .round;ring.strokeStart=0;ring.strokeEnd=0.78
+        glyph.fillColor=nil;glyph.lineWidth=2.4;glyph.lineCap = .round;glyph.lineJoin = .round
+        for shape in [track,ring,glyph] {layer.addSublayer(shape)}
+        isUserInteractionEnabled=false
+        isAccessibilityElement=true
+        accessibilityLabel="Loading"
+        accessibilityTraits = .updatesFrequently
+    }
+    required init?(coder:NSCoder){fatalError("init(coder:) has not been implemented")}
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let accent=brandAccent.resolvedColor(with:traitCollection).cgColor
+        track.strokeColor=UIColor.systemGray3.resolvedColor(with:traitCollection).cgColor
+        ring.strokeColor=accent;glyph.strokeColor=accent
+        let ringRect=bounds.insetBy(dx:6,dy:6)
+        track.path=UIBezierPath(ovalIn:ringRect).cgPath;ring.path=track.path
+        track.frame=bounds;ring.frame=bounds
+        let side=min(bounds.width,bounds.height)*0.4
+        let ox=(bounds.width-side)/2,oy=(bounds.height-side)/2
+        let point={(x:CGFloat,y:CGFloat) in CGPoint(x:ox+x*side/28,y:oy+y*side/28)}
+        let path=UIBezierPath()
+        path.move(to:point(5,22));path.addLine(to:point(8,22))
+        path.addCurve(to:point(16,14),controlPoint1:point(8,17.58),controlPoint2:point(11.58,14))
+        path.addLine(to:point(16,6))
+        path.move(to:point(10.5,11.5));path.addLine(to:point(16,6));path.addLine(to:point(21.5,11.5))
+        glyph.path=path.cgPath;glyph.frame=bounds
+    }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        if window != nil,ring.animation(forKey:"spin")==nil {
+            let spin=CABasicAnimation(keyPath:"transform.rotation")
+            spin.fromValue=0;spin.toValue=CGFloat.pi*2;spin.duration=1.1;spin.repeatCount = .infinity
+            ring.add(spin,forKey:"spin")
+        } else if window == nil {ring.removeAnimation(forKey:"spin")}
+    }
+}
 // Keep the selected historical position visible over route markers.
 private func playbackMarker(_ pin:JourneyPin)->MKAnnotationView {
     let view=MKMarkerAnnotationView(annotation:pin,reuseIdentifier:nil)
@@ -868,6 +916,7 @@ private struct MapContent {
     let selectedActivity:String?
     let activityPreview:[String:Any]?
     let status:String
+    let loading:Bool
     // The saved-place map: tapping the bare map picks a location, and the place's circles frame the view.
     let pickable:Bool
     let pickerPeopleFit:Int
@@ -878,6 +927,7 @@ private struct MapContent {
         playbackScope=options["playbackScope"] as? String
         personDay=isPersonDay
         status=isPersonDay ? String((options["status"] as? String ?? "").prefix(500)) : ""
+        loading=isPersonDay && options["loading"] as? Bool == true
         scope=options["scope"] as? String
         pickable=options["pickable"] as? Bool == true
         pickerPeopleFit=options["pickerPeopleFit"] as? Int ?? 0
@@ -1055,6 +1105,7 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
     private(set) var densityDimmed=false
     private var activityPreviewKey:Data?
     private var statusLabel:UILabel?
+    private var loadingMarkView:MapLoadingMarkView?
     private var card:PhotoCard?
     private var cardBottom:NSLayoutConstraint?
     private var locationButton:UIButton?
@@ -1970,6 +2021,19 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
     // WKWebView content sits behind the embedded map; draw day notices in its native layer.
     private func layoutStatus() {
         guard let map=map else {return}
+        if content.loading {
+            statusLabel?.isHidden=true
+            let mark=loadingMarkView ?? {
+                let created=MapLoadingMarkView(frame:.zero)
+                map.addSubview(created);loadingMarkView=created
+                return created
+            }()
+            mark.isHidden=false
+            mark.frame=CGRect(x:(map.bounds.width-72)/2,y:(map.bounds.height-72)/2,width:72,height:72)
+            map.bringSubviewToFront(mark)
+            return
+        }
+        loadingMarkView?.isHidden=true
         let text=content.activityPreview == nil ? content.status : ""
         guard !text.isEmpty else {statusLabel?.isHidden=true;return}
         let label:UILabel
@@ -2049,6 +2113,7 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
         blocked.append(CGRect(x:0,y:attribution-34,width:130,height:34))
         if let card=cardFrame {blocked.append(card.insetBy(dx:-6,dy:-6))}
         if let label=statusLabel,!label.isHidden {blocked.append(label.frame.insetBy(dx:-6,dy:-6))}
+        if let mark=loadingMarkView,!mark.isHidden {blocked.append(mark.frame.insetBy(dx:-6,dy:-6))}
         blocked.append(contentsOf:exclusions())
         let placements=EdgeIndicatorLayout.place(items,bounds:bounds.insetBy(dx:6,dy:6),rail:bounds.insetBy(dx:8+size/2,dy:8+size/2),exclusions:blocked,size:size,spacing:size+6)
         var shown=Set<String>()
@@ -2099,8 +2164,8 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
         recognizers.removeAll();pickRecognizers.removeAll();onPick=nil
         for button in indicators.values {button.removeFromSuperview()}
         indicators.removeAll();indicatorData.removeAll();indicatorVersion.removeAll()
-        ([compass,card,locationButton,statusLabel] as [UIView?]).forEach{$0?.removeFromSuperview()}
-        compass=nil;card=nil;locationButton=nil;statusLabel=nil
+        ([compass,card,locationButton,statusLabel,loadingMarkView] as [UIView?]).forEach{$0?.removeFromSuperview()}
+        compass=nil;card=nil;locationButton=nil;statusLabel=nil;loadingMarkView=nil
         selectedPhoto=nil;selectedMarker=nil;highlight=[]
         controlViews.forEach{$0.removeFromSuperview()};controlViews=[];controlsKey=nil;panelScroll=nil;panelID=nil
         panelTap?.view?.removeGestureRecognizer(panelTap!);panelTap=nil

@@ -43,11 +43,14 @@ afterEach(cleanup);
 beforeEach(()=>{mock.isolated=false;mock.empty=false;mock.error='';mock.loading=false;mock.mounts=0;mock.payloads.length=0;mock.dayArgs.length=0;mock.day=null;mock.rpc.mockReset();});
 
 describe('person map activity bubble',()=>{
- it('passes pending and failed day reads to the native map surface',()=>{
-  mock.loading=true;const {view}=setup();expect(last().status).toBe('Loading…');
+ it('shows the standard loading mark while a day loads and passes failures to the native map surface',()=>{
+  mock.loading=true;const {view}=setup();
+  expect(last().status).toBe('');expect(last().loading).toBe(true);
+  expect(screen.getByRole('status',{name:'Loading this day'})).toBeInTheDocument();
   mock.loading=false;mock.error='Could not load this day.';
   view.rerender(<PersonMap person={person} viewer="me" timeZone={Z} renderMap={renderMap}/>);
-  expect(last().status).toBe('Could not load this day.');
+  expect(last().status).toBe('Could not load this day.');expect(last().loading).toBe(false);
+  expect(screen.queryByRole('status',{name:'Loading this day'})).toBeNull();
  });
  it('shows chronological flags and visible routes and scrubs to a timestamped recorded fix',()=>{
   setup();expect(last().pins.filter(p=>p.kind==='step').map(p=>p.label)).toEqual(['1','2']);
