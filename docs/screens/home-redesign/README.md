@@ -1,6 +1,17 @@
 # Home redesign screenshots
 
-## Compact Home acceptance
+## Home header Play button
+
+These iOS Simulator viewport captures use the production Home components with five expanded activities, four friends and two unread notifications. Each pair shows the top of Home and the bottom of the same scrollable page. The theme was changed through the profile.
+
+| iPhone | Theme | Expanded at top | Scrolled to bottom |
+| --- | --- | --- | --- |
+| 13 Pro Max | Light | [Viewport](header-play/iphone-13-max-light-expanded.png) | [Viewport](header-play/iphone-13-max-light-scrolled.png) |
+| 13 Pro Max | Dark | [Viewport](header-play/iphone-13-max-dark-expanded.png) | [Viewport](header-play/iphone-13-max-dark-scrolled.png) |
+| 13 mini | Light | [Viewport](header-play/iphone-13-mini-light-expanded.png) | [Viewport](header-play/iphone-13-mini-light-scrolled.png) |
+| 13 mini | Dark | [Viewport](header-play/iphone-13-mini-dark-expanded.png) | [Viewport](header-play/iphone-13-mini-dark-scrolled.png) |
+
+## Previous compact Home layout
 
 [Unscrolled iPhone 13 Pro Max viewport](compact/iphone-13-pro-max.png) captured from the app’s WKWebView in the iOS 26.5 simulator. The production Home components used fixture data for one activity and four friends. The simulator supplied the status bar, 47 pt top inset and 34 pt bottom inset.
 

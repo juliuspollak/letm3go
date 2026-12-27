@@ -133,6 +133,8 @@ it('reconciles a delayed observation after a read failure and starts a fresh bas
 
 it('toggles the theme and keeps the theme button pressed state in sync',()=>{
  setup([]);
+ expect(screen.queryByRole('button',{name:'Toggle dark theme'})).toBeNull();
+ fireEvent.click(screen.getByRole('button',{name:/Open profile/}));
  const toggle=screen.getByRole('button',{name:'Toggle dark theme',pressed:false});
  fireEvent.click(toggle);
  expect(toggle).toHaveAttribute('aria-pressed','true');
@@ -188,17 +190,16 @@ it('refreshes locations from the compact header action', async()=>{
  finish(0);
  await waitFor(()=>expect(screen.getByRole('button',{name:'Refresh locations'})).toBeEnabled());
 });
-it('places the compact Frost Siege entry below the people grid, outside the heading actions', ()=>{
- friends.people=[{user_id:'ann',display_name:'Ann',latitude:-34.5,longitude:150.9,updated_at:new Date().toISOString(),accuracy:10}];
+it('opens Play from the Home header outside the scrolling activity list',()=>{
  setup([]);
- const heading=screen.getByRole('heading',{name:'Your people'});
- const grid=screen.getByRole('list',{name:'Friends and household'});
- const entry=screen.getByRole('button',{name:'Play Frost Siege'});
- expect(heading.closest('.home-people-head')).not.toContainElement(entry);
- expect(heading.compareDocumentPosition(grid)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
- expect(grid.compareDocumentPosition(entry)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
- expect(entry).toHaveTextContent('Frost Siege');
- expect(entry).toHaveTextContent('Challenge your friends');
+ const header=document.querySelector('.topbar');
+ const play=screen.getByRole('button',{name:'Play Frost Siege'});
+ expect(header.parentElement).toHaveClass('app-shell');
+ expect(header.querySelector('.top-actions').firstElementChild).toBe(play);
+ expect(play.nextElementSibling).toHaveAccessibleName('Refresh locations');
+ expect(play.nextElementSibling.nextElementSibling).toHaveAccessibleName(/Open profile/);
+ expect(play).toHaveTextContent(/^Play$/);
+ expect(screen.getByRole('button',{name:'View map'})).toBeInTheDocument();
 });
 it('shows the totals and connects the first and last activities of the selected day', ()=>{
  setup([trip('late','Evening ride',at(0,18,30),{activity:'Cycling',distanceMeters:12000}),trip('mid','Lunchtime walk',at(0,12,0)),trip('early','Early walk',at(0,6,0))]);
