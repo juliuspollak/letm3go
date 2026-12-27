@@ -34,7 +34,7 @@ export function mapPayload(journeys=[],currentPosition=null,homePresence=null,li
    if(from&&to&&!roads.some(line=>near(line[0],from)&&near(line.at(-1),to))){const distance=gapMetres(from,to);if(distance>0&&distance<=1000)gaps.push([from,to]);}
   }
   const points=segments.flat();
-  if(points.length){pins.push({point:points[0],title:'Start',kind:'start'},{point:points.at(-1),title:'Finish',kind:'finish'});}
+  if(points.length){pins.push({point:points[0],title:j.recordingMode==='automatic'?'First recorded location':'Start',kind:'start'},{point:points.at(-1),title:'Finish',kind:'finish'});}
   (j.photos||[]).filter(p=>valid(p.point)).forEach(p=>pins.push({point:p.point,title:p.caption||'Journey photo',kind:'photo',journeyID:String(j.id),photoID:String(p.id),...(selectedPhotoID!=null&&String(p.id)===String(selectedPhotoID)?{selected:true}:{})}));
  });
  if(homePresence&&valid([homePresence.latitude,homePresence.longitude])&&homePresence.count>0)pins.push({point:[homePresence.latitude,homePresence.longitude],title:homePresence.names?.join(', ')||'Family at Home',kind:'home-presence',count:homePresence.count});
@@ -43,7 +43,7 @@ export function mapPayload(journeys=[],currentPosition=null,homePresence=null,li
  for(const pin of peoplePins)if(pin?.kind==='people'&&valid(pin.point)&&Array.isArray(pin.members)&&pin.members.length)pins.push(pin);
  return overview?{routes,pins,gaps,overview}:{routes,pins,gaps,estimated};
 }
-export const appleMaps={snapshot:options=>native.snapshot(options),open:options=>native.open(options),close:options=>native.close(options),embed:options=>native.embed(options),update:options=>native.update(options),unembed:options=>native.unembed(options),hide:options=>native.hide(options),resize:options=>native.resize(options),reset:()=>native.reset(),addListener:(event,callback)=>native.addListener(event,callback)};
+export const appleMaps={playback:options=>native.playback(options),snapshot:options=>native.snapshot(options),open:options=>native.open(options),close:options=>native.close(options),embed:options=>native.embed(options),update:options=>native.update(options),unembed:options=>native.unembed(options),hide:options=>native.hide(options),resize:options=>native.resize(options),reset:()=>native.reset(),addListener:(event,callback)=>native.addListener(event,callback)};
 
 // This page is new, so nothing the native side still holds has an owner: a web
 // content reload runs no React cleanup. Sent before any embed can be.

@@ -26,13 +26,16 @@ export default function JourneyMap({journeys,onPhoto,selectedPhotoID=null,onJour
   if(!personDay||!controls)return controls;
   const filters=personDay.filters;
   const panel=controls.panel?.id==='filters'&&filters?{id:'filters',title:'Filters',reset:filters.active?{id:'pday:reset',label:'Reset filters',text:'Reset'}:null,sections:filters.sections}
-   :controls.panel?.id==='layers'?{...controls.panel,sections:controls.panel.sections.filter(section=>section.id!=='community')}:null;
-  return {...controls,active:filters?.active||0,filters:filters?{...controls.filters,id:'panel:filters',text:'Filters',label:'Activity filters',count:filters.active,expanded:panel?.id==='filters'}:undefined,panel,date:panel?null:personDay.date};
+   :null;
+  const layers=controls.style==='satellite'
+   ?{id:'style:standard',label:'Switch to standard map',symbol:'map'}
+   :{id:'style:satellite',label:'Switch to satellite map',symbol:'globe.americas'};
+  return {...controls,layers,active:filters?.active||0,filters:filters?{...controls.filters,id:'panel:filters',text:'Filters',label:'Activity filters',count:filters.active,expanded:panel?.id==='filters'}:undefined,panel,date:panel?null:personDay.date};
  },[personDay,controls]);
  const act=useCallback(id=>{if(personDay&&typeof id==='string'&&id.startsWith('pday:'))personDay.onControl(id);else onControl?.(id);},[personDay,onControl]);
  const payload=useMemo(()=>personDay?null:withCommunitySegments({...mapPayload(journeys,currentPosition,homePresence,livePeople,peoplePins,{overview:overviewKey,selectedPhotoID}),...(focusPoint?{focus:[focusPoint.latitude,focusPoint.longitude]}:{}),...(camera?{camera}:{})},segmentLayer),[personDay,journeys,currentPosition,homePresence,livePeople,peoplePins,overviewKey,selectedPhotoID,focusPoint,camera,segmentLayer]);
  const personPayload=useMemo(()=>personDay?{...personDay.payload,...(camera?{camera:{...camera,includeRoutes:false}}:{})}:null,[personDay,camera]);
- return <AppleMap onResumeFullscreen={onResumeFullscreen} resumeFullscreen={resumeFullscreen} viewportKey={viewportKey} embeddedEnabled={embeddedEnabled} onLocate={personDay?personDay.onLocate:onLocate} locating={personDay?personDay.locating:locating} onCamera={onCamera} overview={personDay?null:overview} controls={toolbar} onControl={personDay?act:onControl} onRegion={personDay?null:onRegion} onSegment={personDay?null:onSegment} dynamic={Boolean(personDay)} onStep={personDay?.onStep} payload={personPayload||payload} large={large} onResult={result=>{
+ return <AppleMap timeline={personDay?.timeline} onResumeFullscreen={onResumeFullscreen} resumeFullscreen={resumeFullscreen} viewportKey={viewportKey} embeddedEnabled={embeddedEnabled} onLocate={personDay?personDay.onLocate:onLocate} locating={personDay?personDay.locating:locating} onCamera={onCamera} overview={personDay?null:overview} controls={toolbar} onControl={personDay?act:onControl} onRegion={personDay?null:onRegion} onSegment={personDay?null:onSegment} dynamic={Boolean(personDay)} onStep={personDay?.onStep} payload={personPayload||payload} large={large} onResult={result=>{
   if(!result?.photoID)return;
   // Only a journey this map was given, and only one that owns the photo.
   const journey=journeys.find(j=>String(j.id)===result.journeyID);

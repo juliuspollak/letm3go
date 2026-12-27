@@ -898,6 +898,9 @@ final class WatchRecorder: NSObject, ObservableObject {
 
     func handleProtectionNotification(action: String, sessionID: String, reason: String, episodeKey: String) {
         guard let ride = draft, ride.id.lowercased() == sessionID.lowercased() else { return }
+        if reason == WorkoutProtectionReason.vehicle.rawValue {
+            guard ride.state == "paused", ride.endProtection?.hasPendingAutoPause(episodeKey) == true else { return }
+        }
         switch action {
         case WorkoutProtectionPolicy.endAction:
             finish()

@@ -33,6 +33,9 @@ private func estimatedRenderer(_ line: EstimatedPolyline) -> MKPolylineRenderer 
 // the segment editor, and the recording behind them when it is muted.
 private final class StyledLine: MKPolyline {
     var color: UIColor = .systemGray3
+    var activityID:String?
+    var highlighted=false
+    var displayWidth:CGFloat {highlighted ? max(8,width+3) : width}
     var width: CGFloat = 5
 }
 private struct StyledRoute {
@@ -49,7 +52,7 @@ private func hexColor(_ value: Any?) -> UIColor {
 }
 private func styledRenderer(_ line: StyledLine) -> MKPolylineRenderer {
     let renderer=MKPolylineRenderer(polyline:line)
-    renderer.strokeColor=line.color;renderer.lineWidth=line.width;renderer.lineCap = .round;renderer.lineJoin = .round
+    renderer.strokeColor=line.color;renderer.lineWidth=line.displayWidth;renderer.lineCap = .round;renderer.lineJoin = .round
     return renderer
 }
 // The lines a payload draws: the routes (muted grey when "muted") and then the
@@ -60,7 +63,7 @@ private func routeOverlays(_ content: MapContent) -> [MKPolyline] {
         if content.muted { let line=StyledLine(coordinates:segment,count:segment.count);line.color=mutedRouteColor;line.width=3;lines.append(line) }
         else { lines.append(MKPolyline(coordinates:segment,count:segment.count)) }
     }
-    for route in content.styled { let line=StyledLine(coordinates:route.coordinates,count:route.coordinates.count);line.color=route.color;line.width=route.width;lines.append(line) }
+    for route in content.styled { let line=StyledLine(coordinates:route.coordinates,count:route.coordinates.count);line.color=route.color;line.width=route.width;line.activityID=route.activityID;lines.append(line) }
     return lines
 }
 private func coordinate(_ value: Any?) -> CLLocationCoordinate2D? {
@@ -763,14 +766,13 @@ private func activityAnnotationView(_ map:MKMapView,_ annotation:MKAnnotation)->
     view.accessibilityLabel=clustered ? "\(pins.count) activities. Zoom in to reveal activities" : pins[0].title
     return view
 }
-// Where the time slider says the person was: a ringed dot, nothing like the live avatar.
+// Keep the selected historical position visible over route markers.
 private func playbackMarker(_ pin:JourneyPin)->MKAnnotationView {
-    let view=MKAnnotationView(annotation:pin,reuseIdentifier:nil)
-    let size=CGSize(width:26,height:26)
-    view.image=UIGraphicsImageRenderer(size:size).image { _ in
-        UIColor.white.setFill();UIBezierPath(ovalIn:CGRect(origin:.zero,size:size)).fill()
-        UIColor.systemOrange.setFill();UIBezierPath(ovalIn:CGRect(x:4,y:4,width:18,height:18)).fill()
-    }
+    let view=MKMarkerAnnotationView(annotation:pin,reuseIdentifier:nil)
+    view.markerTintColor = .systemOrange
+    view.zPriority = .max
+    view.glyphImage=UIImage(systemName:"person.fill")
+    view.titleVisibility = .visible
     view.displayPriority = .required
     view.canShowCallout=false
     view.isAccessibilityElement=true
@@ -858,6 +860,9 @@ private struct MapContent {
     let fitKey:String?
     let showsLocate:Bool
     let locating:Bool
+    let playbackID:String?
+    let playbackMember:[String:Any]?
+    let playbackScope:String?
     let personDay:Bool
     let scope:String?
     let selectedActivity:String?
@@ -868,6 +873,9 @@ private struct MapContent {
     let pickerPeopleFit:Int
     init(_ options:[AnyHashable:Any]) {
         let isPersonDay=options["personDay"] as? Bool == true
+        playbackID=options["playbackID"] as? String
+        playbackMember=options["playbackMember"] as? [String:Any]
+        playbackScope=options["playbackScope"] as? String
         personDay=isPersonDay
         status=isPersonDay ? String((options["status"] as? String ?? "").prefix(500)) : ""
         scope=options["scope"] as? String
@@ -1070,7 +1078,80 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
     var isPeopleMap:Bool {content.camera != nil}
     var mode:FollowMode {planner.mode}
 
+    private var playbackActivity:String?
+    private func highlightPlayback(_ activityID:String?) {
+        guard activityID != playbackActivity else {return}
+        playbackActivity=activityID
+        guard let map else {return}
+        for case let line as StyledLine in map.overlays {
+            let highlighted=activityID != nil && line.activityID == activityID
+            guard highlighted != line.highlighted else {continue}
+            line.highlighted=highlighted
+            if let renderer=map.renderer(for:line) as? MKPolylineRenderer {
+                renderer.lineWidth=line.displayWidth
+                renderer.setNeedsDisplay()
+            }
+        }
+    }
+    private var playbackPoint:CLLocationCoordinate2D?
+    private var playbackTitle:String?
+    private func followPlayback(_ point:CLLocationCoordinate2D, on map:MKMapView) {
+        var viewport=map.bounds.inset(by:cameraPadding(map))
+        if let frame=cardFrame, frame.intersects(viewport) {
+            viewport.size.height=max(0,frame.minY-viewport.minY)
+        }
+        let screen=map.convert(point,toPointTo:map)
+        guard let pan=PlaybackCamera.pan(byFollowing:screen,in:viewport) else {return}
+        // A jump to another recording can be many map widths away.
+        if !map.bounds.contains(screen) {
+            map.setCenter(point,animated:false)
+        } else {
+            let centre=map.convert(map.centerCoordinate,toPointTo:map)
+            let target=CGPoint(x:centre.x+pan.x,y:centre.y+pan.y)
+            map.setCenter(map.convert(target,toCoordinateFrom:map),animated:false)
+        }
+    }
+    func movePlayback(_ point:CLLocationCoordinate2D?, title:String?, activityID:String?=nil, refresh:Bool=false) {
+        guard let map, let id=content.playbackID else {return}
+        highlightPlayback(point == nil ? nil : activityID)
+        let wasPlaying=playbackPoint != nil
+        let redraw=refresh || !wasPlaying || title != playbackTitle
+        playbackPoint=point
+        playbackTitle=title
+        if let point {
+            let existing=pins[id]
+            let pin=existing ?? JourneyPin()
+            pin.coordinate=point
+            if redraw || existing == nil {
+                let live=content.pins.first {pinID($0)==id}
+                guard var member=content.playbackMember ?? (live?["members"] as? [[String:Any]])?.first else {return}
+                member.removeValue(forKey:"activity")
+                member.removeValue(forKey:"state")
+                pin.pinID=id
+                pin.metadata=["kind":"people","id":id,"members":[member],"label":title ?? ""]
+                pin.title=title
+                pin.subtitle=nil
+                if existing == nil {pins[id]=pin;map.addAnnotation(pin)}
+                else if let view=map.view(for:pin) {configurePeopleView(view,pin)}
+            }
+            if !refresh {followPlayback(point,on:map)}
+            if !wasPlaying {layoutIndicators()}
+        } else if wasPlaying, let pin=pins[id] {
+            if let live=content.pins.first(where:{pinID($0)==id}), let current=coordinate(live["point"]) {
+                pin.metadata=live
+                pin.title=live["title"] as? String
+                pin.subtitle=live["subtitle"] as? String
+                pin.coordinate=current
+                if let view=map.view(for:pin) {configurePeopleView(view,pin)}
+                pinData.removeValue(forKey:id)
+            } else {
+                map.removeAnnotation(pin);pins.removeValue(forKey:id);pinData.removeValue(forKey:id)
+            }
+            layoutIndicators()
+        }
+    }
     func apply(_ next:MapContent) {
+        if content.playbackScope != next.playbackScope || content.playbackID != next.playbackID {movePlayback(nil,title:nil)}
         let scopeChanged=content.scope != next.scope
         content=next
         activityFootprints=[:]
@@ -1097,14 +1178,17 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
         hasher.combine(-2)
         for line in next.estimated {hasher.combine(line.count);for c in line {hasher.combine(c.latitude);hasher.combine(c.longitude)}}
         hasher.combine(next.muted)
-        for route in next.styled {hasher.combine(Double(route.width));hasher.combine(route.color.resolvedColor(with:map.traitCollection));for c in route.coordinates {hasher.combine(c.latitude);hasher.combine(c.longitude)}}
+        for route in next.styled {hasher.combine(route.activityID);hasher.combine(Double(route.width));hasher.combine(route.color.resolvedColor(with:map.traitCollection));for c in route.coordinates {hasher.combine(c.latitude);hasher.combine(c.longitude)}}
         let key=hasher.finalize()
         if key != routeKey {
             overlayRebuilds+=1
             map.removeOverlays(map.overlays.filter{$0 !== liveOverlay && !($0 is MKCircle || $0 is DensityLines || $0 is HighlightLine || $0 is LivePolyline)})
             for gap in next.gaps {map.addOverlay(GapPolyline(coordinates:gap,count:gap.count))}
             for line in next.estimated {map.addOverlay(EstimatedPolyline(coordinates:line,count:line.count))}
-            for line in routeOverlays(next) {map.addOverlay(line)}
+            for line in routeOverlays(next) {
+                if let styled=line as? StyledLine {styled.highlighted=playbackActivity != nil && styled.activityID == playbackActivity}
+                map.addOverlay(line)
+            }
             routeKey=key
         }
         // The live trail changes with every GPS point: replace only this overlay, and only
@@ -1141,6 +1225,7 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
             guard let c=coordinate(metadata["point"]) else {continue}
             let id=pinID(metadata)
             guard seen.insert(id).inserted else {continue}
+            if playbackPoint != nil, id==next.playbackID {continue}
             var appearance=metadata;appearance.removeValue(forKey:"point")
             let data=(try? JSONSerialization.data(withJSONObject:appearance,options:[.sortedKeys])) ?? Data()
             if let pin=pins[id] {
@@ -1163,6 +1248,10 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
             let pin=JourneyPin();pin.coordinate=c;pin.title=metadata["title"] as? String;pin.subtitle=metadata["subtitle"] as? String;pin.metadata=metadata;pin.pinID=id
             pins[id]=pin;pinData[id]=data
             map.addAnnotation(pin)
+        }
+        if let point=playbackPoint, let id=next.playbackID {
+            seen.insert(id)
+            movePlayback(point,title:playbackTitle,activityID:playbackActivity,refresh:true)
         }
         for (id,pin) in pins where !seen.contains(id) {map.removeAnnotation(pin);pins.removeValue(forKey:id);pinData.removeValue(forKey:id)}
         // A person's day changed: bring it into view once (see DayFit). Not for the people map.
@@ -1452,7 +1541,7 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
         let button=capsule(item,background:UIColor.secondarySystemBackground.withAlphaComponent(0.96),foreground:.label,trailing:badge>0 ? size+6 : dot ? 14 : 0)
         button.layer.shadowColor=UIColor.black.cgColor;button.layer.shadowOpacity=0.16
         button.layer.shadowRadius=4;button.layer.shadowOffset=CGSize(width:0,height:1)
-        button.accessibilityValue=(item["expanded"] as? Bool)==true ? "Expanded" : "Collapsed"
+        button.accessibilityValue=(item["expanded"] as? Bool).map { $0 ? "Expanded" : "Collapsed" }
         if badge>0 || dot {
             let mark=UILabel(frame:CGRect(x:0,y:0,width:badge>0 ? size : 8,height:badge>0 ? size : 8))
             mark.backgroundColor=brandAccent;mark.textColor=onBrandAccent;mark.textAlignment = .center
@@ -1651,7 +1740,7 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
         return MapBox(minX:topLeft.x,minY:topLeft.y,width:width,height:height)
     }
     func plan() {
-        guard isPeopleMap || content.pickable,let map=map,let visible=visibleBox() else {return}
+        guard playbackPoint == nil, isPeopleMap || content.pickable,let map=map,let visible=visibleBox() else {return}
         let before=planner.mode
         if let move=planner.plan(targets:content.cameraTargets,visible:visible,now:CACurrentMediaTime()) {
             // The first camera of a new map is set without an animation from the
@@ -1944,6 +2033,7 @@ private final class MapCoordinator:NSObject,UIGestureRecognizerDelegate {
         var groups:[String:[[String:Any]]]=[:]
         var items:[(id:String,point:CGPoint)]=[]
         for pin in content.peoplePins {
+            if playbackPoint != nil, pinID(pin)==content.playbackID {continue}
             guard let c=coordinate(pin["point"]),let point=projection.screenPoint(mapXY(c)) else {continue}
             let id=pinID(pin)
             groups[id]=pin["members"] as? [[String:Any]] ?? []
@@ -2070,7 +2160,7 @@ public class AppleMapsPlugin: CAPPlugin, CAPBridgedPlugin {
     }
     public let identifier="AppleMapsPlugin"
     public let jsName="AppleMaps"
-    public let pluginMethods:[CAPPluginMethod]=[CAPPluginMethod(name:"setAppearance",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"snapshot",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"open",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"close",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"embed",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"resize",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"update",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"unembed",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"setOverview",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"hide",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"reset",returnType:CAPPluginReturnPromise)]
+    public let pluginMethods:[CAPPluginMethod]=[CAPPluginMethod(name:"setAppearance",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"snapshot",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"open",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"close",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"embed",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"resize",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"playback",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"update",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"unembed",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"setOverview",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"hide",returnType:CAPPluginReturnPromise),CAPPluginMethod(name:"reset",returnType:CAPPluginReturnPromise)]
     @objc func setAppearance(_ call:CAPPluginCall) {
         DispatchQueue.main.async {
             let dark=call.getString("theme")=="dark"
@@ -2349,6 +2439,15 @@ public class AppleMapsPlugin: CAPPlugin, CAPBridgedPlugin {
     // Live content update: move existing annotations in place and leave the map
     // view, camera, gestures, selection, routes and photos untouched. The WebView
     // uses this for position/activity changes instead of re-embedding the map.
+    @objc func playback(_ call:CAPPluginCall) {
+        DispatchQueue.main.async {
+            if let id=call.getString("mapID"), let coordinator=self.coordinators[id],
+               let scope=call.getString("scope"), coordinator.content.playbackScope == scope {
+                coordinator.movePlayback(coordinate(call.options["point"]),title:call.getString("title"),activityID:call.getString("activityID"))
+            }
+            call.resolve()
+        }
+    }
     @objc func update(_ call:CAPPluginCall) {
         DispatchQueue.main.async {
             guard let id=call.getString("mapID"),let coordinator=self.coordinators[id] else {
@@ -2563,6 +2662,7 @@ private class AppleMapController:UIViewController,MKMapViewDelegate {
         if let view=overviewAnnotationView(mapView,annotation) {return view}
         guard let pin=annotation as? JourneyPin else{return nil}
         let kind=pin.metadata["kind"] as? String
+        if kind=="playback" {return playbackMarker(pin)}
         if kind=="people" {let view=peopleAnnotationView(mapView,pin);if coordinator?.content.personDay == true {view.zPriority = .defaultSelected};return view}
         if kind=="friend-live" {
             let view=MKAnnotationView(annotation:pin,reuseIdentifier:nil)

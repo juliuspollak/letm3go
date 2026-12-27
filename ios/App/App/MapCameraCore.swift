@@ -5,6 +5,19 @@ import CoreGraphics
 // UIKit so they can be tested on their own. Map coordinates use MapKit's Web
 // Mercator map points (MKMapPoint), so a MapBox here is an MKMapRect there.
 
+enum PlaybackCamera {
+    // Leave the camera still inside the middle of the usable map. At an edge,
+    // pan only by the overflow so a continuous drag produces a continuous pan.
+    static func pan(byFollowing point: CGPoint, in viewport: CGRect) -> CGPoint? {
+        guard viewport.width > 32, viewport.height > 32, point.x.isFinite, point.y.isFinite else { return nil }
+        let inner = viewport.insetBy(dx: viewport.width * 0.22, dy: viewport.height * 0.24)
+        let x = min(max(point.x, inner.minX), inner.maxX)
+        let y = min(max(point.y, inner.minY), inner.maxY)
+        let offset = CGPoint(x: point.x - x, y: point.y - y)
+        return abs(offset.x) >= 1 || abs(offset.y) >= 1 ? offset : nil
+    }
+}
+
 enum MapWorld {
     static let width: Double = 268_435_456
     static let equatorMeters: Double = 40_075_016.686

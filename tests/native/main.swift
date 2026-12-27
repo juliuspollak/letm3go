@@ -2039,6 +2039,12 @@ func fitted(_ move: CameraMove?) -> Bool { if case .fit? = move { return true };
 let me = person("self", -33.8700, 151.2100), anna = person("anna", -33.8760, 151.2050), sam = person("sam", -33.8650, 151.2180)
 let world = MapBox(minX: 0, minY: 0, width: MapWorld.width, height: MapWorld.width)
 
+do {
+    let viewport = CGRect(x: 20, y: 50, width: 200, height: 300)
+    check(PlaybackCamera.pan(byFollowing: CGPoint(x: 120, y: 200), in: viewport) == nil, "scrubbing near the centre leaves the camera still")
+    check(PlaybackCamera.pan(byFollowing: CGPoint(x: 196, y: 200), in: viewport) == CGPoint(x: 20, y: 0), "scrubbing toward the right pans only by the overflow")
+    check(PlaybackCamera.pan(byFollowing: CGPoint(x: 120, y: 102), in: viewport) == CGPoint(x: 0, y: -20), "playback follows a reversing drag above the comfortable area")
+}
 var planner = CameraPlanner()
 check(planner.mode == .all && planner.pending, "the people map opens showing everyone")
 check(planner.plan(targets: [], visible: world, now: 0) == nil && planner.pending, "nothing to fit before the first position: the request waits")

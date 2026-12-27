@@ -142,8 +142,12 @@ const ROUTE_MAX=1500;
 export function thinRoutePoints(points,max=ROUTE_MAX){
  const n=points.length;
  if(n<=max)return points;
- const step=Math.ceil(n/max);
- return points.filter((p,i)=>i===0||i===n-1||i%step===0||p.segment!==points[i-1].segment||p.segment!==points[i+1]?.segment);
+ const step=(n-1)/(max-1);
+ let slot=0;
+ return points.filter((p,i)=>{
+  if(i===Math.round(slot*step)){slot++;return true;}
+  return p.segment!==points[i-1]?.segment||p.segment!==points[i+1]?.segment;
+ });
 }
 const idKey=id=>String(id).toLowerCase();
 export function localDayRows(trips=[],window,deleted=[]){

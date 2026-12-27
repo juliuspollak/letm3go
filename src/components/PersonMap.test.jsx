@@ -49,10 +49,11 @@ describe('person map activity bubble',()=>{
   view.rerender(<PersonMap person={person} viewer="me" timeZone={Z} renderMap={renderMap}/>);
   expect(last().status).toBe('Could not load this day.');
  });
- it('shows chronological flags and visible routes without a list, slider or preview below the map',()=>{
+ it('shows chronological flags and visible routes and scrubs to a timestamped recorded fix',()=>{
   setup();expect(last().pins.filter(p=>p.kind==='step').map(p=>p.label)).toEqual(['1','2']);
   expect(last().styled.every(r=>r.width===3.5)).toBe(true);
-  expect(screen.queryByRole('slider')).toBeNull();
+  expect(mock.day.timeline.name).toBe('Julia');
+  expect(mock.day.timeline.samples[0]).toMatchObject({lat:-34.5,lon:150.9});
   expect(document.querySelector('details,.person-map-preview,.person-map-timeline,.person-map-activities')).toBeNull();
   expect(last().activityPreview).toBeNull();
  });
@@ -90,9 +91,17 @@ describe('person map activity bubble',()=>{
  });
  it('keeps live avatar parity, filters out groups and omits current locations on historical days',()=>{
   const {view}=setup();expect(last().pins.find(p=>p.kind==='people')).toBe(selectedPin);
+  expect(last().playbackID).toBe(selectedPin.id);
   control('pday:prev');expect(last().pins.some(p=>p.kind==='people')).toBe(false);expect(last().live).toEqual([]);
+  expect(last().playbackMember).toEqual({id:'her',name:'Julia',initial:'J',avatar:selectedPin.members[0].avatar});
   view.rerender(<PersonMap person={person} personPin={{...selectedPin,members:[...selectedPin.members,{id:'other'}]}} viewer="me" timeZone={Z} renderMap={renderMap}/>);
   control('pday:today');expect(last().pins.some(p=>p.kind==='people')).toBe(false);
+ });
+ it('targets the existing self bubble when the device uses the self alias',()=>{
+  const self={...selectedPin,id:'people:self',members:[{...selectedPin.members[0],id:'self',name:'You'}]};
+  setup({person:{userId:'me',name:'You'},personPin:self});
+  expect(last().pins.filter(p=>p.kind==='people')).toEqual([self]);
+  expect(last().playbackID).toBe(self.id);
  });
  it('keeps a fresh pin without a confirmed arrival from inheriting the previous trip’s end time',()=>{
   vi.useFakeTimers();

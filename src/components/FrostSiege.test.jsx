@@ -115,3 +115,11 @@ it('does not clear anything when the account reset is refused',async()=>{
  expect(stored.resetAt).toBeNull();
  expect(stored.tickets).toHaveLength(1);
 });
+
+it('shows family scores even when the campaign sync fails',async()=>{
+ mocks.fetchProfile.mockRejectedValue(new Error('Sync unavailable'));
+ mocks.leaderboard.mockResolvedValue([{user_id:'ann',display_name:'Ann',xp:150,best_score:90}]);
+ await openSettings();
+ fireEvent.click(screen.getByRole('tab',{name:'Leaderboard'}));
+ expect((await screen.findByText('Ann')).closest('.frost-board-row')).toHaveTextContent('150 XP');
+});

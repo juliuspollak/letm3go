@@ -65,7 +65,7 @@ it('draws a person\'s day on the same map: their payload, updated in place, with
  expect(captured.props).toMatchObject({dynamic:true,onStep,overview:null,onRegion:null,onSegment:null,locating:true});
  // Layers stay, Filters go, the date bar is the person's own, and Locate belongs to the person.
  expect(captured.props.controls.filters).toBeUndefined();
- expect(captured.props.controls.layers).toBe(controls.layers);
+ expect(captured.props.controls.layers.id).toBe('style:satellite');
  expect(captured.props.controls.date).toBe(date);
  expect(captured.props.onLocate).toBe(personLocate);
  // The person's date buttons go to the person; everything else goes to the Map.
@@ -76,14 +76,22 @@ it('draws a person\'s day on the same map: their payload, updated in place, with
  expect(captured.props.payload).toMatchObject({overview:'d1'});
  expect(captured.props).toMatchObject({dynamic:false,overview:{key:'d1'},controls,onLocate});
 });
-it('keeps the open Layers panel in a person\'s day, and drops a Filters panel that does not apply', ()=>{
- const day={payload:{routes:[],pins:[],fitKey:'x'},date:{label:'Today'},onControl:vi.fn(),onLocate:vi.fn()};
- const layersPanel={id:'layers',sections:[{id:'style'},{id:'community'}]};
- const {rerender}=render(<JourneyMap journeys={[]} controls={{active:0,layers:{},panel:layersPanel,date:null}} personDay={day}/>);
- expect(captured.props.controls.panel.id).toBe('layers');expect(captured.props.controls.date).toBeNull();
- expect(captured.props.controls.panel.sections.map(s=>s.id)).toEqual(['style']); // Segments and Friends' journeys are not offered where they would draw nothing
- rerender(<JourneyMap journeys={[]} controls={{active:0,layers:{},panel:{id:'filters'},date:null}} personDay={day}/>);
- expect(captured.props.controls.panel).toBeNull();expect(captured.props.controls.date).toBe(day.date);
+it('switches person map style in either direction with one toolbar action',()=>{
+ const day={payload:{routes:[],pins:[]},date:{label:'Today'}};
+ const onControl=vi.fn();
+ const show=style=><JourneyMap journeys={[]} controls={{style,panel:{id:'layers'}}} personDay={day} onControl={onControl}/>;
+ const {rerender}=render(show('standard'));
+ for(const [style,target] of [['standard','satellite'],['satellite','standard']]){
+  rerender(show(style));
+  const {controls,onControl:tap}=captured.props;
+  expect(controls.panel).toBeNull();
+  expect(controls.date).toBe(day.date);
+  expect(controls.layers.id).toBe('style:'+target);
+  expect(controls.layers.text).toBeUndefined();
+  expect(controls.layers.label).toBe('Switch to '+target+' map');
+  tap(controls.layers.id);
+  expect(onControl).toHaveBeenLastCalledWith('style:'+target);
+ }
 });
 
 it('uses the same Filters/Layers positions with person activity options and preserves the native camera callback',()=>{

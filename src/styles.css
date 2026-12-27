@@ -1577,3 +1577,6 @@ html:has(.release-tour[open]){overflow:hidden}
  .home-daily-stat strong{font-size:16px}
  .home-daily-stat small{font-size:11px}
 }
+
+.person-day-scrubber{padding:0 12px 5px}.person-day-scrubber input[type="range"]{display:block;width:100%;margin:0;height:44px;accent-color:var(--accent);touch-action:pan-y}.person-day-scrubber>div{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}.person-day-scrubber output{color:var(--ink);font-weight:600}
+.person-map-canvas:has(>.person-day-scrubber){--map-bar:118px}.person-map-canvas:has(>.person-day-scrubber):has(>.person-day-stats){--map-bar:148px}

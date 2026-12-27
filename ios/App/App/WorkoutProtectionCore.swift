@@ -59,6 +59,11 @@ struct WorkoutProtectionRecord: Codable, Equatable {
         self.suppressedEpisodes = suppressedEpisodes
     }
 
+    func hasPendingAutoPause(_ episodeKey: String) -> Bool {
+        guard let event = autoPause else { return false }
+        return event.episodeKey == episodeKey && event.resolvedAt == nil
+    }
+
     private enum CodingKeys: String, CodingKey {
         case autoPause, remindedEpisodes, suppressedEpisodes
     }

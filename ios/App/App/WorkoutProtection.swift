@@ -193,6 +193,9 @@ extension LocationRecorder {
     func handleWorkoutProtectionNotification(action: String, sessionID: String, reason: String, episodeKey: String) {
         guard let trip = active, trip.id.lowercased() == sessionID.lowercased() else { return }
         if workoutProtection?.configuration.sessionID != trip.id { configureWorkoutProtectionFromActive() }
+        if reason == WorkoutProtectionReason.vehicle.rawValue {
+            guard trip.state == "paused", trip.details?.endProtection?.hasPendingAutoPause(episodeKey) == true else { return }
+        }
         switch action {
         case WorkoutProtectionPolicy.endAction:
             do {

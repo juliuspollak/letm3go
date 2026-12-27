@@ -24,6 +24,7 @@ do {
     let action = engine.observe(motion: protectionMotion(["Driving"], "high", at: 2040, startedAt: 1990), now: 2040)
     guard case .autoPause(let event)? = action else { fatalError("sustained high-confidence vehicle movement must auto-pause") }
     check(event.suspectedEndAt == 1990, "the suspected end is Core Motion's vehicle episode start")
+    check(engine.record.hasPendingAutoPause(event.episodeKey) && !engine.record.hasPendingAutoPause("older"), "only the current pause accepts notification actions")
     check(!engine.isRecording, "auto-paused engine stops monitoring until the user resumes")
     check(engine.tick(now: 9000) == nil && engine.observe(motion: protectionMotion(["Driving"], "high", at: 2050, startedAt: 1990), now: 2050) == nil,
           "an ignored automatic-pause notification never repeats or silently finishes")
@@ -37,6 +38,7 @@ do {
 
     // Resume suppresses the same vehicle episode; genuinely new movement later can re-evaluate.
     engine.setRecording(true, at: 3000)
+    check(!engine.record.hasPendingAutoPause(event.episodeKey), "resuming invalidates old auto-pause notification actions")
     check(engine.record.autoPause?.resolvedAt == 3000 && engine.record.suppressedEpisodes.contains(event.episodeKey),
           "Resume Workout resolves the pause and suppresses the same episode")
     check(engine.observe(motion: protectionMotion(["Driving"], "high", at: 3050, startedAt: 1990), now: 3050) == nil,

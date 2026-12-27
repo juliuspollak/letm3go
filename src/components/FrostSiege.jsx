@@ -51,7 +51,7 @@ const TABS=[
  {id:'weapons',label:'Weapons'},
  {id:'missions',label:'Missions'},
  {id:'goals',label:'Stats'},
- {id:'board',label:'Family'},
+ {id:'board',label:'Leaderboard'},
 ];
 
 function LevelPanel({profile,onStart}){
@@ -194,8 +194,8 @@ function BoardPanel({board,owner}){
   {board.rows.map((row,index)=><div key={row.user_id||index} className="frost-board-row" data-me={row.user_id===owner}>
    <b>{index+1}</b>
    <span><b>{row.display_name||'Player'}</b>
-    <small>{fmt(row.xp)} XP · {row.stars||0}★ · {row.cleared||0} cleared · best {fmt(row.best_score)}</small></span>
-   <b>{row.highest_level?`Lv ${row.highest_level}`:'—'}</b>
+    <small>Lv {row.highest_level||0} · {row.stars||0}★ · {row.cleared||0} cleared · best run {fmt(row.best_score)} pts</small></span>
+   <b>{fmt(row.xp)} XP</b>
   </div>)}
  </div>;
 }
@@ -247,7 +247,6 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
  const [api]=useState(()=>createFrostApi(undefined,owner));
  const [storage]=useState(()=>frostStorage(owner));
  const [loaded,setLoaded]=useState(false);
- const [family,setFamily]=useState(false);
  const [profile,setProfile]=useState(()=>loadProfile(owner));
  const profileRef=useRef(profile);
  const [screen,setScreen]=useState('hub');
@@ -305,7 +304,7 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
     if(resettingRef.current)continue;
     let next=profileRef.current;
     if(personal)next=personal(next);
-    if(scores){next=scores(next);setFamily(true);}
+    if(scores)next=scores(next);
     if(next!==profileRef.current)void commit(next);
    }
   }finally{syncingRef.current=false;}
@@ -464,7 +463,7 @@ export default function FrostSiege({owner,photos,people=[],onClose}){
          :'Top rank reached'} · {progress.cleared} cleared · {progress.stars}★</small>
        </div>
        <div className="frost-tabs" role="tablist" aria-label="Campaign sections">
-        {TABS.filter(entry=>family||entry.id!=='board').map(entry=><button key={entry.id} type="button" role="tab"
+        {TABS.filter(entry=>owner||entry.id!=='board').map(entry=><button key={entry.id} type="button" role="tab"
          aria-selected={tab===entry.id} data-active={tab===entry.id} onClick={()=>openTab(entry.id)}>
          {entry.label}
         </button>)}
