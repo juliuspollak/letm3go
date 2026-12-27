@@ -318,17 +318,29 @@ describe('a person\'s day map (dynamic)',()=>{
   await waitFor(()=>expect(mocks.update).toHaveBeenCalled());
   const mapID=mocks.embed.mock.calls[0][0].mapID;
   mocks.update.mockClear();
-  // A live point, a scrub marker, then the next day (different lines, same viewportKey).
+  // A live point, a scrub marker, playback state, then the next day (different lines, same viewportKey).
   rerender(<AppleMap payload={day({live:[[5,6],[5.1,6.1]]})} dynamic large viewportKey="her"/>);
   rerender(<AppleMap payload={day({pins:[{id:'playback',kind:'playback',point:[1,2]}]})} dynamic large viewportKey="her"/>);
+  rerender(<AppleMap payload={day({playbackScope:'her|2026-11-10',playbackID:'people:her',playbackMember:{id:'her',name:'Julia'},loading:true})} dynamic large viewportKey="her"/>);
   rerender(<AppleMap payload={day({routes:[[[7,8],[9,10]]],fitKey:'her|2026-11-09'})} dynamic large viewportKey="her"/>);
-  await waitFor(()=>expect(mocks.update.mock.calls.length).toBeGreaterThanOrEqual(3));
+  await waitFor(()=>expect(mocks.update.mock.calls.length).toBeGreaterThanOrEqual(4));
   expect(mocks.embed).toHaveBeenCalledTimes(1);
   expect(mocks.unembed).not.toHaveBeenCalled();
   expect(mocks.update.mock.calls.every(call=>call[0].mapID===mapID)).toBe(true);
   expect(mocks.update.mock.calls.at(-1)[0].fitKey).toBe('her|2026-11-09');
+  expect(mocks.update.mock.calls.some(call=>call[0].playbackScope==='her|2026-11-10'&&call[0].playbackID==='people:her'&&call[0].loading===true)).toBe(true);
  });
- it('Locate asks the camera to move through an update (a focus point and a new fit key), never a re-embed',async()=>{
+ it('shows the overview loading mark through updates without re-embedding',async()=>{
+ const {rerender}=render(<AppleMap payload={payload} loading/>);
+ await waitFor(()=>expect(mocks.embed).toHaveBeenCalledWith(expect.objectContaining({loading:true})));
+ await waitFor(()=>expect(mocks.update).toHaveBeenCalled());
+ mocks.embed.mockClear();mocks.update.mockClear();
+ rerender(<AppleMap payload={payload} loading={false}/>);
+ await waitFor(()=>expect(mocks.update).toHaveBeenCalled());
+ expect(mocks.embed).not.toHaveBeenCalled();
+ expect(mocks.update.mock.calls.at(-1)[0]).not.toHaveProperty('loading');
+});
+it('Locate asks the camera to move through an update (a focus point and a new fit key), never a re-embed',async()=>{
   const {rerender}=render(<AppleMap payload={day()} dynamic large viewportKey="her"/>);
   await waitFor(()=>expect(mocks.embed).toHaveBeenCalledTimes(1));
   mocks.update.mockClear();

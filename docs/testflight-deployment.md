@@ -77,8 +77,10 @@ Connect** distribution profile for this bundle and team, selecting the existing
 valid Apple Distribution certificate. Do not use a Development or Ad Hoc profile,
 and do not reuse ImBored's profile. Install the Letm3go profile in Xcode.
 
-For local packaging add its `PROFILE_NAME` and `PROFILE_UUID` assignments to the
-dedicated local file. They must match the installed profile and distribution key.
+For local packaging add its `PROFILE_NAME` and `PROFILE_UUID` assignments, plus the
+embedded Apple Watch app's `WATCH_PROFILE_NAME` and `WATCH_PROFILE_UUID` assignments,
+to the dedicated local file. They must match the installed phone and watch profiles
+and the same distribution key.
 No APNs entitlement is currently required: push is intentionally unavailable;
 never enable it by copying ImBored's credentials or identifiers.
 

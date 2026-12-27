@@ -33,10 +33,10 @@ it('keeps opening the photo directly on single-journey maps',()=>{
 });
 it('names the overview in the payload and passes the Map controls through',()=>{
  const onControl=vi.fn(),controls={active:2};
- render(<JourneyMap journeys={[ride,walk]} overview={{key:'d1',levels:[]}} controls={controls} onControl={onControl}/>);
+ render(<JourneyMap journeys={[ride,walk]} overview={{key:'d1',levels:[]}} controls={controls} onControl={onControl} loading/>);
  expect(captured.props.payload).toMatchObject({overview:'d1',routes:[],gaps:[]});
  expect(captured.props.payload.pins.some(pin=>['start','finish','photo'].includes(pin.kind))).toBe(false);
- expect(captured.props).toMatchObject({controls,onControl,overview:{key:'d1'}});
+ expect(captured.props).toMatchObject({controls,onControl,overview:{key:'d1'},loading:true});
 });
 
 it('reuses the previous route payload when only unrelated props change',()=>{
@@ -60,9 +60,9 @@ it('draws a person\'s day on the same map: their payload, updated in place, with
  const date={label:'Today',previous:{id:'pday:prev'},next:{id:'pday:next'}};
  const controls={active:2,filters:{id:'panel:filters'},layers:{id:'panel:layers'},date:{label:'Map date'},panel:null};
  const day={payload:{routes:[[[1,2],[3,4]]],pins:[],fitKey:'her|2026-11-11'},onStep,date,onControl:onPersonControl,onLocate:personLocate,locating:true};
- const {rerender}=render(<JourneyMap journeys={[ride]} overview={{key:'d1'}} camera={{mode:'all'}} onCamera={vi.fn()} onRegion={vi.fn()} onSegment={vi.fn()} controls={controls} onControl={onControl} onLocate={onLocate} personDay={day}/>);
+ const {rerender}=render(<JourneyMap journeys={[ride]} overview={{key:'d1'}} camera={{mode:'all'}} onCamera={vi.fn()} onRegion={vi.fn()} onSegment={vi.fn()} controls={controls} onControl={onControl} onLocate={onLocate} personDay={day} loading/>);
  expect(captured.props.payload).toMatchObject({...day.payload,camera:{mode:'all',includeRoutes:false}});
- expect(captured.props).toMatchObject({dynamic:true,onStep,overview:null,onRegion:null,onSegment:null,locating:true});
+ expect(captured.props).toMatchObject({dynamic:true,onStep,overview:null,onRegion:null,onSegment:null,locating:true,loading:false});
  // Layers stay, Filters go, the date bar is the person's own, and Locate belongs to the person.
  expect(captured.props.controls.filters).toBeUndefined();
  expect(captured.props.controls.layers.id).toBe('style:satellite');

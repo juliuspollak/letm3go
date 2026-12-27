@@ -814,19 +814,6 @@ private final class MapLoadingMarkView:UIView {
         } else if window == nil {ring.removeAnimation(forKey:"spin")}
     }
 }
-// Keep the selected historical position visible over route markers.
-private func playbackMarker(_ pin:JourneyPin)->MKAnnotationView {
-    let view=MKMarkerAnnotationView(annotation:pin,reuseIdentifier:nil)
-    view.markerTintColor = .systemOrange
-    view.zPriority = .max
-    view.glyphImage=UIImage(systemName:"person.fill")
-    view.titleVisibility = .visible
-    view.displayPriority = .required
-    view.canShowCallout=false
-    view.isAccessibilityElement=true
-    view.accessibilityLabel=pin.title ?? "Position at selected time"
-    return view
-}
 private func segmentMarker(_ pin:JourneyPin)->MKAnnotationView {
     let marker=MKMarkerAnnotationView(annotation:pin,reuseIdentifier:nil)
     marker.markerTintColor=hexColor(pin.metadata["color"])
@@ -927,7 +914,7 @@ private struct MapContent {
         playbackScope=options["playbackScope"] as? String
         personDay=isPersonDay
         status=isPersonDay ? String((options["status"] as? String ?? "").prefix(500)) : ""
-        loading=isPersonDay && options["loading"] as? Bool == true
+        loading=options["loading"] as? Bool == true
         scope=options["scope"] as? String
         pickable=options["pickable"] as? Bool == true
         pickerPeopleFit=options["pickerPeopleFit"] as? Int ?? 0
@@ -2727,7 +2714,6 @@ private class AppleMapController:UIViewController,MKMapViewDelegate {
         if let view=overviewAnnotationView(mapView,annotation) {return view}
         guard let pin=annotation as? JourneyPin else{return nil}
         let kind=pin.metadata["kind"] as? String
-        if kind=="playback" {return playbackMarker(pin)}
         if kind=="people" {let view=peopleAnnotationView(mapView,pin);if coordinator?.content.personDay == true {view.zPriority = .defaultSelected};return view}
         if kind=="friend-live" {
             let view=MKAnnotationView(annotation:pin,reuseIdentifier:nil)
@@ -2846,7 +2832,6 @@ extension AppleMapsPlugin: MKMapViewDelegate {
         if kind=="people" {let view=peopleAnnotationView(mapView,pin);if coordinator(for:mapView)?.content.personDay == true {view.zPriority = .defaultSelected};return view}
         if kind=="segment" {return segmentMarker(pin)}
         if kind=="step" {return activityAnnotationView(mapView,pin)}
-        if kind=="playback" {return playbackMarker(pin)}
         let marker=MKMarkerAnnotationView(annotation:pin,reuseIdentifier:nil)
         marker.canShowCallout=true
         if kind=="friend-live" {

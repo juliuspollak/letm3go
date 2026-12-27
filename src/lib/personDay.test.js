@@ -205,6 +205,12 @@ describe('my own day: activities that are only on this phone',()=>{
  it('is never used for anyone else\'s map',()=>{
   expect(typeof localDayRows).toBe('function');                               // the hook only passes it for the viewer\'s own id (see PersonMap)
  });
+ it('handles a thinning budget below two points without dividing by zero',()=>{
+  const points=[{latitude:-34,longitude:150,timestamp:0,segment:0},{latitude:-34.1,longitude:150.1,timestamp:1,segment:0}];
+  expect(thinRoutePoints(points,1)).toEqual([points[0]]);
+  expect(thinRoutePoints(points,0)).toEqual([]);
+ });
+
 });
 
 it('assigns each estimated gap to the viewer day of its first fix, including gaps across midnight',()=>{

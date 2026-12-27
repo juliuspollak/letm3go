@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 import path from 'node:path';
 const root=fileURLToPath(new URL('../',import.meta.url));
 export function releaseEnvironment(directory,inherited=process.env){
- const allowed=['APPLE_TEAM_ID','APP_STORE_CONNECT_API_KEY_ID','APP_STORE_CONNECT_ISSUER_ID','APP_STORE_CONNECT_API_KEY_BASE64','APP_STORE_CONNECT_API_KEY_PATH','PROFILE_NAME','PROFILE_UUID'];
+ const allowed=['APPLE_TEAM_ID','APP_STORE_CONNECT_API_KEY_ID','APP_STORE_CONNECT_ISSUER_ID','APP_STORE_CONNECT_API_KEY_BASE64','APP_STORE_CONNECT_API_KEY_PATH','PROFILE_NAME','PROFILE_UUID','WATCH_PROFILE_NAME','WATCH_PROFILE_UUID'];
  let local={};const file=path.join(directory,'.env.testflight.local');
  try{const stat=lstatSync(file);if(!stat.isFile()||stat.isSymbolicLink()||(stat.mode&0o7777)!==0o600||stat.uid!==process.getuid())throw new Error('Release credential file must be owned, regular and mode 0600.');local=parseEnv(readFileSync(file,'utf8'));}catch(error){if(error.code!=='ENOENT')throw error;}
  if(Object.keys(local).some(key=>!allowed.includes(key)))throw new Error('Unsupported key in release credential file.');

@@ -15,12 +15,12 @@ import {frameMatches,geometryKey,surfaceGeometry} from '../lib/mapViewport.js';
 // `pickable` is the saved-place editor's map. It is the live native map or nothing: pan, zoom, circles that follow the sliders through
 // update(), and a tap on the bare map reported to `onPick`. There is no still picture and no full-screen chooser behind it; when the
 // live map cannot be shown the editor says so.
-export default function AppleMap({payload:basePayload,timeline=null,onResult,large=false,pickable=false,onPick=null,onLocate,locating=false,embeddedEnabled=true,viewportKey=null,onCamera=null,overview=null,controls=null,onControl=null,onRegion=null,onSegment=null,onStep=null,dynamic=false,resumeFullscreen=0,onResumeFullscreen=null}){
+export default function AppleMap({payload:basePayload,timeline=null,onResult,large=false,pickable=false,onPick=null,onLocate,locating=false,embeddedEnabled=true,loading=false,viewportKey=null,onCamera=null,overview=null,controls=null,onControl=null,onRegion=null,onSegment=null,onStep=null,dynamic=false,resumeFullscreen=0,onResumeFullscreen=null}){
  // The payload is derived from props on every render; memoising it keeps the
  // derived serialisation below stable so a re-render that did not change the map
  // content (for example a photo pin selection or an unrelated parent update)
  // does not re-serialise the whole route.
- const payload=useMemo(()=>({...basePayload,locate:Boolean(onLocate),locating,...(pickable?{pickable:true}:{}),...(controls?{layers:{active:controls.active,controls},mapStyle:controls.style}:{})}),[basePayload,onLocate,locating,controls,pickable]);
+ const payload=useMemo(()=>({...basePayload,locate:Boolean(onLocate),locating,...(pickable?{pickable:true}:{}),...(loading?{loading:true}:{}),...(controls?{layers:{active:controls.active,controls},mapStyle:controls.style}:{})}),[basePayload,onLocate,locating,controls,pickable,loading]);
  const overviewData=useRef(overview);
  useEffect(()=>{overviewData.current=overview;},[overview]);
  const overviewKey=overview?.key||null;
@@ -148,7 +148,15 @@ export default function AppleMap({payload:basePayload,timeline=null,onResult,lar
  // re-embed; only `fitKey` asks the native map to bring a new day into view.
  // Community segment lines and pins (the Map's Segments layer) change as the map
  // moves; they go through update(), never a re-embed.
- const structureKey=useMemo(()=>JSON.stringify(latestContent,(key,value)=>dynamic&&['routes','gaps','estimated','live','pins','fitKey','focus','styled','selectedActivity','scope','camera','activityPreview','status','loading'].includes(key)?undefined:key==='pins'&&Array.isArray(value)?value.filter(pin=>pin.kind!=='photo'&&pin.kind!=='people'&&!pin.segmentID):key==='styled'&&Array.isArray(value)?value.filter(line=>!line.community):['selected','point','label','title','subtitle','members','secondsAtPlace','activity','state','accuracy','radius','arrivalRadius','speed','fit'].includes(key)?undefined:value),[latestContent,dynamic]);
+ const structureKey=useMemo(()=>JSON.stringify(latestContent,(key,value)=>{
+  // Loading and person-day playback are status/position overlays: they always go through update(), never a re-embed.
+  if(key==='loading')return undefined;
+  if(dynamic&&['routes','gaps','estimated','live','pins','fitKey','focus','styled','selectedActivity','scope','camera','activityPreview','status','playbackScope','playbackID','playbackMember'].includes(key))return undefined;
+  if(key==='pins'&&Array.isArray(value))return value.filter(pin=>pin.kind!=='photo'&&pin.kind!=='people'&&!pin.segmentID);
+  if(key==='styled'&&Array.isArray(value))return value.filter(line=>!line.community);
+  if(['selected','point','label','title','subtitle','members','secondsAtPlace','activity','state','accuracy','radius','arrivalRadius','speed','fit'].includes(key))return undefined;
+  return value;
+ }),[latestContent,dynamic]);
  const snapshotKey=useMemo(()=>JSON.stringify(latestContent,(key,value)=>['selected','point','label','title','subtitle','members','secondsAtPlace','activity','state','accuracy','radius','speed','fit'].includes(key)?undefined:value),[latestContent]);
  // A geometry change immediately withholds its old screenshot while the new one loads.
  const preview=previewState?.key===snapshotKey?previewState.image:'';

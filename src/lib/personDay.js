@@ -141,6 +141,7 @@ const ROUTE_MAX=1500;
 // At most ROUTE_MAX fixes, keeping the first, the last and both ends of every GPS segment.
 export function thinRoutePoints(points,max=ROUTE_MAX){
  const n=points.length;
+ if(max<2)return points.slice(0,Math.max(0,max));
  if(n<=max)return points;
  const step=(n-1)/(max-1);
  let slot=0;

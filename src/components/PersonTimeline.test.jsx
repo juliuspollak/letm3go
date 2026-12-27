@@ -1,9 +1,10 @@
 import {cleanup,fireEvent,render,screen,waitFor} from '@testing-library/react';
-import {afterEach,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import PersonTimeline from './PersonTimeline.jsx';
 import {timelineTicks,timelineFix} from '../lib/personTimeline.js';
 import {appleMaps} from '../lib/appleMaps.js';
 vi.mock('../lib/appleMaps.js',()=>({appleMaps:{playback:vi.fn().mockResolvedValue({})}}));
+beforeEach(()=>appleMaps.playback.mockClear());
 afterEach(cleanup);
 const samples=[
  {t:100,lat:-34,lon:150,id:'ride',segment:0},
@@ -31,4 +32,12 @@ it('switches the highlighted activity at the first sample of the next numbered r
  const day=[...samples.slice(0,2),next,{...next,t:810}];
  const ticks=timelineTicks(day);
  expect([20.9,21,25].map(t=>timelineFix(day,ticks,t).id)).toEqual(['ride','four','four']);
+});
+it('clears the native marker when the scrubber unmounts',async()=>{
+ const {unmount}=render(<PersonTimeline embedded mapID="map" timeline={{samples,name:'Julia',scope:'friend-day',timeZone:'UTC'}}/>);
+ fireEvent.change(screen.getByRole('slider',{name:'Recorded position'}),{target:{value:'10'}});
+ await waitFor(()=>expect(appleMaps.playback).toHaveBeenCalledWith(expect.objectContaining({point:expect.any(Array)})));
+ appleMaps.playback.mockClear();
+ unmount();
+ expect(appleMaps.playback).toHaveBeenCalledWith({mapID:'map',scope:'friend-day'});
 });
