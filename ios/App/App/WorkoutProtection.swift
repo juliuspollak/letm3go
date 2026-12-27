@@ -189,12 +189,26 @@ extension LocationRecorder {
     }
 
     // Notification actions use the same explicit transitions as the app. A stale
-    // or repeated action is harmless because it is matched to the current session.
+    // or repeated action is harmless because it must match the current session,
+    // state and still-active reminder episode.
     func handleWorkoutProtectionNotification(action: String, sessionID: String, reason: String, episodeKey: String) {
         guard let trip = active, trip.id.lowercased() == sessionID.lowercased() else { return }
+        let now = Date().timeIntervalSince1970
         if workoutProtection?.configuration.sessionID != trip.id { configureWorkoutProtectionFromActive() }
-        if reason == WorkoutProtectionReason.vehicle.rawValue {
-            guard trip.state == "paused", trip.details?.endProtection?.hasPendingAutoPause(episodeKey) == true else { return }
+        guard let engine = workoutProtection, engine.configuration.sessionID == trip.id else { return }
+        let protectionReason = WorkoutProtectionReason(rawValue: reason)
+        if let protectionReason {
+            guard engine.acceptsNotificationAction(action, reason: protectionReason, episodeKey: episodeKey) else { return }
+            if protectionReason == .vehicle {
+                guard trip.state == "paused" else { return }
+            } else {
+                guard trip.state == "recording" else { return }
+            }
+        } else if reason == "longRunning" {
+            guard action == WorkoutProtectionPolicy.endAction,
+                  currentLongRunningReminder(episodeKey, trip: trip, now: now) else { return }
+        } else {
+            return
         }
         switch action {
         case WorkoutProtectionPolicy.endAction:
@@ -216,9 +230,8 @@ extension LocationRecorder {
                 lastError = "Workout could not be resumed: \(error.localizedDescription)"
             }
         case WorkoutProtectionPolicy.keepAction:
-            guard trip.state == "recording", var engine = workoutProtection,
-                  engine.configuration.sessionID == trip.id,
-                  let reason = WorkoutProtectionReason(rawValue: reason), !episodeKey.isEmpty else { return }
+            guard trip.state == "recording", let reason = protectionReason,
+                  var engine = workoutProtection, engine.configuration.sessionID == trip.id else { return }
             engine.acknowledge(reason: reason, episodeKey: episodeKey)
             workoutProtection = engine
             persistWorkoutProtectionRecord(engine.record, tripID: trip.id)
@@ -227,6 +240,12 @@ extension LocationRecorder {
         default:
             break
         }
+    }
+
+    private func currentLongRunningReminder(_ episodeKey: String, trip: RecordedActivity, now: Double) -> Bool {
+        guard !episodeKey.isEmpty else { return false }
+        let presence = protectionPresence(trip, now: now)
+        return ForgottenRecording.reminders(for: presence, now: now).contains { $0.id == episodeKey }
     }
 
     func requestOpenActiveWorkout() {

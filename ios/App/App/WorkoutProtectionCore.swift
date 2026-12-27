@@ -51,12 +51,18 @@ struct WorkoutProtectionRecord: Codable, Equatable {
     var autoPause: WorkoutProtectionEvent?
     var remindedEpisodes: [String]
     var suppressedEpisodes: [String]
+    // The reminder currently presented to the user. Cleared when they acknowledge
+    // it or recording changes state, so a delayed action from an obsolete
+    // notification cannot act on the workout later.
+    var activeReminder: WorkoutProtectionEvent?
     static let episodeLimit = 24
 
-    init(autoPause: WorkoutProtectionEvent? = nil, remindedEpisodes: [String] = [], suppressedEpisodes: [String] = []) {
+    init(autoPause: WorkoutProtectionEvent? = nil, remindedEpisodes: [String] = [],
+         suppressedEpisodes: [String] = [], activeReminder: WorkoutProtectionEvent? = nil) {
         self.autoPause = autoPause
         self.remindedEpisodes = remindedEpisodes
         self.suppressedEpisodes = suppressedEpisodes
+        self.activeReminder = activeReminder
     }
 
     func hasPendingAutoPause(_ episodeKey: String) -> Bool {
@@ -64,8 +70,13 @@ struct WorkoutProtectionRecord: Codable, Equatable {
         return event.episodeKey == episodeKey && event.resolvedAt == nil
     }
 
+    func hasActiveReminder(_ reason: WorkoutProtectionReason, episodeKey: String) -> Bool {
+        guard let reminder = activeReminder else { return false }
+        return reminder.reason == reason && reminder.episodeKey == episodeKey
+    }
+
     private enum CodingKeys: String, CodingKey {
-        case autoPause, remindedEpisodes, suppressedEpisodes
+        case autoPause, remindedEpisodes, suppressedEpisodes, activeReminder
     }
 
     init(from decoder: Decoder) throws {
@@ -73,6 +84,7 @@ struct WorkoutProtectionRecord: Codable, Equatable {
         autoPause = try? container.decodeIfPresent(WorkoutProtectionEvent.self, forKey: .autoPause)
         remindedEpisodes = (try? container.decodeIfPresent([String].self, forKey: .remindedEpisodes)) ?? []
         suppressedEpisodes = (try? container.decodeIfPresent([String].self, forKey: .suppressedEpisodes)) ?? []
+        activeReminder = try? container.decodeIfPresent(WorkoutProtectionEvent.self, forKey: .activeReminder)
     }
 }
 
@@ -241,6 +253,11 @@ struct WorkoutProtectionEngine {
         record = restored
         reminded = Set(restored.remindedEpisodes)
         suppressed = Set(restored.suppressedEpisodes)
+        // A resolved automatic pause with a still-suppressed episode means the user
+        // resumed while that vehicle journey may still be continuing. Restore the
+        // suppression after backgrounding, suspension or relaunch too.
+        suppressAutomotiveUntilCleared = restored.autoPause?.resolvedAt != nil &&
+            restored.suppressedEpisodes.contains { $0.hasPrefix("vehicle-") }
         isRecording = restored.autoPause?.resolvedAt == nil && restored.autoPause == nil
         segmentStartedAt = configuration.startedAt
         lastActivityAt = configuration.startedAt
@@ -263,8 +280,13 @@ struct WorkoutProtectionEngine {
         automotiveGPSCorroborated = false
     }
 
-    private mutating func clearVehicleSuppressionIfSilent(now: Double) {
-        guard let last = automotiveLastEvidenceAt, now - last >= WorkoutProtectionPolicy.automotiveResetSeconds else { return }
+    private mutating func clearActiveReminder(ifEpisode key: String? = nil) {
+        guard let reminder = record.activeReminder else { return }
+        if let key, reminder.episodeKey != key { return }
+        record.activeReminder = nil
+    }
+
+    private mutating func clearVehicleSuppression() {
         let before = suppressed.count
         suppressed = suppressed.filter { !$0.hasPrefix("vehicle-") }
         automotiveLastEvidenceAt = nil
@@ -272,28 +294,49 @@ struct WorkoutProtectionEngine {
         if suppressed.count != before { syncRecord() }
     }
 
+    private mutating func clearVehicleSuppressionIfSilent(now: Double) {
+        guard let last = automotiveLastEvidenceAt, now - last >= WorkoutProtectionPolicy.automotiveResetSeconds else { return }
+        clearVehicleSuppression()
+    }
+
     // Call with the workout's real transition. Resuming resolves an automatic pause
     // and suppresses the same vehicle episode; the engine never resumes by itself.
     mutating func setRecording(_ recording: Bool, at now: Double) {
         if recording {
             if !isRecording {
+                var vehicleSuppression = suppressAutomotiveUntilCleared ||
+                    (record.autoPause?.resolvedAt != nil && suppressed.contains { $0.hasPrefix("vehicle-") })
                 if let auto = record.autoPause, auto.resolvedAt == nil {
                     record.autoPause?.resolvedAt = now
                     suppressed.insert(auto.episodeKey)
-                    // The same vehicle journey is still in progress: do not pause it
-                    // again until automotive evidence genuinely clears.
+                    vehicleSuppression = true
+                }
+                if vehicleSuppression {
+                    // The same vehicle journey may still be in progress. Start a fresh
+                    // quiet window at resume; evidence keeps it alive until automotive
+                    // movement has genuinely cleared for the reset interval.
                     suppressAutomotiveUntilCleared = true
+                    automotiveLastEvidenceAt = now
                 }
                 segmentStartedAt = now
                 lastActivityAt = max(lastActivityAt, now)
                 resetAutomotiveCandidate()
                 insidePlaceSince = nil
+                activeDepartureEpisode = nil
                 activeArrivalEpisode = nil
+                clearActiveReminder()
                 syncRecord()
             }
             isRecording = true
         } else {
             resetAutomotiveCandidate()
+            if isRecording {
+                insidePlaceSince = nil
+                activeDepartureEpisode = nil
+                activeArrivalEpisode = nil
+                clearActiveReminder()
+                syncRecord()
+            }
             isRecording = false
         }
     }
@@ -306,8 +349,25 @@ struct WorkoutProtectionEngine {
             suppressed.insert(episodeKey)
         } else {
             reminded.insert(episodeKey)
+            clearActiveReminder(ifEpisode: episodeKey)
         }
         syncRecord()
+    }
+
+    // Notification actions are accepted only for the state they were created for:
+    // an unresolved automatic pause, or the currently presented reminder. Repeating
+    // an action after acknowledgement, pause/resume or completion is ignored.
+    func acceptsNotificationAction(_ action: String, reason: WorkoutProtectionReason, episodeKey: String) -> Bool {
+        guard !episodeKey.isEmpty else { return false }
+        switch reason {
+        case .vehicle:
+            guard action == WorkoutProtectionPolicy.endAction || action == WorkoutProtectionPolicy.resumeAction else { return false }
+            return !isRecording && record.hasPendingAutoPause(episodeKey)
+        default:
+            guard isRecording,
+                  action == WorkoutProtectionPolicy.endAction || action == WorkoutProtectionPolicy.keepAction else { return false }
+            return record.hasActiveReminder(reason, episodeKey: episodeKey)
+        }
     }
 
     // The caller's existing pause transition may retain later fixes privately.
@@ -324,6 +384,7 @@ struct WorkoutProtectionEngine {
         guard isRecording, bpm.isFinite, bpm >= 100, bpm <= 230, time.isFinite else { return }
         lastHeartRateAt = time
         lastActivityAt = max(lastActivityAt, time)
+        if record.activeReminder?.reason == .inactivity { clearActiveReminder() }
     }
 }
 
@@ -337,6 +398,7 @@ extension WorkoutProtectionEngine {
         let fresh = now >= motion.timestamp && now - motion.timestamp <= WorkoutProtectionPolicy.motionFreshSeconds
         if fresh && AutomaticDetector.credibleMovement(motion, now: now) {
             lastActivityAt = max(lastActivityAt, now)
+            if record.activeReminder?.reason == .inactivity { clearActiveReminder() }
         }
         clearVehicleSuppressionIfSilent(now: now)
         guard WorkoutProtectionPolicy.automotiveIncompatible(configuration.activity) else {
@@ -379,6 +441,7 @@ extension WorkoutProtectionEngine {
         let event = WorkoutProtectionEvent(reason: .vehicle, detectedAt: now, suspectedEndAt: suspectedEnd,
                                            episodeKey: key, evidence: evidence)
         record.autoPause = event
+        clearActiveReminder()
         reminded.insert(key)
         resetAutomotiveCandidate()
         isRecording = false
@@ -408,9 +471,10 @@ extension WorkoutProtectionEngine {
     // indoor workout just to call this. A stale or inaccurate fix is ignored.
     mutating func observe(location point: GPSPoint, now: Double) -> WorkoutProtectionAction? {
         guard isRecording, validLocation(point, now: now) else { return nil }
-        if point.speed >= 0.8, point.speed <= 35 { lastActivityAt = max(lastActivityAt, now) }
-        if let speed = movementSpeed(to: point), speed >= 0.8, speed <= 35 {
+        let measuredSpeed = movementSpeed(to: point)
+        if (point.speed >= 0.8 && point.speed <= 35) || (measuredSpeed.map { $0 >= 0.8 && $0 <= 35 } ?? false) {
             lastActivityAt = max(lastActivityAt, now)
+            if record.activeReminder?.reason == .inactivity { clearActiveReminder() }
         }
         lastValidLocation = point
         if anchor == nil {
@@ -429,16 +493,24 @@ extension WorkoutProtectionEngine {
                     let event = WorkoutProtectionEvent(
                         reason: .leftIndoorLocation, detectedAt: now, episodeKey: key,
                         evidence: ["Confirmed departure \(Int(reach)) m from the indoor workout location"])
+                    record.activeReminder = event
                     reminded.insert(key)
                     syncRecord()
                     return .reminder(event)
                 }
             } else if reach <= WorkoutProtectionPolicy.departureResetMeters {
-                activeDepartureEpisode = nil
+                if let active = activeDepartureEpisode {
+                    activeDepartureEpisode = nil
+                    clearActiveReminder(ifEpisode: active)
+                }
             }
         }
         if let place {
             if insidePlaceSince?.id != place.id {
+                if let active = activeArrivalEpisode {
+                    activeArrivalEpisode = nil
+                    clearActiveReminder(ifEpisode: active)
+                }
                 insidePlaceSince = (place.id != anchorPlaceID || leftAnchorPlace)
                     ? (id: place.id, name: place.name, since: now) : nil
             }
@@ -451,14 +523,18 @@ extension WorkoutProtectionEngine {
                         reason: .arrivalAtPlace, detectedAt: now, episodeKey: key,
                         evidence: ["Stayed at \(place.name) for \(Int(now - inside.since))s"],
                         placeName: place.name)
+                    record.activeReminder = event
                     reminded.insert(key)
                     syncRecord()
                     return .reminder(event)
                 }
             }
         } else {
+            if let active = activeArrivalEpisode {
+                activeArrivalEpisode = nil
+                clearActiveReminder(ifEpisode: active)
+            }
             insidePlaceSince = nil
-            activeArrivalEpisode = nil
         }
         return nil
     }
@@ -483,6 +559,7 @@ extension WorkoutProtectionEngine {
             reason: .inactivity, detectedAt: now, episodeKey: key,
             evidence: ["No movement observed for \(Int(silent / 60)) minutes"],
             inactivitySeconds: silent)
+        record.activeReminder = event
         reminded.insert(key)
         syncRecord()
         return .reminder(event)
@@ -537,6 +614,18 @@ extension WorkoutProtectionEngine {
         }
         guard WorkoutProtectionPolicy.automotiveIncompatible(configuration.activity) else { return nil }
         for span in spans where span.confident && span.kind == "vehicle" {
+            let evidenceEnd = max(span.start, min(span.end, now))
+            if suppressAutomotiveUntilCleared {
+                if let last = automotiveLastEvidenceAt,
+                   span.start - last >= WorkoutProtectionPolicy.automotiveResetSeconds {
+                    // A genuine quiet break since the resumed journey: a later vehicle
+                    // span is a new journey and may be evaluated normally.
+                    clearVehicleSuppression()
+                } else {
+                    automotiveLastEvidenceAt = max(automotiveLastEvidenceAt ?? evidenceEnd, evidenceEnd)
+                    continue
+                }
+            }
             let start = max(span.start, segmentStartedAt)
             let end = max(start, min(span.end, now))
             let seconds = end - start
@@ -547,11 +636,16 @@ extension WorkoutProtectionEngine {
                 reason: .vehicle, detectedAt: now, suspectedEndAt: start, episodeKey: key,
                 evidence: ["Core Motion history: sustained vehicle movement for \(Int(seconds))s"])
             record.autoPause = event
+            clearActiveReminder()
             reminded.insert(key)
             resetAutomotiveCandidate()
             isRecording = false
             syncRecord()
             return .autoPause(event)
+        }
+        if suppressAutomotiveUntilCleared, let last = automotiveLastEvidenceAt,
+           now - last >= WorkoutProtectionPolicy.automotiveResetSeconds {
+            clearVehicleSuppression()
         }
         return nil
     }

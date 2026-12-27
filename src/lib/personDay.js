@@ -138,7 +138,10 @@ export function linesUntil(day,t){
 // copy appears after the backup. The own-day map merges both into the same rows the social
 // map uses, by activity id (the recorder writes ids in upper case, the cloud in lower case).
 const ROUTE_MAX=1500;
-// At most ROUTE_MAX fixes, keeping the first, the last and both ends of every GPS segment.
+// Targets ROUTE_MAX fixes, keeping the first, the last and both ends of every GPS segment.
+// The budget is intentionally soft: segment boundaries are never dropped, so a route with
+// many segments can exceed it; mergeTrail applies its own hard 3,000-point limit for the
+// live trail.
 export function thinRoutePoints(points,max=ROUTE_MAX){
  const n=points.length;
  if(max<2)return points.slice(0,Math.max(0,max));

@@ -1,14 +1,15 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {appleMaps} from '../lib/appleMaps.js';
 
-import {timelineTicks,timelineFix} from '../lib/personTimeline.js';
+import {buildTimeline,timelineFix} from '../lib/personTimeline.js';
 
 export default function PersonTimeline({timeline,mapID,embedded}){
  const {samples,name,timeZone,scope}=timeline;
- const ticks=useMemo(()=>timelineTicks(samples),[samples]);
+ const track=useMemo(()=>buildTimeline(samples),[samples]);
+ const ticks=track.ticks;
  const end=ticks.at(-1)+1;
  const [cursor,setCursor]=useState(null);
- const fix=cursor===null?null:timelineFix(samples,ticks,Math.min(cursor,end-1));
+ const fix=cursor===null?null:timelineFix(track,Math.min(cursor,end-1));
  const clock=useMemo(()=>new Intl.DateTimeFormat(undefined,{hour:'numeric',minute:'2-digit',timeZone}),[timeZone]);
  const label=fix?clock.format(fix.t*1000):'Day overview';
  const latitude=fix?.lat,longitude=fix?.lon,activityID=fix?.id;
@@ -29,6 +30,6 @@ export default function PersonTimeline({timeline,mapID,embedded}){
  return <div className="person-day-scrubber">
   <input aria-label="Recorded position" aria-valuetext={label} type="range" min="0" max={end} step="any" value={cursor===null?end:Math.min(cursor,end-1)}
    onChange={e=>{const value=Number(e.target.value);setCursor(value>=end?null:value);}}/>
-  <div aria-hidden="true"><span>{clock.format(samples[0].t*1000)}</span><output>{label}</output><span>{clock.format(samples.at(-1).t*1000)}</span></div>
+  <div aria-hidden="true"><span>{clock.format((track.samples[0]??samples[0]).t*1000)}</span><output>{label}</output><span>{clock.format((track.samples.at(-1)??samples.at(-1)).t*1000)}</span></div>
  </div>;
 }

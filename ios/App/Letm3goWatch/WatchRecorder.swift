@@ -898,24 +898,29 @@ final class WatchRecorder: NSObject, ObservableObject {
 
     func handleProtectionNotification(action: String, sessionID: String, reason: String, episodeKey: String) {
         guard let ride = draft, ride.id.lowercased() == sessionID.lowercased() else { return }
-        if reason == WorkoutProtectionReason.vehicle.rawValue {
-            guard ride.state == "paused", ride.endProtection?.hasPendingAutoPause(episodeKey) == true else { return }
+        let now = Date().timeIntervalSince1970
+        if protection?.configuration.sessionID != ride.id { configureProtection(for: ride, now: now) }
+        guard let engine = protection, engine.configuration.sessionID == ride.id,
+              let protectionReason = WorkoutProtectionReason(rawValue: reason),
+              engine.acceptsNotificationAction(action, reason: protectionReason, episodeKey: episodeKey) else { return }
+        if protectionReason == .vehicle {
+            guard ride.state == "paused" else { return }
+        } else {
+            guard ride.isRecording else { return }
         }
         switch action {
         case WorkoutProtectionPolicy.endAction:
             finish()
         case WorkoutProtectionPolicy.resumeAction:
-            guard ride.state == "paused" else { return }
             resume()
         case WorkoutProtectionPolicy.keepAction:
-            guard ride.isRecording, var engine = protection, engine.configuration.sessionID == ride.id,
-                  let reason = WorkoutProtectionReason(rawValue: reason), !episodeKey.isEmpty else { return }
-            engine.acknowledge(reason: reason, episodeKey: episodeKey)
+            guard var engine = protection, engine.configuration.sessionID == ride.id else { return }
+            engine.acknowledge(reason: protectionReason, episodeKey: episodeKey)
             protection = engine
             draft?.endProtection = engine.record
             persist(force: true)
             WatchDiagnostics.log("protection", "Watch workout reminder kept recording",
-                                 ["reason": reason.rawValue, "episode": episodeKey])
+                                 ["reason": protectionReason.rawValue, "episode": episodeKey])
         default:
             break
         }
@@ -1664,10 +1669,12 @@ extension WatchRecorder: HKWorkoutSessionDelegate, HKLiveWorkoutBuilderDelegate 
         lastHeartRate = sample
         heartRate = .live(sample.bpm)
         heartRateSummary = ride.heartRateSummary
+        let protectionBefore = protection?.record
         if var engine = protection, engine.configuration.sessionID == ride.id {
             engine.observeHeartRate(bpm: sample.bpm, at: sample.timestamp)
             protection = engine
         }
+        if protection?.record != protectionBefore { draft?.endProtection = protection?.record }
         persist(force: false)
     }
 

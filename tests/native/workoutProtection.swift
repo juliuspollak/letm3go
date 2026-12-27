@@ -303,4 +303,154 @@ do {
           "the shared session produces one notification, not one per device")
 }
 
+
+do {
+    // Resuming during a continuing drive must not auto-pause again until
+    // automotive evidence genuinely clears, including after recovery.
+    var engine = WorkoutProtectionEngine(configuration: protectionConfig("MTB", indoor: false, start: 1000))
+    engine.setRecording(true, at: 1000)
+    _ = engine.observe(motion: protectionMotion(["Driving"], "high", at: 2000, startedAt: 1990), now: 2000)
+    guard case .autoPause(let first)? = engine.observe(motion: protectionMotion(["Driving"], "high", at: 2040, startedAt: 1990), now: 2040) else {
+        fatalError("initial sustained vehicle episode must pause")
+    }
+    engine.setRecording(true, at: 3000)
+    check(engine.observe(motion: protectionMotion(["Driving"], "high", at: 3050, startedAt: 3040), now: 3050) == nil,
+          "resuming while driving keeps the vehicle episode suppressed")
+    check(engine.observe(motion: protectionMotion(["Driving"], "high", at: 3100, startedAt: 3040), now: 3100) == nil,
+          "continued driving after resume remains suppressed past the confirmation window")
+    check(engine.observe(motion: protectionMotion(["Stationary"], "high", at: 3195), now: 3195) == nil,
+          "stationary evidence clears the vehicle candidate without pausing")
+    let afterClear = engine.observe(motion: protectionMotion(["Driving"], "high", at: 3335, startedAt: 3290), now: 3335)
+    guard case .autoPause(let next)? = afterClear else {
+        fatalError("a genuinely new journey after silence must pause")
+    }
+    check(next.episodeKey != first.episodeKey, "a genuinely new live journey has a new identity")
+
+    // Historical motion after resume uses the same suppression rules.
+    var live = WorkoutProtectionEngine(configuration: protectionConfig("Running", indoor: false, start: 1000))
+    live.setRecording(true, at: 1000)
+    _ = live.observe(motion: protectionMotion(["Driving"], "high", at: 2000, startedAt: 1990), now: 2000)
+    guard case .autoPause(let paused)? = live.observe(motion: protectionMotion(["Driving"], "high", at: 2040, startedAt: 1990), now: 2040) else {
+        fatalError("initial running vehicle episode must pause")
+    }
+    live.setRecording(true, at: 3000)
+    let resumedRecord = live.record
+    let continuing = [MotionMark(at: 3000, kind: "vehicle", confident: true),
+                      MotionMark(at: 3600, kind: "stationary", confident: true)]
+    check(live.observe(history: continuing, from: 3000, to: 3600, now: 3600) == nil,
+          "historical vehicle evidence after resume is suppressed for the same journey")
+    check(live.isRecording && live.record.autoPause?.resolvedAt == 3000,
+          "history suppression does not undo the explicit resume")
+    check(!live.record.hasPendingAutoPause(paused.episodeKey), "the resumed episode stays resolved")
+
+    // Backgrounding or relaunch rebuilds the engine from the persisted record.
+    var recovered = WorkoutProtectionEngine(configuration: WorkoutProtectionConfiguration(
+        sessionID: "session-Running", activity: "Running", indoor: false, startedAt: 1000,
+        motionMonitoring: true, restored: resumedRecord))
+    recovered.setRecording(true, at: 3500)
+    check(recovered.observe(history: [MotionMark(at: 3400, kind: "vehicle", confident: true),
+                                      MotionMark(at: 3600, kind: "stationary", confident: true)],
+                            from: 3000, to: 3600, now: 3600) == nil,
+          "suppression survives background recovery and relaunch")
+
+    // After a genuine quiet break, a later historical vehicle span is a new journey.
+    let newJourney = [MotionMark(at: 3400, kind: "vehicle", confident: true),
+                      MotionMark(at: 3600, kind: "stationary", confident: true),
+                      MotionMark(at: 3800, kind: "vehicle", confident: true),
+                      MotionMark(at: 3900, kind: "stationary", confident: true)]
+    guard case .autoPause(let later)? = recovered.observe(history: newJourney, from: 3600, to: 3950, now: 3950) else {
+        fatalError("a genuinely new historical vehicle journey must remain detectable")
+    }
+    check(later.suspectedEndAt == 3800 && later.episodeKey != paused.episodeKey,
+          "new historical journey uses its own start and identity")
+}
+
+
+do {
+    // Notification actions apply only to the currently presented reminder.
+    let initial = protectionFix(0, 1000, speed: 0, accuracy: 5)
+    var engine = WorkoutProtectionEngine(configuration: protectionConfig("Gym", indoor: true, start: 1000, initial: initial))
+    engine.setRecording(true, at: 1000)
+    guard case .reminder(let departure)? = engine.observe(location: protectionFix(210, 1100, speed: 1, accuracy: 5), now: 1100) else {
+        fatalError("confirmed departure must remind")
+    }
+    let key = departure.episodeKey
+    check(engine.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .leftIndoorLocation, episodeKey: key),
+          "a current reminder can end the workout")
+    check(engine.acceptsNotificationAction(WorkoutProtectionPolicy.keepAction, reason: .leftIndoorLocation, episodeKey: key),
+          "a current reminder can keep recording")
+    check(!engine.acceptsNotificationAction(WorkoutProtectionPolicy.resumeAction, reason: .leftIndoorLocation, episodeKey: key),
+          "a reminder has no resume action")
+    check(!engine.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .leftIndoorLocation, episodeKey: "stale"),
+          "a stale reminder episode cannot finish the workout")
+    engine.acknowledge(reason: .leftIndoorLocation, episodeKey: key)
+    check(!engine.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .leftIndoorLocation, episodeKey: key),
+          "an acknowledged reminder cannot finish the workout later")
+    check(!engine.acceptsNotificationAction(WorkoutProtectionPolicy.keepAction, reason: .leftIndoorLocation, episodeKey: key),
+          "repeated Keep Recording is harmless")
+
+    _ = engine.observe(location: protectionFix(0, 1200, speed: 1, accuracy: 5), now: 1200)
+    guard case .reminder(let second)? = engine.observe(location: protectionFix(230, 1300, speed: 1, accuracy: 5), now: 1300) else {
+        fatalError("a new departure after returning must remind")
+    }
+    check(engine.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .leftIndoorLocation, episodeKey: second.episodeKey),
+          "a newer reminder replaces the acknowledged episode")
+    engine.setRecording(false, at: 1350)
+    engine.setRecording(true, at: 1400)
+    check(!engine.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .leftIndoorLocation, episodeKey: second.episodeKey),
+          "a reminder from before pause and resume cannot finish the workout")
+
+    // The active reminder is persisted, so a legitimate action after relaunch works.
+    var reminderEngine = WorkoutProtectionEngine(configuration: protectionConfig("Gym", indoor: true, start: 1000, initial: initial))
+    reminderEngine.setRecording(true, at: 1000)
+    guard case .reminder(let active)? = reminderEngine.observe(location: protectionFix(210, 1100, speed: 1, accuracy: 5), now: 1100) else {
+        fatalError("departure before relaunch must remind")
+    }
+    let data = try! JSONEncoder().encode(reminderEngine.record)
+    let restoredRecord = try! JSONDecoder().decode(WorkoutProtectionRecord.self, from: data)
+    var reloaded = WorkoutProtectionEngine(configuration: WorkoutProtectionConfiguration(
+        sessionID: "session-Gym", activity: "Gym", indoor: true, startedAt: 1000,
+        initialLocation: initial, motionMonitoring: true, restored: restoredRecord))
+    reloaded.setRecording(true, at: 1200)
+    check(reloaded.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .leftIndoorLocation, episodeKey: active.episodeKey),
+          "the active reminder remains actionable after relaunch")
+}
+
+
+do {
+    // Inactivity reminders also become obsolete when genuine movement resumes.
+    var rest = WorkoutProtectionEngine(configuration: protectionConfig("Running", indoor: false, start: 1000, monitoring: false))
+    rest.setRecording(true, at: 1000)
+    _ = rest.observe(location: protectionFix(0, 1100, speed: 0, accuracy: 5), now: 1100)
+    guard case .reminder(let inactive)? = rest.tick(now: 2300) else {
+        fatalError("sustained inactivity must remind")
+    }
+    check(rest.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .inactivity, episodeKey: inactive.episodeKey),
+          "a current inactivity reminder can end the workout")
+    _ = rest.observe(location: protectionFix(10, 2400, speed: 2, accuracy: 5), now: 2400)
+    check(!rest.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .inactivity, episodeKey: inactive.episodeKey),
+          "movement makes an inactivity reminder obsolete")
+
+    // Vehicle auto-pause actions are limited to its unresolved episode.
+    var vehicle = WorkoutProtectionEngine(configuration: protectionConfig("MTB", indoor: false, start: 1000))
+    vehicle.setRecording(true, at: 1000)
+    _ = vehicle.observe(motion: protectionMotion(["Driving"], "high", at: 2000, startedAt: 1990), now: 2000)
+    guard case .autoPause(let auto)? = vehicle.observe(motion: protectionMotion(["Driving"], "high", at: 2040, startedAt: 1990), now: 2040) else {
+        fatalError("sustained driving must auto-pause")
+    }
+    check(vehicle.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .vehicle, episodeKey: auto.episodeKey),
+          "an unresolved automatic pause can end the workout")
+    check(vehicle.acceptsNotificationAction(WorkoutProtectionPolicy.resumeAction, reason: .vehicle, episodeKey: auto.episodeKey),
+          "an unresolved automatic pause can resume the workout")
+    check(!vehicle.acceptsNotificationAction(WorkoutProtectionPolicy.keepAction, reason: .vehicle, episodeKey: auto.episodeKey),
+          "an automatic pause has no Keep Recording action")
+    check(!vehicle.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .vehicle, episodeKey: "stale"),
+          "a stale automatic-pause episode cannot end the workout")
+    vehicle.setRecording(true, at: 3000)
+    check(!vehicle.acceptsNotificationAction(WorkoutProtectionPolicy.endAction, reason: .vehicle, episodeKey: auto.episodeKey),
+          "a delayed End after Resume is harmless")
+    check(!vehicle.acceptsNotificationAction(WorkoutProtectionPolicy.resumeAction, reason: .vehicle, episodeKey: auto.episodeKey),
+          "a repeated Resume is harmless")
+}
+
 }
