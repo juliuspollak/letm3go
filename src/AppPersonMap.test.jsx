@@ -54,9 +54,11 @@ it('tapping a person on Home opens the Map tab on that person, with no second ma
  expect(mapProps.value.personDay.payload.fitKey).toMatch(/^ann\|/);
  expect(document.querySelector('.person-map')).toBeNull();
 });
-it('My day selects me on the same Map', ()=>{
+it('View map opens the Map and Me remains selectable there', async()=>{
  render(<App/>);
- fireEvent.click(screen.getByRole('button',{name:'My day'}));
+ fireEvent.click(screen.getByRole('button',{name:'View map'}));
+ expect(trigger().getAttribute('aria-label')).toMatch(/^Showing All people/);
+ await choose(/^Me/);
  expect(trigger().getAttribute('aria-label')).toMatch(/^Showing Me/);
  expect(lastOwner()).toBe('owner');
 });
@@ -178,7 +180,8 @@ it('Back from my activity restores Me, the exact day, selected bubble, filters a
  const startedAt=Date.now()/1000-86400;
  const trip={id:'own',source:'device',state:'finished',activity:'Walking',title:'Map walk',startedAt,endedAt:startedAt+30,durationSeconds:30,distanceMeters:100,details:{},points:[{latitude:-34,longitude:151,timestamp:startedAt,segment:0},{latitude:-34.001,longitude:151,timestamp:startedAt+30,segment:0}]};
  recorderHook.mockReturnValue({state:{...emptyRecorder,ownerID:'owner',trips:[trip]},run:vi.fn(),busy:false,error:''});mapProps.rowIds=['own'];
- render(<App/>);fireEvent.click(screen.getByRole('button',{name:'My day'}));
+ render(<App/>);fireEvent.click(screen.getByRole('button',{name:'View map'}));
+ await choose(/^Me/);
  act(()=>mapProps.value.personDay.onControl('pday:prev'));
  act(()=>mapProps.value.personDay.onControl('pday:activity:Walking'));
  act(()=>mapProps.value.personDay.onStep('own'));
@@ -255,9 +258,9 @@ it('shows matched Work and Home icons on Home tiles using the same places as Map
  const tiles=within(screen.getByRole('list',{name:'Friends and household'})).getAllByRole('listitem');
  const tile=name=>tiles.find(item=>within(item).queryByRole('button',{name:`Location details for ${name}`}));
  expect(within(tile('Majka')).getByText('At Work')).toBeVisible();
- expect(tile('Majka').querySelector('.person-tile-name > svg:first-child')).toHaveClass('lucide-briefcase');
+ expect(tile('Majka').querySelector('.person-saved-place .person-caption-place-icon')).toHaveClass('lucide-briefcase');
  for(const name of ['Em','Julia']){
-  expect(within(tile(name)).getByText('Last at Home')).toBeVisible();
-  expect(tile(name).querySelector('.person-tile-name > svg:first-child')).toHaveClass('lucide-house');
+  expect(within(tile(name)).getByText('Last at home')).toBeVisible();
+  expect(tile(name).querySelector('.person-saved-place .person-caption-place-icon')).toHaveClass('lucide-house');
  }
 });

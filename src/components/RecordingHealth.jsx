@@ -6,9 +6,11 @@ import {healthIssues,healthLabel,healthRows,warningIssue} from '../lib/recording
 function IssueAction({issue,run,disabled,onUse}){
  return issue.action?<button type="button" className="primary" disabled={disabled} onClick={()=>{onUse?.();run(...issue.action.run);}}>{issue.action.label}</button>:null;
 }
-export function RecordingHealthChip({health,onOpen,compact=false}){
+export function RecordingHealthChip({health,onOpen,compact=false,dot=false}){
  if(!health)return null;
- // In the header (compact) it is only the pill; a problem is drawn stronger (styles: .is-compact.is-limited / .is-unavailable).
+ // In the header (compact) it is only the pill, or with `dot` the quiet status marker beside the wordmark.
+ // A problem is drawn stronger (styles: .is-compact.is-limited / .is-unavailable).
+ if(compact&&dot)return <button type="button" className={`recording-health-chip is-compact is-dot is-${health.status}`} aria-label={`Recording status: ${healthLabel(health)}. Show details`} onClick={onOpen}><span aria-hidden="true"/></button>;
  if(compact)return <button type="button" className={`recording-health-chip is-compact is-${health.status}`} aria-label={`Recording status: ${healthLabel(health)}. Show details`} onClick={onOpen}><span aria-hidden="true"/><strong className="recording-health-label">{healthLabel(health)}</strong></button>;
  return <section className="recording-health" aria-label="Automatic recording status"><button type="button" className={`recording-health-chip is-${health.status}`} aria-label={`Recording status: ${healthLabel(health)}. Show details`} onClick={onOpen}><span aria-hidden="true"/>{healthLabel(health)}<ChevronRight size={15} aria-hidden="true"/></button></section>;
 }

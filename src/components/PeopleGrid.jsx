@@ -6,8 +6,8 @@ import {PLACE_ICONS} from '../lib/placeIcons.js';
 import {travelDuration} from '../lib/useDriveTimes.js';
 import {Bike,CarFront,Check,CircleAlert,Clock3,Dumbbell,Footprints,Hand,House,LoaderCircle,MapPin,MapPinOff,ShieldOff,Snail,TriangleAlert} from 'lucide-react';
 
-export default function PeopleGrid({people,photos=null,selfId=null,selfAvatar=null,label}){
- return <ul className="people-grid" aria-label={label}>{people.map(person=><li key={person.id} data-player={person.userId}><PersonTile person={person} photos={photos} selfId={selfId} selfAvatar={selfAvatar}/></li>)}</ul>;
+export default function PeopleGrid({people,photos=null,selfId=null,selfAvatar=null,label,variant='default'}){
+ return <ul className="people-grid" aria-label={label}>{people.map(person=><li key={person.id} data-player={person.userId}><PersonTile person={person} photos={photos} selfId={selfId} selfAvatar={selfAvatar} variant={variant}/></li>)}</ul>;
 }
 
 export function PeopleSkeleton({count=3}){
@@ -80,7 +80,8 @@ function Wave({poke,received,name,onPoke}){
  </>;
 }
 
-export function PersonTile({person,photos,selfId,selfAvatar}){
+export function PersonTile({person,photos,selfId,selfAvatar,variant='default'}){
+ const homeVariant=variant==='home';
  const name=person.name||'Person';
  const shown=person.self?'You':name;
  const location=person.location;
@@ -94,7 +95,9 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
  const nearbyLabel=(current||lastKnown)&&!atHome&&!sharedPlaceName&&person.nearbyPlace
   ?`${lastKnown?'Last near':'Near'} ${person.nearbyPlace}`:null;
  const homeState=person.homeState??(location&&personHome(location));
- const SavedPlaceIcon=homeState&&sharedPlaceName?House:PLACE_ICONS[savedPlace?.icon]?.Icon;
+ const homeCaption=homeVariant&&homeState?(homeState==='last-known'||lastKnown?'Last at home':'At home'):null;
+ const SavedPlaceIcon=homeVariant?null:homeState&&sharedPlaceName?House:PLACE_ICONS[savedPlace?.icon]?.Icon;
+ const PlaceCaptionIcon=homeVariant&&(homeCaption||savedPlaceLabel)?(homeState||homeCaption?House:PLACE_ICONS[savedPlace?.icon]?.Icon):null;
  const age=lastKnown||location?.state==='unavailable'?shortAge(location?.ageSeconds):'';
  const travel=!atHome&&!homeState&&(current||lastKnown)?[
   ...travelModes.map(([label,key,Icon])=>({label,Icon,time:travelDuration(person[key])})),
@@ -108,7 +111,7 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
   :location?.lastKnownActivity?`Last activity: ${location.lastKnownActivity}`:null;
  const locationDescription=[atHome?(lastKnown?'Last verified at home':'At home'):lastKnown?'Last known location':null,
   status?.text==='At home'?null:status?.text,activity&&!status?.text?.includes(activity)?activity:null,nearbyLabel,person.distance].filter(Boolean).join('. ');
- const placeLabel=savedPlaceLabel||nearbyLabel;
+ const placeLabel=homeCaption||savedPlaceLabel||nearbyLabel;
  const LocationIcon=atHome?House:status?.tone==='off'?ShieldOff:location?.state==='waiting'||person.self&&status?.tone==='none'?Clock3:status?.tone==='issue'?TriangleAlert:current||lastKnown?MapPin:MapPinOff;
  const refresh=refreshFeedback[person.refreshLabel];
  const RefreshIcon=refresh?.Icon;
@@ -148,7 +151,7 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
     {refresh?.tone==='refreshing'&&<circle className="person-refresh-arc" cx="50" cy="50" r="49.25" pathLength="100" strokeDasharray="29 71"/>}
    </svg>
    {age&&<span className="person-freshness" aria-hidden="true">{age}</span>}
-   {travel.length>0?<TravelTimes travel={travel} destination={destination}/>:!savedPlaceLabel&&<span className="person-location-icon" role="img" aria-label={locationDescription||'Location unavailable'}><LocationIcon size={18} aria-hidden="true"/></span>}
+   {travel.length>0?<TravelTimes travel={travel} destination={destination}/>:(homeVariant?!placeLabel:!savedPlaceLabel)&&<span className="person-location-icon" role="img" aria-label={locationDescription||'Location unavailable'}><LocationIcon size={18} aria-hidden="true"/></span>}
    {RefreshIcon&&<button type="button" className="person-edge person-refresh" aria-haspopup="dialog" aria-label={`${shown}: ${person.refreshLabel}. Show refresh details`} onClick={event=>openPanel('refresh',event)}>
     <span className="person-edge-icon"><RefreshIcon size={12} aria-hidden="true"/></span>
    </button>}
@@ -160,7 +163,8 @@ export function PersonTile({person,photos,selfId,selfAvatar}){
    <span>{shown}</span>
   </button>
   {placeLabel&&<span className={nearbyLabel?"person-saved-place person-nearby-place":"person-saved-place"} title={placeLabel}>
-   {placeLabel}
+   {homeVariant&&PlaceCaptionIcon&&<PlaceCaptionIcon className="person-caption-place-icon" size={13} aria-hidden="true"/>}
+   {homeVariant?<span>{placeLabel}</span>:placeLabel}
   </span>}
   {current&&status?.stay&&<span className="person-saved-place">{status.stay}</span>}
   <span className="sr-only" role="status">{refresh?`${shown}: ${person.refreshLabel}`:''}</span>

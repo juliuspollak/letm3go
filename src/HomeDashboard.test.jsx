@@ -25,6 +25,7 @@ const setup=(trips,over={})=>{
 beforeEach(()=>{mapLocationHook.mockReturnValue({position:null,loading:false,error:'',locate:vi.fn()});friends.people=[];requestLocations.mockClear();friends.refresh.mockClear();});
 afterEach(()=>{cleanup();localStorage.clear();});
 const card=()=>screen.getByRole('region',{name:'Daily activity summary'});
+const dateText=daysAgo=>{const d=new Date();d.setDate(d.getDate()-daysAgo);return `${d.toLocaleDateString('en-AU',{weekday:'long'})}, ${d.toLocaleDateString('en-AU',{day:'numeric',month:'long'})}`;};
 
 it('refreshes shared locations when pulling down from the top of Home',async()=>{
  setup([]);
@@ -36,8 +37,8 @@ it('refreshes shared locations when pulling down from the top of Home',async()=>
  };
  pull(heading);
  await waitFor(()=>expect(friends.refresh).toHaveBeenCalledOnce());
- expect(screen.queryByRole('button',{name:'Refresh locations'})).toBeNull();
  await waitFor(()=>expect(screen.queryByText('Refreshing locations…')).toBeNull());
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Refresh locations'})).toBeEnabled());
  fireEvent.click(within(screen.getByRole('navigation',{name:'Sections'})).getByRole('button',{name:'Social'}));
  expect(screen.queryByRole('button',{name:'Refresh locations'})).toBeNull();
  pull(screen.getByRole('heading',{name:'Your people.'}));
@@ -152,12 +153,12 @@ it('keeps a short heading and one activity card', ()=>{
  expect(screen.queryByRole('heading',{name:'Last activity'})).toBeNull();
  expect(screen.getAllByText('Morning walk')).toHaveLength(1); // only in the Today card
 });
-it('orders the page: header with recording status, heading, Today card, Friends', ()=>{
+it('orders the page: header with recording status, heading, Today card, Your people', ()=>{
  friends.people=[{user_id:'ann',display_name:'Ann',latitude:-34.5,longitude:150.9,updated_at:new Date().toISOString(),accuracy:10}];
  const {container}=setup([trip('a','Morning walk',at(0,8,15))],{recordingHealth:{status:'ready'}});
  const header=container.querySelector('.topbar');
  expect(within(header).getByRole('button',{name:/Recording status/})).toBeTruthy();
- const order=[header,screen.getByRole('heading',{name:'Your day'}),card(),screen.getByRole('heading',{name:'Friends'})];
+ const order=[header,screen.getByRole('heading',{name:'Your day'}),container.querySelector('.home-day-card'),screen.getByRole('heading',{name:'Your people'})];
  for(let i=1;i<order.length;i++)expect(order[i-1].compareDocumentPosition(order[i])&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
 it('keeps the recording status reachable in the header and opens the existing health details', ()=>{
@@ -167,16 +168,48 @@ it('keeps the recording status reachable in the header and opens the existing he
  fireEvent.click(pill);
  expect(screen.getByRole('dialog',{name:'Recording health'})).toBeTruthy();
 });
+it('shows readiness as a compact status dot beside the wordmark without a text pill', ()=>{
+ setup([],{recordingHealth:{status:'ready'}});
+ const dot=within(document.querySelector('.topbar')).getByRole('button',{name:/Recording status: Ready/});
+ expect(dot).toHaveClass('is-dot');
+ expect(dot).toHaveClass('is-compact');
+ expect(dot.querySelector('.recording-health-label')).toBeNull();
+ fireEvent.click(dot);
+ expect(screen.getByRole('dialog',{name:'Recording health'})).toBeTruthy();
+});
+it('refreshes locations from the compact header action', async()=>{
+ let finish;
+ requestLocations.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ setup([]);
+ fireEvent.click(screen.getByRole('button',{name:'Refresh locations'}));
+ expect(requestLocations).toHaveBeenCalledOnce();
+ expect(screen.getByRole('button',{name:'Refreshing locations'})).toBeDisabled();
+ expect(friends.refresh).toHaveBeenCalledOnce();
+ finish(0);
+ await waitFor(()=>expect(screen.getByRole('button',{name:'Refresh locations'})).toBeEnabled());
+});
+it('places the compact Frost Siege entry below the people grid, outside the heading actions', ()=>{
+ friends.people=[{user_id:'ann',display_name:'Ann',latitude:-34.5,longitude:150.9,updated_at:new Date().toISOString(),accuracy:10}];
+ setup([]);
+ const heading=screen.getByRole('heading',{name:'Your people'});
+ const grid=screen.getByRole('list',{name:'Friends and household'});
+ const entry=screen.getByRole('button',{name:'Play Frost Siege'});
+ expect(heading.closest('.home-people-head')).not.toContainElement(entry);
+ expect(heading.compareDocumentPosition(grid)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ expect(grid.compareDocumentPosition(entry)&Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+ expect(entry).toHaveTextContent('Frost Siege');
+ expect(entry).toHaveTextContent('Challenge your friends');
+});
 it('shows the totals and connects the first and last activities of the selected day', ()=>{
  setup([trip('late','Evening ride',at(0,18,30),{activity:'Cycling',distanceMeters:12000}),trip('mid','Lunchtime walk',at(0,12,0)),trip('early','Early walk',at(0,6,0))]);
  const summary=within(card()).getByRole('button',{name:'View activities for Today'});
  expect(summary).toHaveTextContent('20');
  expect(within(summary).getByText('3')).toBeTruthy();
- expect(summary).toHaveTextContent('activities');
+ expect(summary).toHaveTextContent('Activities');
  const timeline=within(card()).getByRole('list',{name:'Activity timeline'});
  const [first,toggle,last]=within(timeline).getAllByRole('button');
  expect(first).toHaveTextContent(/First activity.*Early walk/);
- expect(last).toHaveTextContent(/Last activity.*Evening ride.*Cycling/);
+ expect(last).toHaveTextContent(/Last activity.*Evening ride/);
  expect(toggle).toHaveAccessibleName(/Show 1 activity/);
  const middle=document.getElementById(toggle.getAttribute('aria-controls'));
  expect(middle).toHaveAttribute('inert');
@@ -222,7 +255,7 @@ it('returns from an activity to the same day on Home',()=>{
  fireEvent.click(within(card()).getByRole('button',{name:'Previous day'}));
  fireEvent.click(within(card()).getByRole('button',{name:/Yesterday run/}));
  fireEvent.click(screen.getByRole('button',{name:'Back to Home'}));
- expect(within(card()).getByText('Yesterday')).toBeInTheDocument();
+ expect(within(card()).getByText(dateText(1))).toBeInTheDocument();
  expect(within(card()).getByRole('button',{name:/Yesterday run/})).toBeInTheDocument();
  expect(within(card()).queryByText('Today walk')).toBeNull();
 });
@@ -261,7 +294,7 @@ it('an activity that ends on another day shows only when it began', ()=>{
  setup([trip('n','Night drive',start,{endedAt:start+3*3600})]);
  fireEvent.click(within(card()).getByRole('button',{name:'Previous day'}));
  const row=within(card()).getByRole('button',{name:/Night drive/});
- expect(row.textContent).toMatch(/11:30 pm · /);
+ expect(row.textContent).toMatch(/^Night drive11:30 pm/);
  expect(row.textContent).not.toMatch(/–/);
 });
 it('a swipe that starts on an arrow or the Today button moves one day only, not two', ()=>{
@@ -279,13 +312,12 @@ it('names an untitled activity by its type, and marks the Home page for its comp
 });
 it('names the weekday for days other than Today and Yesterday, with the date', ()=>{
  setup([trip('d','Older ride',at(3,7))]);
- expect(within(card()).getByRole('heading').textContent).toBe('Today · '+new Date().toLocaleDateString('en-AU',{day:'numeric',month:'long'}));
+ expect(within(card()).getByRole('heading').textContent).toBe('Your day');
+ expect(within(card()).getByText(dateText(0))).toBeInTheDocument();
  fireEvent.click(within(card()).getByRole('button',{name:'Previous day'}));
- expect(within(card()).getByRole('heading').textContent).toMatch(/^Yesterday · /);
+ expect(within(card()).getByText(dateText(1))).toBeInTheDocument();
  fireEvent.click(within(card()).getByRole('button',{name:'Previous day'}));
- const day=new Date();day.setDate(day.getDate()-2);
- const title=within(card()).getByRole('heading').textContent;
- expect(title).toBe(day.toLocaleDateString('en-AU',{weekday:'long'})+' · '+day.toLocaleDateString('en-AU',{day:'numeric',month:'long'}));
+ expect(within(card()).getByText(dateText(2))).toBeInTheDocument();
 });
 
 

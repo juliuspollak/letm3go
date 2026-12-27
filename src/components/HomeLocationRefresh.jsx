@@ -9,9 +9,11 @@ const downward=(origin,touch)=>{
  return distance>Math.abs(touch.clientX-origin.x)*1.5?distance:0;
 };
 
-export default function HomeLocationRefresh({enabled,onRefresh,children}){
+export default function HomeLocationRefresh({enabled,onRefresh,children,className,refreshActionRef,onRefreshStateChange}){
  const main=useRef(null),start=useRef(null),inFlight=useRef(false);
  const [distance,setDistance]=useState(0),[refreshing,setRefreshing]=useState(false),[error,setError]=useState('');
+ useEffect(()=>{onRefreshStateChange?.(refreshing&&enabled);},[refreshing,enabled,onRefreshStateChange]);
+ useEffect(()=>{if(refreshActionRef)refreshActionRef.current=()=>{if(!inFlight.current)void refresh();};return()=>{if(refreshActionRef)refreshActionRef.current=null;};});
  useEffect(()=>{
   if(!enabled)return;
   const element=main.current;
@@ -66,7 +68,7 @@ export default function HomeLocationRefresh({enabled,onRefresh,children}){
  const offset=spinning?REFRESH_OFFSET:pulling?pullOffset(distance):0;
  const progress=Math.min(1,distance/REFRESH_THRESHOLD);
  return <>
-  <main ref={main} className={enabled?'home-pull-page':undefined} data-pulling={pulling||undefined} data-offset={offset>0||undefined}
+  <main ref={main} className={[enabled?'home-pull-page':'',className].filter(Boolean).join(' ')||undefined} data-pulling={pulling||undefined} data-offset={offset>0||undefined}
    style={offset?{'--home-pull-offset':`${offset}px`}:undefined}
    onTouchStart={beginPull} onTouchEnd={finishPull} onTouchCancel={cancelPull}>
    {children}
