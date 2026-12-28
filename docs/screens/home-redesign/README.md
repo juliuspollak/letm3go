@@ -2,7 +2,7 @@
 
 ## Home header Play button
 
-These iOS Simulator viewport captures use the production Home components with five expanded activities, four friends and two unread notifications. Each pair shows the top of Home and the bottom of the same scrollable page. The theme was changed through the profile.
+These iOS Simulator viewport captures use the production Home components with five expanded activities, four friends and two unread notifications. Each pair shows the top of Home and the bottom of the same scrollable page. The theme was changed through the Home header toggle.
 
 | iPhone | Theme | Expanded at top | Scrolled to bottom |
 | --- | --- | --- | --- |

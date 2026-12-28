@@ -131,11 +131,10 @@ it('reconciles a delayed observation after a read failure and starts a fresh bas
  expect(requestLocations).toHaveBeenCalledTimes(2);
 });
 
-it('toggles the theme and keeps the theme button pressed state in sync',()=>{
+it('toggles the theme from the Home header and keeps the theme button pressed state in sync',()=>{
  setup([]);
- expect(screen.queryByRole('button',{name:'Toggle dark theme'})).toBeNull();
- fireEvent.click(screen.getByRole('button',{name:/Open profile/}));
  const toggle=screen.getByRole('button',{name:'Toggle dark theme',pressed:false});
+ expect(within(document.querySelector('.topbar')).getByRole('button',{name:'Toggle dark theme'})).toBe(toggle);
  fireEvent.click(toggle);
  expect(toggle).toHaveAttribute('aria-pressed','true');
  const burst=toggle.querySelector('.theme-toggle-burst');
@@ -145,6 +144,10 @@ it('toggles the theme and keeps the theme button pressed state in sync',()=>{
  expect(toggle).toHaveAttribute('aria-pressed','false');
  expect(toggle.querySelector('.theme-toggle-burst')).not.toBe(burst);
  expect(document.documentElement).toHaveAttribute('data-theme','light');
+ fireEvent.click(screen.getByRole('button',{name:/Open profile/}));
+ const profile=screen.getByRole('dialog',{name:'Your profile'});
+ expect(within(profile).queryByRole('button',{name:'Toggle dark theme'})).toBeNull();
+ expect(within(profile).queryByText('Dark theme')).toBeNull();
 });
 
 it('keeps a short heading and one activity card', ()=>{
@@ -197,7 +200,8 @@ it('opens Play from the Home header outside the scrolling activity list',()=>{
  expect(header.parentElement).toHaveClass('app-shell');
  expect(header.querySelector('.top-actions').firstElementChild).toBe(play);
  expect(play.nextElementSibling).toHaveAccessibleName('Refresh locations');
- expect(play.nextElementSibling.nextElementSibling).toHaveAccessibleName(/Open profile/);
+ expect(play.nextElementSibling.nextElementSibling).toHaveAccessibleName('Toggle dark theme');
+ expect(play.nextElementSibling.nextElementSibling.nextElementSibling).toHaveAccessibleName(/Open profile/);
  expect(play).toHaveTextContent(/^Play$/);
  expect(screen.getByRole('button',{name:'View map'})).toBeInTheDocument();
 });

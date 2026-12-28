@@ -30,14 +30,14 @@ beforeEach(()=>{
 afterEach(()=>{cleanup();localStorage.clear();});
 const flush=()=>act(async()=>{await new Promise(resolve=>setTimeout(resolve,0));});
 
-it('the header offers Play and the profile without the theme toggle, and Social still has location sharing',()=>{
+it('the header offers Play, the theme toggle and the profile, and Social still has location sharing',()=>{
  render(<App/>);
  expect(screen.getByRole('button',{name:'Play Frost Siege'})).toBeInTheDocument();
+ expect(screen.getByRole('button',{name:'Toggle dark theme'})).toBeInTheDocument();
  expect(screen.getByRole('button',{name:'Open profile'})).toBeInTheDocument();
- expect(screen.queryByRole('button',{name:'Toggle dark theme'})).toBeNull();
  expect(screen.queryByRole('button',{name:'Location sharing'})).toBeNull();
  fireEvent.click(screen.getAllByRole('button',{name:'Social',exact:true})[0]);
- expect(screen.queryByRole('button',{name:'Toggle dark theme'})).toBeNull();
+ expect(screen.getByRole('button',{name:'Toggle dark theme'})).toBeInTheDocument();
  expect(screen.getAllByText(/location/i).length).toBeGreaterThan(0);
 });
 
