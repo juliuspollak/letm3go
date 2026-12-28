@@ -1750,9 +1750,3 @@ html:has(.release-tour[open]){overflow:hidden}
  .mobile-nav .record-control:active .record-control-core{transform:scale(.94)}
  .mobile-nav .record-control.is-current .record-control-ring{display:none}
 }
-
-@media(max-width:760px){
- .app-shell[data-tab="Home"] .mobile-nav{height:calc(60px + env(safe-area-inset-bottom))}
- .app-shell[data-tab="Home"] .mobile-nav>button,.app-shell[data-tab="Home"] .mobile-nav-record{height:59px;min-height:59px}
- .app-shell[data-tab="Home"] .mobile-nav .record-control--nav{width:48px;height:48px}
-}

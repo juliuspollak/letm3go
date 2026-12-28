@@ -234,6 +234,7 @@ struct WorkoutProtectionEngine {
     private var automotiveStart: Double?
     private var automotiveLastSeen: Double?
     private var automotiveLastEvidenceAt: Double?
+    private var automotiveQuietSince: Double?
     private var automotiveConfidence = "low"
     private var automotiveGPSCorroborated = false
     private var suppressAutomotiveUntilCleared = false
@@ -258,7 +259,12 @@ struct WorkoutProtectionEngine {
         // suppression after backgrounding, suspension or relaunch too.
         suppressAutomotiveUntilCleared = restored.autoPause?.resolvedAt != nil &&
             restored.suppressedEpisodes.contains { $0.hasPrefix("vehicle-") }
-        isRecording = restored.autoPause?.resolvedAt == nil && restored.autoPause == nil
+        if suppressAutomotiveUntilCleared {
+            automotiveLastEvidenceAt = restored.autoPause?.resolvedAt
+        }
+        // A resolved automatic pause is an active recording again; only an
+        // unresolved one is paused. Callers still apply the persisted trip state.
+        isRecording = restored.autoPause.map { $0.resolvedAt != nil } ?? true
         segmentStartedAt = configuration.startedAt
         lastActivityAt = configuration.startedAt
         anchor = configuration.initialLocation
@@ -290,13 +296,9 @@ struct WorkoutProtectionEngine {
         let before = suppressed.count
         suppressed = suppressed.filter { !$0.hasPrefix("vehicle-") }
         automotiveLastEvidenceAt = nil
+        automotiveQuietSince = nil
         suppressAutomotiveUntilCleared = false
         if suppressed.count != before { syncRecord() }
-    }
-
-    private mutating func clearVehicleSuppressionIfSilent(now: Double) {
-        guard let last = automotiveLastEvidenceAt, now - last >= WorkoutProtectionPolicy.automotiveResetSeconds else { return }
-        clearVehicleSuppression()
     }
 
     // Call with the workout's real transition. Resuming resolves an automatic pause
@@ -313,10 +315,11 @@ struct WorkoutProtectionEngine {
                 }
                 if vehicleSuppression {
                     // The same vehicle journey may still be in progress. Start a fresh
-                    // quiet window at resume; evidence keeps it alive until automotive
-                    // movement has genuinely cleared for the reset interval.
+                    // quiet window at resume; only observed non-automotive evidence
+                    // covering the reset interval can clear it.
                     suppressAutomotiveUntilCleared = true
                     automotiveLastEvidenceAt = now
+                    automotiveQuietSince = nil
                 }
                 segmentStartedAt = now
                 lastActivityAt = max(lastActivityAt, now)
@@ -330,6 +333,7 @@ struct WorkoutProtectionEngine {
             isRecording = true
         } else {
             resetAutomotiveCandidate()
+            automotiveQuietSince = nil
             if isRecording {
                 insidePlaceSince = nil
                 activeDepartureEpisode = nil
@@ -409,7 +413,6 @@ extension WorkoutProtectionEngine {
             lastActivityAt = max(lastActivityAt, now)
             if record.activeReminder?.reason == .inactivity { clearActiveReminder() }
         }
-        clearVehicleSuppressionIfSilent(now: now)
         guard WorkoutProtectionPolicy.automotiveIncompatible(configuration.activity) else {
             resetAutomotiveCandidate()
             return nil
@@ -425,7 +428,39 @@ extension WorkoutProtectionEngine {
         let stationary = motion.types.contains("Stationary")
         let gpsMoving = gpsCorroboratesVehicle(now: now)
         let moving = driving && (!stationary || gpsMoving)
-        guard driving, motion.confidence != "low", moving else {
+        let confident = motion.confidence != "low"
+        let nonAutomotive = confident && !moving &&
+            motion.types.contains { ["Stationary", "Walking", "Running", "Cycling"].contains($0) }
+        if suppressAutomotiveUntilCleared {
+            if confident && moving {
+                if let quiet = automotiveQuietSince,
+                   let start = motionEpisodeStart(motion, now: now),
+                   start - quiet >= WorkoutProtectionPolicy.automotiveResetSeconds {
+                    // A verified quiet interval ended before this new vehicle episode.
+                    clearVehicleSuppression()
+                } else {
+                    // Still the resumed journey; missing callbacks never expire it.
+                    automotiveLastEvidenceAt = max(automotiveLastEvidenceAt ?? now, now)
+                    automotiveQuietSince = nil
+                    resetAutomotiveCandidate()
+                    return nil
+                }
+            } else if nonAutomotive {
+                if let quiet = automotiveQuietSince {
+                    if now - quiet >= WorkoutProtectionPolicy.automotiveResetSeconds {
+                        clearVehicleSuppression()
+                    }
+                } else {
+                    automotiveQuietSince = now
+                }
+                resetAutomotiveCandidate()
+                return nil
+            } else {
+                resetAutomotiveCandidate()
+                return nil
+            }
+        }
+        guard driving, confident, moving else {
             resetAutomotiveCandidate()
             return nil
         }
@@ -465,6 +500,12 @@ extension WorkoutProtectionEngine {
             return max(segmentStartedAt, start)
         }
         return max(segmentStartedAt, now)
+    }
+
+    private func motionEpisodeStart(_ motion: MotionEvidence, now: Double) -> Double? {
+        let start = motion.startedAt
+        guard start.isFinite, start > 0, start <= now else { return nil }
+        return start
     }
 
     private func gpsCorroboratesVehicle(now: Double) -> Bool {
@@ -552,7 +593,6 @@ extension WorkoutProtectionEngine {
     // foreground return. Handles extended inactivity and expires stale evidence.
     mutating func tick(now: Double) -> WorkoutProtectionAction? {
         guard isRecording else { return nil }
-        clearVehicleSuppressionIfSilent(now: now)
         if let last = automotiveLastSeen,
            now - last > WorkoutProtectionPolicy.automotiveEvidenceGapSeconds {
             resetAutomotiveCandidate()
@@ -622,39 +662,48 @@ extension WorkoutProtectionEngine {
             return nil
         }
         guard WorkoutProtectionPolicy.automotiveIncompatible(configuration.activity) else { return nil }
-        for span in spans where span.confident && span.kind == "vehicle" {
+        for span in spans where span.confident {
             let evidenceEnd = max(span.start, min(span.end, now))
-            if suppressAutomotiveUntilCleared {
-                if let last = automotiveLastEvidenceAt,
-                   span.start - last >= WorkoutProtectionPolicy.automotiveResetSeconds {
+            if span.kind == "vehicle" {
+                if suppressAutomotiveUntilCleared {
+                    if let quiet = automotiveQuietSince,
+                       span.start - quiet >= WorkoutProtectionPolicy.automotiveResetSeconds {
+                        clearVehicleSuppression()
+                    } else {
+                        automotiveLastEvidenceAt = max(automotiveLastEvidenceAt ?? evidenceEnd, evidenceEnd)
+                        automotiveQuietSince = nil
+                        continue
+                    }
+                }
+                let start = max(span.start, segmentStartedAt)
+                let end = max(start, min(span.end, now))
+                let seconds = end - start
+                guard seconds >= WorkoutProtectionPolicy.automotiveHistoryConfirmationSeconds else { continue }
+                let key = "vehicle-\(Int(start.rounded()))"
+                if suppressed.contains(key) || reminded.contains(key) { continue }
+                let event = WorkoutProtectionEvent(
+                    reason: .vehicle, detectedAt: now, suspectedEndAt: start, episodeKey: key,
+                    evidence: ["Core Motion history: sustained vehicle movement for \(Int(seconds))s"])
+                record.autoPause = event
+                clearActiveReminder()
+                reminded.insert(key)
+                resetAutomotiveCandidate()
+                isRecording = false
+                syncRecord()
+                return .autoPause(event)
+            }
+            if suppressAutomotiveUntilCleared,
+               ["walking", "cycling", "stationary", "parkedVehicle"].contains(span.kind) {
+                let quietStart = max(span.start, automotiveLastEvidenceAt ?? span.start)
+                let quietEnd = max(quietStart, evidenceEnd)
+                if quietEnd - quietStart >= WorkoutProtectionPolicy.automotiveResetSeconds {
                     // A genuine quiet break since the resumed journey: a later vehicle
                     // span is a new journey and may be evaluated normally.
                     clearVehicleSuppression()
-                } else {
-                    automotiveLastEvidenceAt = max(automotiveLastEvidenceAt ?? evidenceEnd, evidenceEnd)
-                    continue
+                } else if quietEnd > quietStart {
+                    automotiveQuietSince = min(automotiveQuietSince ?? quietStart, quietStart)
                 }
             }
-            let start = max(span.start, segmentStartedAt)
-            let end = max(start, min(span.end, now))
-            let seconds = end - start
-            guard seconds >= WorkoutProtectionPolicy.automotiveHistoryConfirmationSeconds else { continue }
-            let key = "vehicle-\(Int(start.rounded()))"
-            if suppressed.contains(key) || reminded.contains(key) { continue }
-            let event = WorkoutProtectionEvent(
-                reason: .vehicle, detectedAt: now, suspectedEndAt: start, episodeKey: key,
-                evidence: ["Core Motion history: sustained vehicle movement for \(Int(seconds))s"])
-            record.autoPause = event
-            clearActiveReminder()
-            reminded.insert(key)
-            resetAutomotiveCandidate()
-            isRecording = false
-            syncRecord()
-            return .autoPause(event)
-        }
-        if suppressAutomotiveUntilCleared, let last = automotiveLastEvidenceAt,
-           now - last >= WorkoutProtectionPolicy.automotiveResetSeconds {
-            clearVehicleSuppression()
         }
         return nil
     }

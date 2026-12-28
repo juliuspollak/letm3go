@@ -365,6 +365,88 @@ do {
           "new historical journey uses its own start and identity")
 }
 
+do {
+    // Explicit resume during a continuing drive: suspension and the recorder
+    // timer can run before the asynchronous historical query completes.
+    var suspended = WorkoutProtectionEngine(configuration: protectionConfig("Gym", indoor: true, start: 1000))
+    suspended.setRecording(true, at: 1000)
+    _ = suspended.observe(motion: protectionMotion(["Driving"], "high", at: 2000, startedAt: 1990), now: 2000)
+    guard case .autoPause(let paused)? = suspended.observe(motion: protectionMotion(["Driving"], "high", at: 2040, startedAt: 1990), now: 2040) else {
+        fatalError("initial sustained vehicle episode must pause")
+    }
+    suspended.setRecording(true, at: 3000)
+    check(suspended.tick(now: 3400) == nil && suspended.isRecording &&
+          suspended.record.suppressedEpisodes.contains(paused.episodeKey),
+          "a timer firing before historical recovery completes cannot expire suppression")
+    let delayedHistory = [MotionMark(at: 3000, kind: "vehicle", confident: true),
+                          MotionMark(at: 3600, kind: "stationary", confident: true)]
+    check(suspended.observe(history: delayedHistory, from: 3000, to: 3600, now: 3600) == nil &&
+          suspended.isRecording,
+          "delayed historical vehicle evidence after resume stays suppressed")
+    check(suspended.record.autoPause?.resolvedAt == 3000 && suspended.record.suppressedEpisodes.contains(paused.episodeKey),
+          "the explicit resume remains in effect after delayed history")
+
+    // A failed history response delivers no marks; an empty response delivers
+    // no evidence. Neither can be treated as confirmed departure from a vehicle.
+    check(suspended.observe(history: [], from: 3000, to: 4600, now: 4600) == nil &&
+          suspended.isRecording && suspended.record.suppressedEpisodes.contains(paused.episodeKey),
+          "an empty historical response does not clear vehicle suppression")
+    check(suspended.tick(now: 5000) == nil && suspended.isRecording &&
+          suspended.record.suppressedEpisodes.contains(paused.episodeKey),
+          "a failed historical response leaves suppression intact across later timers")
+    check(suspended.observe(motion: protectionMotion(["Driving"], "high", at: 5050, startedAt: 4990), now: 5050) == nil &&
+          suspended.observe(motion: protectionMotion(["Driving"], "high", at: 5095, startedAt: 4990), now: 5095) == nil &&
+          suspended.isRecording,
+          "a live callback after missing callbacks cannot expire the same suppressed journey")
+
+    // A verified quiet interval followed by a new vehicle episode is still protected.
+    check(suspended.observe(motion: protectionMotion(["Stationary"], "high", at: 5200), now: 5200) == nil &&
+          suspended.isRecording, "stationary evidence starts a reliable quiet interval")
+    check(suspended.observe(motion: protectionMotion(["Driving"], "high", at: 5320, startedAt: 5290), now: 5320) == nil,
+          "a new journey still observes its normal confirmation window")
+    guard case .autoPause(let fresh)? = suspended.observe(motion: protectionMotion(["Driving"], "high", at: 5335, startedAt: 5290), now: 5335) else {
+        fatalError("a new journey after a verified quiet interval must auto-pause")
+    }
+    check(fresh.suspectedEndAt == 5290 && fresh.episodeKey != paused.episodeKey,
+          "a genuinely new live journey has its own start and identity")
+}
+
+do {
+    // Relaunch rebuilds the engine from the persisted resolved pause. The history
+    // query covers the suspended period, so the resume baseline must survive too.
+    var original = WorkoutProtectionEngine(configuration: protectionConfig("Gym", indoor: true, start: 1000))
+    original.setRecording(true, at: 1000)
+    _ = original.observe(motion: protectionMotion(["Driving"], "high", at: 2000, startedAt: 1990), now: 2000)
+    guard case .autoPause(let paused)? = original.observe(motion: protectionMotion(["Driving"], "high", at: 2040, startedAt: 1990), now: 2040) else {
+        fatalError("initial sustained vehicle episode must pause")
+    }
+    original.setRecording(true, at: 3000)
+    let saved = original.record
+    var restarted = WorkoutProtectionEngine(configuration: WorkoutProtectionConfiguration(
+        sessionID: "session-Gym", activity: "Gym", indoor: true, startedAt: 1000,
+        motionMonitoring: true, restored: saved))
+    restarted.setRecording(true, at: 9000)
+    check(restarted.isRecording && restarted.tick(now: 9400) == nil &&
+          restarted.record.suppressedEpisodes.contains(paused.episodeKey),
+          "a restarted engine preserves suppression while recovery is pending")
+    check(restarted.observe(history: [MotionMark(at: 3000, kind: "vehicle", confident: true)],
+                            from: 3000, to: 9400, now: 9400) == nil && restarted.isRecording,
+          "historical vehicle evidence across suspension cannot pause after restart")
+    var recoveredNew = WorkoutProtectionEngine(configuration: WorkoutProtectionConfiguration(
+        sessionID: "session-Gym", activity: "Gym", indoor: true, startedAt: 1000,
+        motionMonitoring: true, restored: saved))
+    recoveredNew.setRecording(true, at: 9100)
+    let newJourney = [MotionMark(at: 3000, kind: "vehicle", confident: true),
+                      MotionMark(at: 3600, kind: "stationary", confident: true),
+                      MotionMark(at: 9000, kind: "vehicle", confident: true),
+                      MotionMark(at: 9100, kind: "stationary", confident: true)]
+    guard case .autoPause(let afterRestart)? = recoveredNew.observe(history: newJourney, from: 3000, to: 9100, now: 9100) else {
+        fatalError("a genuinely new journey after restart must still auto-pause")
+    }
+    check(afterRestart.suspectedEndAt == 9000 && afterRestart.episodeKey != paused.episodeKey,
+          "a new journey after restart uses its own start and identity")
+}
+
 
 do {
     // Notification actions apply only to the currently presented reminder.

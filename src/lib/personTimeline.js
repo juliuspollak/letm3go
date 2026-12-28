@@ -62,13 +62,4 @@ function fixAt({samples,ticks,connected},value){
  const delta=(b.lon-a.lon+540)%360-180;
  return {id:a.id,lat:a.lat+(b.lat-a.lat)*f,lon:(a.lon+delta*f+540)%360-180,t:a.t+(b.t-a.t)*f};
 }
-export function timelineTicks(samples){return buildTimeline(samples).ticks;}
-export function timelineFix(timelineOrSamples,valueOrTicks,maybeValue){
- if(Array.isArray(timelineOrSamples)){
-  const samples=timelineOrSamples,ticks=valueOrTicks,connected=[false];
-  for(let i=1;i<samples.length;i++)connected.push(samples[i-1].id===samples[i].id&&
-   samples[i-1].segment===samples[i].segment&&!samples[i-1].gapAfter);
-  return fixAt({samples,ticks,connected},maybeValue);
- }
- return fixAt(timelineOrSamples,valueOrTicks);
-}
+export function timelineFix(timeline,value){return fixAt(timeline,value);}
