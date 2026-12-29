@@ -108,3 +108,14 @@ it('captures a finger on Record, tolerates drift and cancels a swipe without rec
   expect(onPlay).toHaveBeenCalledOnce();
  }finally{vi.useRealTimers();}
 });
+
+it('retargets the same selection capsule across adjacent and distant destinations',()=>{
+ const view=render(<MobileNav tab="Home" onSelect={()=>{}}/>);
+ const slider=view.container.querySelector('.mobile-nav-slider');
+ const capsule=slider.firstElementChild;
+ for(const [tab,offset] of [['Map',100],['Social',400],['Record',200]]){
+  view.rerender(<MobileNav tab={tab} onSelect={()=>{}}/>);
+  expect(view.container.querySelector('.mobile-nav-capsule')).toBe(capsule);
+  expect(slider.style.transform).toBe(`translateX(${offset}%)`);
+ }
+});
